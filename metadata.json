@@ -1,0 +1,6 @@
+{
+  "name": "CollabForgeAI",
+  "description": "Extraordinary brands. Unexpected possibilities. An evidence-based strategic brand collaboration ideation, evaluation, and prototyping platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

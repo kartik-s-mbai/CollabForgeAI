@@ -1,0 +1,307 @@
+import type {
+  ApiErrorPayload,
+  BrandIntelligenceProfile,
+  BusinessBrief,
+  CollaborationConcept,
+  CollaborationType,
+  ConceptEvaluation,
+  ConceptPrototype,
+  CreativityTechniqueId,
+  DevilsAdvocateCritique,
+  DiscoveryQuestion,
+  GroundedSource,
+  RiskTier,
+  UserEvidenceItem,
+} from '../core/types';
+
+export class ApiClientError extends Error {
+  public readonly code: ApiErrorPayload['code'];
+  public readonly retryable: boolean;
+  public readonly details?: string;
+
+  constructor(payload: ApiErrorPayload) {
+    super(payload.error);
+    this.code = payload.code;
+    this.retryable = payload.retryable;
+    this.details = payload.details;
+  }
+}
+
+let inMemoryAuthToken: string | null = null;
+const inFlightKeys = new Set<string>();
+
+export function setAuthToken(token: string | null): void {
+  inMemoryAuthToken = token;
+}
+
+export function hasAuthToken(): boolean {
+  return Boolean(inMemoryAuthToken);
+}
+
+async function postJson<T>(
+  endpoint: string,
+  body: unknown,
+  dedupKey?: string,
+  timeoutMs = 110000
+): Promise<T> {
+  const lockKey = dedupKey || endpoint;
+  if (inFlightKeys.has(lockKey)) {
+    throw new ApiClientError({
+      error: 'A request for this operation is already in progress. Please wait for it to complete.',
+      code: 'VALIDATION_ERROR',
+      retryable: false,
+    });
+  }
+
+  inFlightKeys.add(lockKey);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (inMemoryAuthToken) {
+      headers.Authorization = `Bearer ${inMemoryAuthToken}`;
+    }
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+
+    const json = (await res.json().catch(() => null)) as
+      | (T & Partial<ApiErrorPayload>)
+      | null;
+
+    if (!res.ok) {
+      throw new ApiClientError({
+        error:
+          json?.error ||
+          `Server returned status ${res.status}. Please check server configuration and retry.`,
+        code: json?.code || (res.status === 401 ? 'UNAUTHORIZED' : 'INTERNAL_ERROR'),
+        retryable: json?.retryable ?? res.status >= 500,
+        details: json?.details,
+      });
+    }
+
+    if (!json) {
+      throw new ApiClientError({
+        error: 'Server returned an empty JSON response.',
+        code: 'MALFORMED_AI_OUTPUT',
+        retryable: true,
+      });
+    }
+
+    return json as T;
+  } catch (err) {
+    if (err instanceof ApiClientError) {
+      throw err;
+    }
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new ApiClientError({
+        error: 'Request timed out waiting for the AI service. Please retry.',
+        code: 'TIMEOUT',
+        retryable: true,
+      });
+    }
+    throw new ApiClientError({
+      error:
+        err instanceof Error
+          ? `Network failure: ${err.message}`
+          : 'Network error communicating with CollabForgeAI backend.',
+      code: 'NETWORK_ERROR',
+      retryable: true,
+    });
+  } finally {
+    clearTimeout(timer);
+    inFlightKeys.delete(lockKey);
+  }
+}
+
+export async function fetchHealthStatus(): Promise<{
+  status: string;
+  aiConfigured: boolean;
+  model: string;
+  teamProtectionEnabled: boolean;
+  promptVersions: Record<string, string>;
+}> {
+  const res = await fetch('/api/health');
+  if (!res.ok) {
+    throw new ApiClientError({
+      error: 'Unable to reach CollabForgeAI server.',
+      code: 'NETWORK_ERROR',
+      retryable: true,
+    });
+  }
+  return res.json();
+}
+
+export async function verifyTeamAccess(passcode: string): Promise<{
+  authenticated: boolean;
+  protected: boolean;
+  token?: string;
+}> {
+  const data = await postJson<{
+    authenticated: boolean;
+    protected: boolean;
+    token?: string;
+  }>('/api/auth/verify', { passcode }, 'auth-verify', 15000);
+  if (data.token) {
+    setAuthToken(data.token);
+  }
+  return data;
+}
+
+export function apiDiscoveryQuestions(brief: BusinessBrief) {
+  return postJson<{
+    questions: DiscoveryQuestion[];
+    modelUsed: string;
+    promptVersion: string;
+  }>('/api/ai/discovery-questions', { brief }, 'discovery-questions');
+}
+
+export function apiBrandResearch(
+  brief: BusinessBrief,
+  discoveryQuestions: DiscoveryQuestion[]
+) {
+  return postJson<{
+    profile: BrandIntelligenceProfile;
+    promptVersion: string;
+  }>('/api/ai/brand-research', { brief, discoveryQuestions }, 'brand-research');
+}
+
+export function apiGenerateCollaborations(params: {
+  brief: BusinessBrief;
+  brandProfile: BrandIntelligenceProfile | null;
+  techniques: CreativityTechniqueId[];
+  suggestedPartner?: string;
+  count?: number;
+  regenerateTier?: RiskTier;
+  excludePartners?: string[];
+  groundedResearch?: boolean;
+  dedupKey?: string;
+}) {
+  return postJson<{
+    concepts: CollaborationConcept[];
+    techniqueRationale: string;
+    recommendedTechniques: CreativityTechniqueId[];
+    modelUsed: string;
+    promptVersion: string;
+    sources: GroundedSource[];
+  }>(
+    '/api/ai/generate-collaborations',
+    params,
+    params.dedupKey || 'generate-collaborations'
+  );
+}
+
+export interface CollaborativeDraftPayload {
+  partnerBrand?: string;
+  conceptName?: string;
+  collaborationType?: CollaborationType;
+  riskTier?: RiskTier;
+  initialDirection: string;
+  targetAudience?: string;
+  additionalNotes?: string;
+  userEvidence?: UserEvidenceItem[];
+}
+
+export function apiCollaborativeQuestions(params: {
+  brief: BusinessBrief;
+  brandProfile: BrandIntelligenceProfile | null;
+  draft: CollaborativeDraftPayload;
+}) {
+  return postJson<{
+    questions: DiscoveryQuestion[];
+    modelUsed: string;
+    promptVersion: string;
+  }>('/api/ai/collaborative-questions', params, 'collaborative-questions');
+}
+
+export function apiCollaborativeExpand(params: {
+  brief: BusinessBrief;
+  brandProfile: BrandIntelligenceProfile | null;
+  draft: CollaborativeDraftPayload;
+  followUpAnswers: DiscoveryQuestion[];
+}) {
+  return postJson<{
+    concept: CollaborationConcept;
+    creativeIntentPreservationNote: string;
+    challenges: string[];
+    modelUsed: string;
+    promptVersion: string;
+    sources: GroundedSource[];
+  }>('/api/ai/collaborative-expand', params, 'collaborative-expand');
+}
+
+export function apiEvaluateConcept(params: {
+  brief: BusinessBrief;
+  brandProfile: BrandIntelligenceProfile | null;
+  concept: CollaborationConcept;
+}) {
+  return postJson<{
+    evaluation: ConceptEvaluation;
+    promptVersion: string;
+  }>(
+    '/api/ai/evaluate-concept',
+    params,
+    `evaluate-${params.concept.id}`
+  );
+}
+
+export function apiDevilsAdvocate(params: {
+  brief: BusinessBrief;
+  concept: CollaborationConcept;
+  evaluation?: ConceptEvaluation;
+}) {
+  return postJson<{
+    critique: DevilsAdvocateCritique;
+    promptVersion: string;
+  }>('/api/ai/devils-advocate', params, `advocate-${params.concept.id}`);
+}
+
+export function apiRefineConcept(params: {
+  brief: BusinessBrief;
+  brandProfile: BrandIntelligenceProfile | null;
+  concept: CollaborationConcept;
+  previousEvaluation?: ConceptEvaluation;
+  feedback: string;
+  updatedConstraints?: string;
+}) {
+  return postJson<{
+    refinedConcept: CollaborationConcept;
+    changeSummary: string;
+    whyChanged: string;
+    strategicTradeOffs: string[];
+    evidenceVsConceptChanges: string;
+    newEvaluation: ConceptEvaluation;
+    promptVersion: string;
+  }>('/api/ai/refine-concept', params, `refine-${params.concept.id}`);
+}
+
+export function apiGeneratePrototype(params: {
+  brief: BusinessBrief;
+  brandProfile: BrandIntelligenceProfile | null;
+  concept: CollaborationConcept;
+  evaluation?: ConceptEvaluation;
+}) {
+  return postJson<{
+    prototype: ConceptPrototype;
+    promptVersion: string;
+  }>('/api/ai/concept-prototype', params, `prototype-${params.concept.id}`);
+}
+
+export function apiGenerateReportSummary(params: {
+  brief: BusinessBrief;
+  concept?: CollaborationConcept;
+  evaluation?: ConceptEvaluation;
+}) {
+  return postJson<{
+    summary: string;
+    modelUsed: string;
+    promptVersion: string;
+  }>('/api/ai/report-summary', params, 'report-summary');
+}
