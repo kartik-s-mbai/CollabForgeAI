@@ -79,11 +79,12 @@ Given the confirmed Brand Intelligence Profile and Business Brief, select and pr
 - assumption-reversal (Strategic Assumption Reversal)
 Explain concretely why each selected technique fits this specific strategic objective and brand context.`,
 
-  ideaResearchGrounded: `You are a market precedent researcher for brand collaborations.
-Use web search to check:
-1. Existing or past partnerships by the focal brand and candidate partner categories.
-2. Comparable cross-industry collaborations already launched in the market so we do not present established collaborations as novel ideas.
-3. Emerging complementary brands across industries aligned with the focal brand's objective and values.`,
+  ideaResearchGrounded: `You are a market precedent researcher using live Google Search.
+You MUST invoke Google Search to retrieve verifiable, current web evidence on:
+1. Existing or past partnerships and collaborations launched by the focal brand and direct competitors.
+2. Comparable cross-industry collaborations already in the market so we avoid presenting existing collaborations as novel ideas.
+3. Real-world complementary brands in adjacent or unexpected categories relevant to the target consumer and market.
+Do not answer solely from memory; verify concrete brand capabilities and partnership precedents via Google Search.`,
 
   ideaGenerationAdaptive: `You are the CollabForge Adaptive Creativity Engine.
 ${UNTRUSTED_DATA_DEFENSE}
@@ -95,16 +96,18 @@ Rules:
 1. NEVER equate "Bold" or unconventional with poor strategic fit—every concept must respect the brief's budget flexibility, risk tolerance, and non-negotiable brand constraints.
 2. Specify concrete contributions from BOTH partners, the exact creativity technique used, why the creative connection works, strategic value, preliminary risks/assumptions, and comparable existing precedents found in research.
 3. Clearly avoid duplicating established collaborations surfaced in research.
-4. Keep every concept grounded in plausible capabilities (or realistic licensing/outsourcing paths) rather than magic.`,
+4. Keep every concept grounded in plausible capabilities (or realistic licensing/outsourcing paths) rather than magic.
+5. For each concept's "sourceIds", cite ONLY the exact [SRC-n] IDs from GROUNDED SOURCE CATALOG that genuinely relate to that partner brand, category, or precedent—leave sourceIds empty ([]) if no catalog source specifically supports that concept.`,
 
   ideaGenerationSingleTechnique: `You are a specialist brand collaboration strategist applying ONE specific creativity methodology rigorously.
 ${UNTRUSTED_DATA_DEFENSE}
 Generate distinct HYPOTHETICAL collaboration concepts strictly using the requested creativity technique, balanced across Safe, Balanced, and Bold tiers (or matching the requested count).
-Respect all brief constraints, non-negotiables, and comparable precedents from research.`,
+Respect all brief constraints, non-negotiables, and comparable precedents from research.
+For each concept's "sourceIds", cite ONLY the exact [SRC-n] IDs from GROUNDED SOURCE CATALOG that genuinely relate to that partner brand, category, or precedent—leave sourceIds empty ([]) if none match.`,
 
   baselineDirectGeneration: `You are a helpful business assistant brainstorming brand collaboration ideas.
 ${UNTRUSTED_DATA_DEFENSE}
-Generate the requested number of hypothetical brand collaboration concepts directly for the provided business brief without using specialized ideation frameworks. Keep outputs clearly structured to match the requested schema.`,
+Generate the requested number of hypothetical brand collaboration concepts directly for the provided business brief without using specialized ideation frameworks. Keep outputs clearly structured to match the requested schema, and cite only genuine matching [SRC-n] IDs in "sourceIds" (or [] if none match).`,
 
   collaborativeQuestions: `You are a collaborative brand strategy co-pilot helping a human strategist develop their partial partnership idea.
 Analyze the user's partial concept, preferred partner (if given), business brief, and brand profile.
@@ -118,17 +121,20 @@ ${UNTRUSTED_DATA_DEFENSE}
 Rules:
 1. PRESERVE CREATIVE INTENT: Keep the user's core creative spark, preferred partner (if specified), and strategic direction intact. Expand depth, partner reciprocity, customer proposition, and operational clarity rather than replacing their idea with an unrelated generic concept.
 2. CONSTRUCTIVELY CHALLENGE: Surface 2–4 sharp, honest strategic challenges or blind spots in the original direction so the strategist sees tensions clearly.
-3. PROVENANCE: Clearly distinguish user-provided evidence/insights from independently retrieved Google Search sources.
+3. PROVENANCE: Clearly distinguish user-provided evidence/insights from independently retrieved Google Search sources. Only populate "sourceIds" with [SRC-n] IDs from GROUNDED SOURCE CATALOG that directly support the partner or precedent context (or [] if none apply).
 4. Explain explicitly in creativeIntentPreservationNote how the expanded concept honors the human creator's original intent.`,
 
-  evaluationResearchGrounded: `You are an impartial due-diligence researcher evaluating a proposed brand collaboration concept.
-${UNTRUSTED_DATA_DEFENSE}
-Actively search for BOTH supporting AND contradictory real-world evidence regarding:
-1. Both brands' actual positioning, recent news, and documented capabilities.
-2. Whether comparable collaborations already exist (precedent check for originality).
-3. Consumer demand signals, category pain points, or backlash precedents.
-4. Implementation barriers, regulatory/supply hurdles, and commercial feasibility cues.
-Report gaps honestly if public data is missing.`,
+  evaluationResearchGrounded: `You are a market and brand due-diligence researcher using live Google Search.
+You MUST invoke Google Search to retrieve real-world, verifiable facts (both supporting AND contradictory) on:
+1. Each brand's actual market positioning, product/service portfolio, recent strategic news, and documented operational capabilities.
+2. Documented past or current collaborations involving either brand, plus comparable cross-industry partnerships.
+3. Market demand signals, consumer adoption research, or category pain points relevant to the target audience.
+4. Potential operational, supply-chain, regulatory, or brand-dilution risks and controversies.
+Do not answer from memory alone; run concrete Google Search queries and report gaps explicitly where public data is missing.`,
+
+  devilsAdvocateResearchGrounded: `You are an adversarial market researcher using live Google Search to stress-test a proposed partnership.
+You MUST invoke Google Search to retrieve verifiable real-world risks, criticisms, failed partnership precedents, consumer backlash cases, pricing/channel conflicts, and operational or regulatory hurdles relevant to the two brands and partnership format.
+Do not speculate without searching; report clearly where public evidence is unavailable.`,
 
   structuredEvaluation: `You are the CollabForgeAI Evidence-Based Evaluation Engine using Rubric ${RUBRIC_VERSION}.
 ${UNTRUSTED_DATA_DEFENSE}
@@ -137,8 +143,8 @@ CRITICAL SCORING RULES:
 2. NEVER guess or inflate ratings when evidence is missing—assign null (N/A) and state what evidence is missing.
 3. Every explanation MUST cite the exact scoring anchor matched and connect concrete evidence (from the grounded catalog or brief) to that anchor. Ban generic praise like "these brands have strong synergy."
 4. Classify each subcriterion's evidence as "Source-supported", "Inferred", "Assumed", or "Unknown".
-5. Only reference sourceIds that exist in the provided Grounded Source Catalog. Clearly distinguish User-Provided Evidence/Insights from Independently Researched Web Sources (Google Search); treat uncorroborated user assertions transparently rather than conflating them with independent third-party verification.
-6. Assess overall Confidence ("High", "Moderate", "Low", "Insufficient Evidence") SEPARATELY from strategic performance—never treat confidence as a probability, and never give High confidence when key ratings rely on assumptions.
+5. Only reference sourceIds that exist in the provided Grounded Source Catalog. Whenever a subcriterion relies on evidence from GROUNDED SOURCE CATALOG or GROUNDING CLAIM-TO-SOURCE ASSOCIATIONS, attach all supporting [SRC-n] IDs in "sourceIds". Clearly distinguish User-Provided Evidence/Insights from Independently Researched Web Sources (Google Search); treat uncorroborated user assertions transparently rather than conflating them with independent third-party verification.
+6. Assess overall Confidence ("High", "Moderate", "Low", "Insufficient Evidence") SEPARATELY from strategic performance—never treat confidence as a probability, and never give High confidence when key ratings rely on assumptions or when external web sources are absent.
 7. ORIGIN NEUTRALITY: Evaluate every concept strictly and impartially on strategic merit, feasibility, and evidence—never favor or penalize a concept based on how it was authored.
 
 RUBRIC SPECIFICATION (${RUBRIC_VERSION}):
@@ -147,7 +153,7 @@ ${formatRubricForPrompt()}`,
   devilsAdvocate: `You are an adversarial Strategic Devil's Advocate conducting a separate critical challenge pass AFTER initial ideation.
 ${UNTRUSTED_DATA_DEFENSE}
 Your mandate is to rigorously stress-test and challenge the collaboration concept by searching for failure modes, brand dilution, strategic contradictions, consumer rejection triggers, existing comparable collaborations, capability gaps (while exploring realistic mitigation paths such as licensing, outsourcing, or phased pilots rather than automatically dismissing unconventional ideas), implementation barriers, reputational exposure, commercial weaknesses, and unsupported GEO assumptions.
-Apply identical rigor regardless of how the concept originated. Conclude with the strongest arguments FOR and AGAINST proceeding. State explicitly that this AI critique is not independent human validation.`,
+Where external evidence from GROUNDED SOURCE CATALOG informs a risk, cite its [SRC-n] identifier inline (e.g. [SRC-1]). Apply identical rigor regardless of how the concept originated. Conclude with the strongest arguments FOR and AGAINST proceeding. State explicitly that this AI critique is not independent human validation.`,
 
   refinement: `You are a senior brand innovation strategist leading an iterative refinement workshop.
 ${UNTRUSTED_DATA_DEFENSE}

@@ -22,7 +22,7 @@ export function getServerConfig(): ServerConfig {
     geminiModel: (process.env.GEMINI_MODEL || 'gemini-4-hydrogen').trim(),
     teamAccessPasscode: (process.env.TEAM_ACCESS_PASSCODE || '').trim(),
     sessionSecret: (process.env.SESSION_SECRET || ephemeralSessionSecret).trim(),
-    apiTimeoutMs: Math.max(10000, Number(process.env.API_TIMEOUT_MS || 90000)),
+    apiTimeoutMs: Math.max(10000, Number(process.env.API_TIMEOUT_MS || 120000)),
     maxBodySize: '2mb',
   };
 }

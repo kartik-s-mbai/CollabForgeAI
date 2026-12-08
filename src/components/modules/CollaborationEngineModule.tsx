@@ -33,6 +33,7 @@ import type {
   ConceptEvaluation,
   CreativityTechniqueId,
   DiscoveryQuestion,
+  GroundedSource,
   IdeationMode,
   RiskTier,
   UserEvidenceItem,
@@ -119,6 +120,11 @@ export function CollaborationEngineModule({
   const [error, setError] = useState<ApiClientError | Error | string | null>(null);
   const [tierFilter, setTierFilter] = useState<'All' | RiskTier | 'Rejected'>('All');
   const [originFilter, setOriginFilter] = useState<'all' | IdeationMode>('all');
+  const [portfolioResearchInfo, setPortfolioResearchInfo] = useState<{
+    sources: GroundedSource[];
+    researchFailed?: boolean;
+    disclosure?: string;
+  } | null>(null);
 
   // Confirmation gates (never overwrite manual work without explicit consent)
   const [confirmPortfolioReplace, setConfirmPortfolioReplace] = useState(false);
@@ -181,6 +187,7 @@ export function CollaborationEngineModule({
     concept: CollaborationConcept;
     creativeIntentPreservationNote: string;
     challenges: string[];
+    researchDisclosure?: string;
   } | null>(null);
 
   // Inline Edit Concept State
@@ -264,6 +271,11 @@ export function CollaborationEngineModule({
         res.techniqueRationale,
         suggestedPartner
       );
+      setPortfolioResearchInfo({
+        sources: res.sources || [],
+        researchFailed: res.researchFailed,
+        disclosure: res.researchDisclosure,
+      });
       onUpdateConcepts([...preserved, ...res.concepts]);
       setStudioOpen(false);
     } catch (err) {
@@ -303,6 +315,16 @@ export function CollaborationEngineModule({
         onUpdateConcepts(
           concepts.map((c) => (c.id === target.id ? replacement : c))
         );
+      }
+      if ((res.sources && res.sources.length > 0) || res.researchDisclosure) {
+        setPortfolioResearchInfo((prev) => ({
+          sources:
+            res.sources && res.sources.length > 0
+              ? res.sources
+              : prev?.sources || [],
+          researchFailed: res.researchFailed,
+          disclosure: res.researchDisclosure,
+        }));
       }
     } catch (err) {
       setError(err instanceof Error ? err : String(err));
@@ -507,7 +529,18 @@ export function CollaborationEngineModule({
         concept: res.concept,
         creativeIntentPreservationNote: res.creativeIntentPreservationNote,
         challenges: res.challenges,
+        researchDisclosure: res.researchDisclosure,
       });
+      if ((res.sources && res.sources.length > 0) || res.researchDisclosure) {
+        setPortfolioResearchInfo((prev) => ({
+          sources:
+            res.sources && res.sources.length > 0
+              ? res.sources
+              : prev?.sources || [],
+          researchFailed: res.researchFailed,
+          disclosure: res.researchDisclosure,
+        }));
+      }
     } catch (err) {
       setError(err instanceof Error ? err : String(err));
     } finally {
@@ -1449,6 +1482,37 @@ export function CollaborationEngineModule({
                 </div>
               </div>
 
+              {stagedProposal.researchDisclosure && (
+                <div className="border border-[#8A6D3B] bg-[#1D1912] px-3.5 py-2 text-xs text-[#E4D4B5]">
+                  {stagedProposal.researchDisclosure}
+                </div>
+              )}
+
+              {stagedProposal.concept.sources.length > 0 && (
+                <div className="border-t border-[#2C2A27] pt-3 space-y-1.5 text-xs">
+                  <span className="text-[#C6A66B] font-medium block">
+                    Retrieved Grounding Sources ({stagedProposal.concept.sources.length})
+                  </span>
+                  <div className="flex flex-wrap gap-3">
+                    {stagedProposal.concept.sources.map((src) => (
+                      <a
+                        key={src.id}
+                        href={src.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] text-[#E4D4B5] hover:text-[#C6A66B] underline underline-offset-2"
+                      >
+                        <span className="font-mono text-[#C6A66B]">[{src.id}]</span>
+                        <span>
+                          {src.title} ({src.domain})
+                        </span>
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[#2C2A27] pt-4">
                 <button
                   type="button"
@@ -1504,6 +1568,39 @@ export function CollaborationEngineModule({
           title="Expanding & Stress-Testing Your Concept Seed"
           stageDescription="Researching partner capabilities and precedents while preserving your original creative intent."
         />
+      )}
+
+      {portfolioResearchInfo?.disclosure && (
+        <div className="border border-[#8A6D3B] bg-[#1D1912] px-4 py-2.5 text-xs text-[#E4D4B5]">
+          {portfolioResearchInfo.disclosure}
+        </div>
+      )}
+
+      {portfolioResearchInfo && portfolioResearchInfo.sources.length > 0 && (
+        <ExpandablePanel
+          title={`Ideation Web Grounding Sources (${portfolioResearchInfo.sources.length})`}
+          subtitle="Live Google Search sources consulted during precedent and partner discovery."
+        >
+          <div className="grid gap-2 sm:grid-cols-2">
+            {portfolioResearchInfo.sources.map((src) => (
+              <a
+                key={src.id}
+                href={src.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={src.snippet || src.title}
+                className="flex items-center justify-between gap-2 border border-[#2C2A27] bg-[#101010] px-3 py-2 text-xs hover:border-[#C6A66B] transition-colors"
+              >
+                <span className="truncate">
+                  <span className="font-mono text-[#C6A66B] mr-1.5">[{src.id}]</span>
+                  <span className="text-[#F3F0E9]">{src.title}</span>
+                  <span className="text-[#A09D96] ml-1.5">({src.domain})</span>
+                </span>
+                <ExternalLink className="h-3 w-3 shrink-0 text-[#A09D96]" />
+              </a>
+            ))}
+          </div>
+        </ExpandablePanel>
       )}
 
       {/* Portfolio Header + Filters */}
@@ -2072,9 +2169,13 @@ export function CollaborationEngineModule({
                                 href={src.url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-[11px] text-[#A09D96] hover:text-[#C6A66B]"
+                                title={src.snippet || src.title}
+                                className="inline-flex items-center gap-1 text-[11px] text-[#E4D4B5] hover:text-[#C6A66B] underline underline-offset-2"
                               >
-                                <span>[Web: {src.domain}]</span>
+                                <span className="font-mono text-[#C6A66B]">[{src.id}]</span>
+                                <span>
+                                  {src.title} ({src.domain})
+                                </span>
                                 <ExternalLink className="h-3 w-3" />
                               </a>
                             ))}

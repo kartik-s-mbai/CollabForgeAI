@@ -239,16 +239,36 @@ Retrieve verifiable facts about:
   let researchOutput: GroundedResearchOutput = {
     researchText: '',
     sources: [],
+    claimSupports: [],
     researchFailed: false,
     disclosure: undefined,
     modelUsed: '',
+    diagnostics: {
+      contextLabel: 'brand intelligence research',
+      modelUsed: '',
+      passesExecuted: 0,
+      searchQueries: [],
+      rawChunksCount: 0,
+      rawSupportsCount: 0,
+      validSourcesCount: 0,
+      droppedChunksCount: 0,
+      claimAssociationsCount: 0,
+      researchFailed: false,
+    },
   };
 
   try {
+    const fallbackQueries = [
+      `"${brief.primaryBrand}" brand positioning products collaborations competitors`,
+      !brief.preferredPartnerUnknown && brief.preferredPartner
+        ? `"${brief.preferredPartner}" brand positioning products collaborations`
+        : `"${brief.primaryBrand}" market trends strategic partnerships`,
+    ];
     researchOutput = await runGroundedResearch(
       researchPrompt,
       SYSTEM_PROMPTS.brandResearchGrounded,
-      'brand intelligence research'
+      'brand intelligence research',
+      { fallbackQueries }
     );
   } catch (err) {
     // Hard auth/quota errors must surface cleanly; allow explicit research-degraded disclosure only if not a key/quota error
@@ -263,12 +283,25 @@ Retrieve verifiable facts about:
     researchOutput = {
       researchText: '',
       sources: [],
+      claimSupports: [],
       researchFailed: true,
       disclosure:
         err instanceof Error
           ? `Grounded web research failed (${err.message}). Profile relies on user brief and explicit assumptions.`
           : 'Grounded web research was unavailable.',
       modelUsed: '',
+      diagnostics: {
+        contextLabel: 'brand intelligence research',
+        modelUsed: '',
+        passesExecuted: 0,
+        searchQueries: [],
+        rawChunksCount: 0,
+        rawSupportsCount: 0,
+        validSourcesCount: 0,
+        droppedChunksCount: 0,
+        claimAssociationsCount: 0,
+        researchFailed: true,
+      },
     };
   }
 
@@ -336,7 +369,11 @@ Retrieve verifiable facts about:
 Follow-up Discovery Answers:
 ${answeredContext || 'None'}
 
-${wrapUntrustedResearch(researchOutput.researchText, researchOutput.sources)}
+${wrapUntrustedResearch(
+  researchOutput.researchText,
+  researchOutput.sources,
+  researchOutput.claimSupports
+)}
 
 Synthesize the Brand Intelligence Profile JSON. Detect 1–3 genuine strategic contradictions or creative tensions between the brief's objectives/constraints and the brand's reality, framing each as a creative opportunity.`;
 
@@ -399,6 +436,17 @@ Synthesize the Brand Intelligence Profile JSON. Detect 1–3 genuine strategic c
   );
 
   data.modelUsed = modelUsed;
+  console.info(
+    `[CollabForgeAI Grounding] brand-profile-synthesis ${JSON.stringify({
+      primaryBrand: brief.primaryBrand,
+      sourcesCount: data.sources.length,
+      claimsCount: data.claims.length,
+      sourceSupportedClaimsCount: data.claims.filter((c) => c.classification === 'Source-supported')
+        .length,
+      claimsWithSourceIdsCount: data.claims.filter((c) => c.sourceIds.length > 0).length,
+      researchFailed: data.researchFailed,
+    })}`
+  );
   return { profile: data, promptVersion: PROMPT_VERSIONS.brandResearch };
 }
 
@@ -463,8 +511,54 @@ const CONCEPT_ITEM_SCHEMA = {
     'potentialStrategicValue',
     'preliminaryRisksAndAssumptions',
     'comparableExistingCollaborations',
+    'sourceIds',
   ],
 };
+
+function matchesBrandOrPrecedentTokens(
+  source: GroundedSource,
+  partnerBrand: string,
+  comparables: string[]
+): boolean {
+  const haystack = `${source.title} ${source.snippet || ''} ${source.domain}`.toLowerCase();
+  const partnerClean = partnerBrand.trim().toLowerCase();
+  if (partnerClean.length >= 3) {
+    if (haystack.includes(partnerClean)) return true;
+    const partnerTokens = partnerClean.split(/\s+/).filter((t) => t.length >= 4);
+    if (partnerTokens.length > 0 && partnerTokens.every((t) => haystack.includes(t))) {
+      return true;
+    }
+  }
+  for (const comp of comparables) {
+    const tokens = comp
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 5);
+    const hits = tokens.filter((t) => haystack.includes(t));
+    if (hits.length >= 2) return true;
+  }
+  return false;
+}
+
+export function selectConceptSources(
+  rawSourceIds: unknown,
+  allSources: GroundedSource[],
+  conceptData: { partnerBrand: string; comparableExistingCollaborations: string[] }
+): GroundedSource[] {
+  if (allSources.length === 0) return [];
+  const citedIds = filterValidSourceIds(rawSourceIds, allSources);
+  if (citedIds.length > 0) {
+    return allSources.filter((s) => citedIds.includes(s.id));
+  }
+  // Never blindly pad with sources.slice(0, 3). Only retain sources whose title/snippet/domain genuinely match the partner or cited precedents.
+  return allSources.filter((s) =>
+    matchesBrandOrPrecedentTokens(
+      s,
+      conceptData.partnerBrand,
+      conceptData.comparableExistingCollaborations
+    )
+  );
+}
 
 function parseConceptItem(
   raw: unknown,
@@ -497,11 +591,12 @@ function parseConceptItem(
         ? item.techniqueUsed
         : 'conceptual-blending';
 
-  const citedIds = filterValidSourceIds(item.sourceIds, sources);
-  const conceptSources =
-    citedIds.length > 0
-      ? sources.filter((s) => citedIds.includes(s.id))
-      : sources.slice(0, 3);
+  const partnerBrandName = asNonEmptyString(item.partnerBrand, 'Unnamed Partner');
+  const comparables = asStringArray(item.comparableExistingCollaborations);
+  const conceptSources = selectConceptSources(item.sourceIds, sources, {
+    partnerBrand: partnerBrandName,
+    comparableExistingCollaborations: comparables,
+  });
 
   const now = new Date().toISOString();
   const initialContrib: ConceptContribution = {
@@ -556,6 +651,8 @@ export async function generateCollaborationPortfolio(params: {
   modelUsed: string;
   promptVersion: string;
   sources: GroundedSource[];
+  researchFailed: boolean;
+  researchDisclosure?: string;
 }> {
   const {
     brief,
@@ -577,19 +674,42 @@ export async function generateCollaborationPortfolio(params: {
 
   let researchText = '';
   let sources: GroundedSource[] = [];
+  let claimSupports: Array<{ claimText: string; sourceIds: string[] }> = [];
+  let researchFailed = false;
+  let researchDisclosure: string | undefined;
 
   if (groundedResearch) {
     try {
-      const precedentPrompt = `Search for existing brand collaborations involving "${brief.primaryBrand}"${
-        suggestedPartner ? ` or "${suggestedPartner}"` : ''
-      } and comparable cross-industry partnerships relevant to: ${brief.businessObjective}. Identify established collaborations we should avoid duplicating and real complementary brands worth considering.`;
+      const targetPartner =
+        suggestedPartner.trim() ||
+        (!brief.preferredPartnerUnknown && brief.preferredPartner ? brief.preferredPartner.trim() : '');
+      const precedentPrompt = `Search the live web for real-world brand collaborations, strategic partnerships, and complementary brand candidates for "${brief.primaryBrand}"${
+        targetPartner ? ` and "${targetPartner}"` : ''
+      } aligned with the objective: ${brief.businessObjective}.
+Retrieve verifiable information on:
+1. Documented existing collaborations involving "${brief.primaryBrand}"${targetPartner ? ` or "${targetPartner}"` : ''} (so we avoid duplicating existing activations).
+2. Real complementary partner brands in adjacent or cultural/design/sustainability/experience categories${brief.brandValuesAndConstraints ? ` respecting: ${brief.brandValuesAndConstraints}` : ''}.
+3. Notable cross-industry brand collaboration precedents serving similar audiences.`;
+
+      const fallbackQueries = [
+        `"${brief.primaryBrand}" brand collaborations partnerships`,
+        targetPartner
+          ? `"${targetPartner}" brand collaborations products partnerships`
+          : `"${brief.primaryBrand}" strategic brand partnerships case studies`,
+        `${brief.primaryBrand} luxury design retail cultural collaboration precedent`,
+      ];
+
       const res = await runGroundedResearch(
         precedentPrompt,
         SYSTEM_PROMPTS.ideaResearchGrounded,
-        'collaboration precedent research'
+        'collaboration precedent research',
+        { fallbackQueries }
       );
       researchText = res.researchText;
       sources = res.sources;
+      claimSupports = res.claimSupports;
+      researchFailed = res.researchFailed;
+      researchDisclosure = res.disclosure;
     } catch (err) {
       if (
         err instanceof ApiWorkflowError &&
@@ -599,7 +719,10 @@ export async function generateCollaborationPortfolio(params: {
       ) {
         throw err;
       }
-      researchText = 'Precedent web search unavailable; evaluate originality cautiously.';
+      researchFailed = true;
+      researchDisclosure =
+        'Precedent web search unavailable; evaluate originality and brand facts cautiously.';
+      researchText = researchDisclosure;
     }
   }
 
@@ -647,7 +770,7 @@ ${tierInstruction}
 
 ${
   groundedResearch
-    ? wrapUntrustedResearch(researchText, sources)
+    ? wrapUntrustedResearch(researchText, sources, claimSupports)
     : 'No external web search performed in this experimental baseline condition.'
 }`;
 
@@ -718,6 +841,15 @@ ${
     ThinkingLevel.MEDIUM
   );
 
+  console.info(
+    `[CollabForgeAI Grounding] portfolio-concepts-generated ${JSON.stringify({
+      conceptsCount: data.concepts.length,
+      conceptsWithSourcesCount: data.concepts.filter((c) => c.sources.length > 0).length,
+      portfolioSourcesCount: sources.length,
+      researchFailed,
+    })}`
+  );
+
   return {
     ...data,
     modelUsed,
@@ -725,6 +857,8 @@ ${
       ? PROMPT_VERSIONS.baselineGeneration
       : PROMPT_VERSIONS.ideaGeneration,
     sources,
+    researchFailed,
+    researchDisclosure,
   };
 }
 
@@ -831,6 +965,8 @@ export async function expandCollaborativeConcept(params: {
   modelUsed: string;
   promptVersion: string;
   sources: GroundedSource[];
+  researchFailed: boolean;
+  researchDisclosure?: string;
 }> {
   const { brief, brandProfile, draft, followUpAnswers } = params;
   const initialDirection = asNonEmptyString(draft.initialDirection);
@@ -848,18 +984,31 @@ export async function expandCollaborativeConcept(params: {
 
   let researchText = '';
   let sources: GroundedSource[] = [];
+  let claimSupports: Array<{ claimText: string; sourceIds: string[] }> = [];
+  let researchFailed = false;
+  let researchDisclosure: string | undefined;
 
   try {
     const searchSubject = partnerBrand
       ? `"${brief.primaryBrand}" and "${partnerBrand}"`
       : `"${brief.primaryBrand}" brand collaborations matching: ${initialDirection.slice(0, 120)}`;
+    const fallbackQueries = [
+      partnerBrand
+        ? `"${partnerBrand}" brand products positioning collaborations`
+        : `"${brief.primaryBrand}" brand collaborations partnerships`,
+      `"${brief.primaryBrand}" "${partnerBrand || brief.businessObjective.slice(0, 60)}"`,
+    ];
     const res = await runGroundedResearch(
-      `Research capabilities, audience fit, and existing collaboration precedents for ${searchSubject}. Verify whether similar collaborations already exist.`,
+      `Search the live web for real-world brand capabilities, audience fit, and existing collaboration precedents for ${searchSubject}. Verify whether similar collaborations already exist.`,
       SYSTEM_PROMPTS.ideaResearchGrounded,
-      'collaborative ideation research'
+      'collaborative ideation research',
+      { fallbackQueries }
     );
     researchText = res.researchText;
     sources = res.sources;
+    claimSupports = res.claimSupports;
+    researchFailed = res.researchFailed;
+    researchDisclosure = res.disclosure;
   } catch (err) {
     if (
       err instanceof ApiWorkflowError &&
@@ -869,7 +1018,10 @@ export async function expandCollaborativeConcept(params: {
     ) {
       throw err;
     }
-    researchText = 'Web precedent lookup unavailable; flag precedent assumptions explicitly.';
+    researchFailed = true;
+    researchDisclosure =
+      'Web precedent lookup unavailable; flag precedent assumptions explicitly.';
+    researchText = researchDisclosure;
   }
 
   const qaBlock =
@@ -910,7 +1062,7 @@ ${qaBlock}
 
 ${formatUserEvidenceForPrompt(brandProfile, undefined, draft.userEvidence)}
 
-${wrapUntrustedResearch(researchText, sources)}
+${wrapUntrustedResearch(researchText, sources, claimSupports)}
 
 Expand and operationally sharpen this collaboration concept while preserving the strategist's original creative intent. Surface 2–4 constructive strategic challenges in "challenges", and explain how creative intent was honored in "creativeIntentPreservationNote".`;
 
@@ -984,11 +1136,21 @@ Expand and operationally sharpen this collaboration concept while preserving the
     ThinkingLevel.MEDIUM
   );
 
+  console.info(
+    `[CollabForgeAI Grounding] collaborative-expansion-sources ${JSON.stringify({
+      conceptSourcesCount: data.concept.sources.length,
+      portfolioSourcesCount: sources.length,
+      researchFailed,
+    })}`
+  );
+
   return {
     ...data,
     modelUsed,
     promptVersion: PROMPT_VERSIONS.collaborativeExpansion,
     sources,
+    researchFailed,
+    researchDisclosure,
   };
 }
 
@@ -999,8 +1161,9 @@ export function buildEvaluationPrompt(params: {
   concept: CollaborationConcept;
   researchText: string;
   sources: GroundedSource[];
+  claimSupports?: Array<{ claimText: string; sourceIds: string[] }>;
 }): string {
-  const { brief, brandProfile, concept, researchText, sources } = params;
+  const { brief, brandProfile, concept, researchText, sources, claimSupports } = params;
   return `${formatBriefForPrompt(brief)}
 
 ${formatProfileForPrompt(brandProfile)}
@@ -1021,7 +1184,7 @@ CONCEPT UNDER EVALUATION (Hypothetical v${concept.versionNumber}):
 
 ${formatUserEvidenceForPrompt(brandProfile, concept)}
 
-${wrapUntrustedResearch(researchText, sources)}
+${wrapUntrustedResearch(researchText, sources, claimSupports)}
 
 Evaluate all 6 criteria and all 18 subcriteria rigorously using the exact subcriterion IDs from the rubric. Do NOT calculate overall percentages—return exact subcriterion ratings ("0".."4" or "N/A") and evidence-grounded explanations.`;
 }
@@ -1034,27 +1197,35 @@ export async function evaluateConcept(params: {
 }): Promise<{ evaluation: ConceptEvaluation; promptVersion: string }> {
   const { brief, brandProfile, concept } = params;
 
-  const researchPrompt = `Conduct impartial due-diligence research to evaluate a HYPOTHETICAL collaboration between "${brief.primaryBrand}" and "${concept.partnerBrand}" titled "${concept.conceptName}" (${concept.collaborationType}).
-Concept summary: ${concept.description}
+  const researchPrompt = `Search the live web for factual due-diligence evidence regarding "${brief.primaryBrand}" and "${concept.partnerBrand}" to inform an evaluation of a proposed ${concept.collaborationType} partnership:
 
-Search specifically for:
-1. "${concept.partnerBrand}" positioning, capabilities, target consumers, and recent strategic news.
-2. Any existing or past collaborations involving "${brief.primaryBrand}" or "${concept.partnerBrand}", or comparable cross-industry partnerships.
-3. Market evidence for or against consumer demand for "${concept.consumerProblemOrOpportunity}".
-4. Potential capability gaps, regulatory/operational hurdles, or brand dilution controversies.`;
+1. "${concept.partnerBrand}" brand positioning, core products/services, operational capabilities, target consumers, and recent strategic news.
+2. Existing or past collaborations involving "${brief.primaryBrand}" or "${concept.partnerBrand}", plus comparable cross-industry partnerships.
+3. Consumer demand, market trends, or industry evidence related to: ${concept.consumerProblemOrOpportunity}.
+4. Potential capability gaps, regulatory or supply hurdles, or brand dilution controversies involving "${brief.primaryBrand}" or "${concept.partnerBrand}".`;
+
+  const fallbackQueries = [
+    `"${concept.partnerBrand}" brand positioning products news`,
+    `"${brief.primaryBrand}" "${concept.partnerBrand}" partnership OR collaboration`,
+    `"${brief.primaryBrand}" brand collaborations partnerships`,
+    `"${concept.partnerBrand}" consumer reception OR operational challenges OR risks`,
+  ];
 
   let researchText = '';
   let sources: GroundedSource[] = [];
+  let claimSupports: Array<{ claimText: string; sourceIds: string[] }> = [];
   let researchDisclosure: string | undefined;
 
   try {
     const res = await runGroundedResearch(
       researchPrompt,
       SYSTEM_PROMPTS.evaluationResearchGrounded,
-      'evidence-based concept evaluation research'
+      'evidence-based concept evaluation research',
+      { fallbackQueries }
     );
     researchText = res.researchText;
     sources = res.sources;
+    claimSupports = res.claimSupports;
     researchDisclosure = res.disclosure;
   } catch (err) {
     if (
@@ -1161,6 +1332,7 @@ Search specifically for:
     concept,
     researchText,
     sources,
+    claimSupports,
   });
 
   const combinedUserEvidence: UserEvidenceItem[] = [
@@ -1264,7 +1436,7 @@ Search specifically for:
       });
 
       const confObj = (obj.confidence || {}) as Record<string, unknown>;
-      const confLevel =
+      let confLevel: ConceptEvaluation['confidence']['level'] =
         confObj.level === 'High' ||
         confObj.level === 'Moderate' ||
         confObj.level === 'Low' ||
@@ -1273,6 +1445,20 @@ Search specifically for:
           : sources.length === 0
             ? 'Low'
             : 'Moderate';
+
+      if (sources.length === 0) {
+        if (combinedUserEvidence.length === 0 && (confLevel === 'High' || confLevel === 'Moderate')) {
+          confLevel = 'Low';
+        } else if (confLevel === 'High') {
+          confLevel = 'Moderate';
+        }
+      }
+
+      const effectiveDisclosure =
+        researchDisclosure ||
+        (sources.length === 0
+          ? 'No external web sources were retrieved for this evaluation; ratings rely on the user brief and explicit assumptions, and items lacking sufficient evidence are marked N/A.'
+          : undefined);
 
       return {
         conceptId: concept.id,
@@ -1297,7 +1483,7 @@ Search specifically for:
         recommendedValidationSteps: asStringArray(obj.recommendedValidationSteps),
         sources,
         userEvidenceUsed: combinedUserEvidence,
-        researchLimitedDisclosure: researchDisclosure,
+        researchLimitedDisclosure: effectiveDisclosure,
         needsReassessment: false,
         reassessmentReason: undefined,
       };
@@ -1307,6 +1493,19 @@ Search specifically for:
   );
 
   data.modelUsed = modelUsed;
+  const allSubs = data.criteria.flatMap((c) => c.subcriteria);
+  console.info(
+    `[CollabForgeAI Grounding] evaluation-complete ${JSON.stringify({
+      conceptId: concept.id,
+      sourcesCount: data.sources.length,
+      totalSubcriteria: allSubs.length,
+      naRatingsCount: allSubs.filter((s) => s.rating === null).length,
+      sourceSupportedCount: allSubs.filter((s) => s.evidenceClassification === 'Source-supported').length,
+      subcriteriaWithSourceIdsCount: allSubs.filter((s) => s.sourceIds.length > 0).length,
+      confidenceLevel: data.confidence.level,
+    })}`
+  );
+
   return {
     evaluation: data,
     promptVersion: PROMPT_VERSIONS.structuredEvaluation,
@@ -1323,16 +1522,26 @@ export async function runDevilsAdvocate(params: {
 
   let researchText = '';
   let sources: GroundedSource[] = [];
+  let claimSupports: Array<{ claimText: string; sourceIds: string[] }> = [];
+  let researchDisclosure: string | undefined;
 
   try {
-    const challengeQuery = `Search for criticisms, brand dilution controversies, failed partnerships, consumer backlash, or operational barriers related to "${brief.primaryBrand}", "${concept.partnerBrand}", or "${concept.collaborationType}" brand collaborations similar to "${concept.conceptName}".`;
+    const challengeQuery = `Search the live web for real-world brand criticisms, brand dilution controversies, failed cross-brand partnerships, consumer backlash, or operational/regulatory barriers relevant to "${brief.primaryBrand}", "${concept.partnerBrand}", or comparable ${concept.collaborationType} brand collaborations.`;
+    const fallbackQueries = [
+      `"${brief.primaryBrand}" controversy OR criticism OR partnership backlash`,
+      `"${concept.partnerBrand}" controversy OR criticism OR brand dilution`,
+      `"${concept.partnerBrand}" operational challenges regulatory supply risks`,
+    ];
     const res = await runGroundedResearch(
       challengeQuery,
-      SYSTEM_PROMPTS.evaluationResearchGrounded,
-      "Devil's Advocate adversarial research"
+      SYSTEM_PROMPTS.devilsAdvocateResearchGrounded,
+      "Devil's Advocate adversarial research",
+      { fallbackQueries }
     );
     researchText = res.researchText;
     sources = res.sources;
+    claimSupports = res.claimSupports;
+    researchDisclosure = res.disclosure;
   } catch (err) {
     if (
       err instanceof ApiWorkflowError &&
@@ -1342,6 +1551,8 @@ export async function runDevilsAdvocate(params: {
     ) {
       throw err;
     }
+    researchDisclosure =
+      "Adversarial web search was unavailable; Devil's Advocate points rely on concept details and structural critique.";
   }
 
   const schema = {
@@ -1402,7 +1613,7 @@ ${
 
 ${formatUserEvidenceForPrompt(null, concept)}
 
-${wrapUntrustedResearch(researchText, sources)}
+${wrapUntrustedResearch(researchText, sources, claimSupports)}
 
 Execute an impartial, rigorous Devil's Advocate challenge. For capability gaps, explicitly identify realistic pathways (licensing, co-manufacturing, specialist partners, phased pilots) rather than dismissing unconventional ideas reflexively.`;
 
@@ -1438,6 +1649,7 @@ Execute an impartial, rigorous Devil's Advocate challenge. For capability gaps, 
         strongestArgumentsFor: asStringArray(obj.strongestArgumentsFor),
         strongestArgumentsAgainst: asStringArray(obj.strongestArgumentsAgainst),
         sources,
+        researchDisclosure,
       };
     },
     "Devil's Advocate critique",
@@ -1445,6 +1657,13 @@ Execute an impartial, rigorous Devil's Advocate challenge. For capability gaps, 
   );
 
   data.modelUsed = modelUsed;
+  console.info(
+    `[CollabForgeAI Grounding] devils-advocate-complete ${JSON.stringify({
+      conceptId: concept.id,
+      sourcesCount: data.sources.length,
+      hasDisclosure: Boolean(data.researchDisclosure),
+    })}`
+  );
   return { critique: data, promptVersion: PROMPT_VERSIONS.devilsAdvocate };
 }
 
@@ -1597,6 +1816,24 @@ Revise the concept thoughtfully, preserving its core creative proposition wherev
     brandProfile,
     concept: data.refinedConcept,
   });
+
+  // Preserve verified citations and merge newly discovered relevant sources for the refined concept
+  const relevantEvalSources = selectConceptSources([], newEvaluation.sources, {
+    partnerBrand: data.refinedConcept.partnerBrand,
+    comparableExistingCollaborations: data.refinedConcept.comparableExistingCollaborations,
+  });
+  const seenUrls = new Set(data.refinedConcept.sources.map((s) => s.url));
+  const mergedConceptSources = [...data.refinedConcept.sources];
+  for (const s of relevantEvalSources) {
+    if (!seenUrls.has(s.url)) {
+      seenUrls.add(s.url);
+      mergedConceptSources.push({
+        ...s,
+        id: `SRC-${mergedConceptSources.length + 1}`,
+      });
+    }
+  }
+  data.refinedConcept.sources = mergedConceptSources;
 
   return {
     ...data,

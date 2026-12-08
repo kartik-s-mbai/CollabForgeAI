@@ -71,21 +71,29 @@ export function StrategyReportModule({
     }
   }, [evaluation, session.criterionWeights]);
 
-  // Deduplicated independently researched bibliography across Brand Profile, Concepts, Evaluation, and Devil's Advocate
+  // Deduplicated independently researched bibliography preserving stage origin & source IDs
   const allSources = useMemo(() => {
-    const map = new Map<string, GroundedSource>();
-    const addList = (list?: GroundedSource[]) => {
+    const map = new Map<
+      string,
+      GroundedSource & { stages: string[] }
+    >();
+    const addList = (list: GroundedSource[] | undefined, stage: string) => {
       if (!list) return;
       for (const s of list) {
-        if (s.url && !map.has(s.url)) {
-          map.set(s.url, s);
+        if (!s.url) continue;
+        const existing = map.get(s.url);
+        if (existing) {
+          if (!existing.stages.includes(stage)) existing.stages.push(stage);
+          if (!existing.snippet && s.snippet) existing.snippet = s.snippet;
+        } else {
+          map.set(s.url, { ...s, stages: [stage] });
         }
       }
     };
-    addList(session.brandProfile?.sources);
-    session.concepts.forEach((c) => addList(c.sources));
-    addList(evaluation?.sources);
-    addList(evaluation?.devilsAdvocate?.sources);
+    addList(session.brandProfile?.sources, 'Discover');
+    session.concepts.forEach((c) => addList(c.sources, `Ideate (${c.partnerBrand})`));
+    addList(evaluation?.sources, 'Evaluate');
+    addList(evaluation?.devilsAdvocate?.sources, "Devil's Advocate");
     return Array.from(map.values());
   }, [session.brandProfile, session.concepts, evaluation]);
 
@@ -123,6 +131,54 @@ export function StrategyReportModule({
   };
 
   const handleExportMarkdown = () => {
+    const subcriterionLines: string[] = [];
+    if (evaluation && scoreSummary) {
+      EVALUATION_RUBRIC.forEach((def) => {
+        const crit = evaluation.criteria.find((c) => c.criterionId === def.id);
+        if (!crit) return;
+        subcriterionLines.push(`### ${def.label}`);
+        crit.subcriteria.forEach((sub) => {
+          const cited = sub.sourceIds
+            .map((sid) => evaluation.sources.find((s) => s.id === sid))
+            .filter((s): s is GroundedSource => Boolean(s))
+            .map((s) => `[${s.id}: ${s.title} (${s.url})]`)
+            .join(', ');
+          subcriterionLines.push(
+            `- **${sub.subcriterionLabel}** — Rating: ${
+              sub.rating === null ? 'N/A' : `${sub.rating}/4`
+            } | Evidence: ${sub.evidenceClassification}\n  Reasoning: ${
+              sub.explanation
+            }\n  Supporting Evidence: ${sub.supportingEvidence}${
+              cited ? `\n  Citations: ${cited}` : ''
+            }`
+          );
+        });
+        subcriterionLines.push('');
+      });
+    }
+
+    const advocateLines: string[] = [];
+    if (evaluation?.devilsAdvocate) {
+      const da = evaluation.devilsAdvocate;
+      advocateLines.push(`## 4. Strategic Devil's Advocate Critique`);
+      if (da.researchDisclosure) {
+        advocateLines.push(`> Disclosure: ${da.researchDisclosure}`);
+      }
+      advocateLines.push(
+        `### Case FOR Proceeding`,
+        ...da.strongestArgumentsFor.map((a) => `- ${a}`),
+        '',
+        `### Case AGAINST Proceeding`,
+        ...da.strongestArgumentsAgainst.map((a) => `- ${a}`),
+        '',
+        `### Adversarial Sources (${da.sources.length})`,
+        ...(da.sources.length > 0
+          ? da.sources.map((s) => `- [${s.id}] ${s.title} (${s.domain}) — ${s.url}`)
+          : ['None retrieved.']),
+        ''
+      );
+    }
+
     const lines: string[] = [
       `# CollabForgeAI — Strategic Collaboration Report`,
       `Generated: ${new Date().toISOString()}`,
@@ -146,10 +202,24 @@ export function StrategyReportModule({
       '',
       `## 3. Evaluation Summary (${scoreSummary?.rubricVersion || 'v1.0.0'})`,
       scoreSummary
-        ? `- Overall Status: ${scoreSummary.overallStatus}\n- Overall Score: ${roundDisplayScore(scoreSummary.overallScore)}\n- Confidence: ${evaluation?.confidence.level}${evaluation?.needsReassessment ? '\n- Note: REASSESSMENT REQUIRED (concept modified after evaluation)' : ''}`
+        ? `- Overall Status: ${scoreSummary.overallStatus}\n- Overall Score: ${
+            scoreSummary.overallStatus === 'complete'
+              ? `${roundDisplayScore(scoreSummary.overallScore)} / 100`
+              : `Incomplete (${scoreSummary.completeWeightCoveragePct.toFixed(0)}% complete coverage)`
+          }\n- Confidence: ${evaluation?.confidence.level}${
+            evaluation?.researchLimitedDisclosure
+              ? `\n- Research Disclosure: ${evaluation.researchLimitedDisclosure}`
+              : ''
+          }${
+            evaluation?.needsReassessment
+              ? '\n- Note: REASSESSMENT REQUIRED (concept modified after evaluation)'
+              : ''
+          }`
         : 'No formal evaluation recorded.',
       '',
-      `## 4. User-Provided Research, URLs & Strategic Insights`,
+      ...subcriterionLines,
+      ...advocateLines,
+      `## 5. User-Provided Research, URLs & Strategic Insights`,
       ...(allUserEvidence.length > 0
         ? allUserEvidence.map(
             (e, i) =>
@@ -157,9 +227,14 @@ export function StrategyReportModule({
           )
         : ['None recorded.']),
       '',
-      `## 5. Independently Researched Grounding Sources (Google Search)`,
+      `## 6. Independently Researched Grounding Sources (Google Search)`,
       ...(allSources.length > 0
-        ? allSources.map((s, i) => `${i + 1}. ${s.title} (${s.domain}) — ${s.url}`)
+        ? allSources.map(
+            (s, i) =>
+              `${i + 1}. [${s.id} · ${s.stages.join(', ')}] ${s.title} (${s.domain}) — ${s.url}${
+                s.snippet ? `\n   Excerpt: ${s.snippet}` : ''
+              }`
+          )
         : ['None recorded.']),
     ];
     downloadTextFile(
@@ -481,7 +556,13 @@ export function StrategyReportModule({
               </tbody>
             </table>
 
-            {/* Subcriterion justifications */}
+            {evaluation.researchLimitedDisclosure && (
+              <div className="border border-[#8A6D3B] bg-[#1D1912] p-3 text-xs text-[#E4D4B5]">
+                {evaluation.researchLimitedDisclosure}
+              </div>
+            )}
+
+            {/* Subcriterion justifications with claim-level source citations */}
             <div className="space-y-3 pt-2">
               {EVALUATION_RUBRIC.map((def) => {
                 const crit = evaluation.criteria.find(
@@ -491,17 +572,46 @@ export function StrategyReportModule({
                 return (
                   <div
                     key={def.id}
-                    className="print-break-avoid border border-[#2C2A27] p-4 space-y-2 text-xs"
+                    className="print-break-avoid border border-[#2C2A27] p-4 space-y-2.5 text-xs"
                   >
                     <div className="font-medium text-[#E4D4B5]">{def.label}</div>
-                    {crit.subcriteria.map((sub) => (
-                      <div key={sub.subcriterionId} className="pt-1">
-                        <span className="font-medium text-[#F3F0E9]">
-                          {sub.subcriterionLabel} ({sub.rating === null ? 'N/A' : `${sub.rating}/4`} · {sub.evidenceClassification}):{' '}
-                        </span>
-                        <span className="text-[#A09D96]">{sub.explanation}</span>
-                      </div>
-                    ))}
+                    {crit.subcriteria.map((sub) => {
+                      const citedSources = sub.sourceIds
+                        .map((sid) => evaluation.sources.find((s) => s.id === sid))
+                        .filter((s): s is GroundedSource => Boolean(s));
+                      return (
+                        <div key={sub.subcriterionId} className="pt-1.5 space-y-1 border-t border-[#2C2A27]/50 first:border-t-0">
+                          <div>
+                            <span className="font-medium text-[#F3F0E9]">
+                              {sub.subcriterionLabel} ({sub.rating === null ? 'N/A' : `${sub.rating}/4`} · {sub.evidenceClassification}):{' '}
+                            </span>
+                            <span className="text-[#A09D96]">{sub.explanation}</span>
+                          </div>
+                          {sub.supportingEvidence && (
+                            <div className="text-[11px] text-[#A09D96]">
+                              <span className="text-[#E4D4B5]">Evidence:</span> {sub.supportingEvidence}
+                            </div>
+                          )}
+                          {citedSources.length > 0 && (
+                            <div className="flex flex-wrap gap-x-3 gap-y-1">
+                              {citedSources.map((src) => (
+                                <a
+                                  key={src.id}
+                                  href={src.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 text-[11px] text-[#E4D4B5] hover:text-[#C6A66B] underline underline-offset-2"
+                                >
+                                  <span className="font-mono text-[#C6A66B]">[{src.id}]</span>
+                                  <span>{src.title} ({src.domain})</span>
+                                  <ExternalLink className="h-2.5 w-2.5 no-print" />
+                                </a>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 );
               })}
@@ -518,6 +628,11 @@ export function StrategyReportModule({
             <p className="text-xs text-[#A09D96]">
               {evaluation.devilsAdvocate.disclaimer}
             </p>
+            {evaluation.devilsAdvocate.researchDisclosure && (
+              <div className="border border-[#8A6D3B] bg-[#1D1912] p-3 text-xs text-[#E4D4B5]">
+                {evaluation.devilsAdvocate.researchDisclosure}
+              </div>
+            )}
             <div className="grid gap-4 md:grid-cols-2 text-xs">
               <div className="print-subtle-box border border-[#2C2A27] bg-[#101010] p-4 space-y-1.5">
                 <div className="font-medium text-[#C6A66B]">Case FOR Proceeding</div>
@@ -532,6 +647,30 @@ export function StrategyReportModule({
                 ))}
               </div>
             </div>
+            {evaluation.devilsAdvocate.sources.length > 0 && (
+              <div className="space-y-1.5 text-xs">
+                <div className="text-[#C6A66B] font-medium">
+                  Adversarial Research Sources ({evaluation.devilsAdvocate.sources.length})
+                </div>
+                <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+                  {evaluation.devilsAdvocate.sources.map((src) => (
+                    <a
+                      key={src.id}
+                      href={src.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] text-[#E4D4B5] hover:text-[#C6A66B] underline underline-offset-2"
+                    >
+                      <span className="font-mono text-[#C6A66B]">[{src.id}]</span>
+                      <span>
+                        {src.title} ({src.domain})
+                      </span>
+                      <ExternalLink className="h-2.5 w-2.5 no-print" />
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
           </section>
         )}
 
@@ -645,21 +784,30 @@ export function StrategyReportModule({
                 No external web grounding URLs recorded in this session.
               </p>
             ) : (
-              <ol className="space-y-1.5 text-xs">
+              <ol className="space-y-2 text-xs">
                 {allSources.map((src, i) => (
-                  <li key={src.url} className="flex items-center gap-2">
-                    <span className="font-mono text-[#C6A66B]">{i + 1}.</span>
-                    <a
-                      href={src.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[#F3F0E9] hover:text-[#C6A66B] underline underline-offset-2 inline-flex items-center gap-1"
-                    >
-                      <span>
-                        {src.title} ({src.domain})
+                  <li key={src.url} className="space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-[#C6A66B]">
+                        {i + 1}. [{src.id} · {src.stages.join(', ')}]
                       </span>
-                      <ExternalLink className="h-3 w-3 no-print" />
-                    </a>
+                      <a
+                        href={src.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[#F3F0E9] hover:text-[#C6A66B] underline underline-offset-2 inline-flex items-center gap-1"
+                      >
+                        <span>
+                          {src.title} ({src.domain})
+                        </span>
+                        <ExternalLink className="h-3 w-3 no-print" />
+                      </a>
+                    </div>
+                    {src.snippet && (
+                      <p className="text-[11px] text-[#A09D96] pl-5">
+                        Excerpt: {src.snippet}
+                      </p>
+                    )}
                   </li>
                 ))}
               </ol>

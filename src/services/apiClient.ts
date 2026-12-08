@@ -42,7 +42,7 @@ async function postJson<T>(
   endpoint: string,
   body: unknown,
   dedupKey?: string,
-  timeoutMs = 110000
+  timeoutMs = 180000
 ): Promise<T> {
   const lockKey = dedupKey || endpoint;
   if (inFlightKeys.has(lockKey)) {
@@ -191,6 +191,8 @@ export function apiGenerateCollaborations(params: {
     modelUsed: string;
     promptVersion: string;
     sources: GroundedSource[];
+    researchFailed?: boolean;
+    researchDisclosure?: string;
   }>(
     '/api/ai/generate-collaborations',
     params,
@@ -234,6 +236,8 @@ export function apiCollaborativeExpand(params: {
     modelUsed: string;
     promptVersion: string;
     sources: GroundedSource[];
+    researchFailed?: boolean;
+    researchDisclosure?: string;
   }>('/api/ai/collaborative-expand', params, 'collaborative-expand');
 }
 

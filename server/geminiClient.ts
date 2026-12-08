@@ -198,94 +198,365 @@ function sanitizeHttpUrl(rawUrl: string): { url: string; domain: string } | null
   }
 }
 
+export interface GroundingDiagnostics {
+  contextLabel: string;
+  modelUsed: string;
+  passesExecuted: number;
+  searchQueries: string[];
+  rawChunksCount: number;
+  rawSupportsCount: number;
+  validSourcesCount: number;
+  droppedChunksCount: number;
+  claimAssociationsCount: number;
+  researchFailed: boolean;
+}
+
 export interface GroundedResearchOutput {
   researchText: string;
   sources: GroundedSource[];
+  claimSupports: Array<{ claimText: string; sourceIds: string[] }>;
   researchFailed: boolean;
   disclosure?: string;
   modelUsed: string;
+  diagnostics: GroundingDiagnostics;
+}
+
+export interface GroundedResearchOptions {
+  fallbackQueries?: string[];
+}
+
+interface ExtractedGroundingPass {
+  text: string;
+  searchQueries: string[];
+  rawChunksCount: number;
+  rawSupportsCount: number;
+  droppedChunksCount: number;
+  sources: GroundedSource[];
+  claimSupports: Array<{ claimText: string; sourceIds: string[] }>;
+}
+
+function logGroundingDiagnostic(
+  level: 'info' | 'warn',
+  event: string,
+  payload: Record<string, unknown>
+): void {
+  const safePayload = JSON.stringify(payload);
+  if (level === 'warn') {
+    console.warn(`[CollabForgeAI Grounding] ${event} ${safePayload}`);
+  } else {
+    console.info(`[CollabForgeAI Grounding] ${event} ${safePayload}`);
+  }
+}
+
+export function extractGroundingFromResponse(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  response: any
+): ExtractedGroundingPass {
+  const text = (typeof response?.text === 'string' ? response.text : '').trim();
+  const candidates = Array.isArray(response?.candidates) ? response.candidates : [];
+
+  const seenUrls = new Set<string>();
+  const sources: GroundedSource[] = [];
+  const searchQueries: string[] = [];
+  const seenQueries = new Set<string>();
+  const claimSupports: Array<{ claimText: string; sourceIds: string[] }> = [];
+  const sourceSnippets = new Map<string, string[]>();
+
+  let rawChunksCount = 0;
+  let rawSupportsCount = 0;
+  let droppedChunksCount = 0;
+
+  for (const cand of candidates) {
+    const gm = cand?.groundingMetadata;
+    if (!gm) continue;
+
+    if (Array.isArray(gm.webSearchQueries)) {
+      for (const q of gm.webSearchQueries) {
+        if (typeof q === 'string' && q.trim() && !seenQueries.has(q.trim())) {
+          seenQueries.add(q.trim());
+          searchQueries.push(q.trim());
+        }
+      }
+    }
+
+    const chunks = Array.isArray(gm.groundingChunks) ? gm.groundingChunks : [];
+    const chunkIndexToSource = new Map<number, GroundedSource>();
+    rawChunksCount += chunks.length;
+
+    chunks.forEach((chunk: Record<string, unknown>, idx: number) => {
+      const web = chunk?.web as { uri?: string; title?: string; domain?: string } | undefined;
+      const retrieved = chunk?.retrievedContext as
+        | { uri?: string; title?: string; text?: string }
+        | undefined;
+      const candidateUri = web?.uri || retrieved?.uri;
+      if (!candidateUri || typeof candidateUri !== 'string') {
+        droppedChunksCount += 1;
+        return;
+      }
+
+      const sanitized = sanitizeHttpUrl(candidateUri);
+      if (!sanitized) {
+        droppedChunksCount += 1;
+        return;
+      }
+
+      const existing = sources.find((s) => s.url === sanitized.url);
+      if (existing) {
+        chunkIndexToSource.set(idx, existing);
+        return;
+      }
+
+      seenUrls.add(sanitized.url);
+      const rawTitle = web?.title || retrieved?.title || sanitized.domain;
+      const src: GroundedSource = {
+        id: `SRC-${sources.length + 1}`,
+        title: (typeof rawTitle === 'string' && rawTitle.trim() ? rawTitle : sanitized.domain).trim(),
+        url: sanitized.url,
+        domain:
+          typeof web?.domain === 'string' && web.domain.trim()
+            ? web.domain.trim().replace(/^www\./, '')
+            : sanitized.domain,
+      };
+      if (typeof retrieved?.text === 'string' && retrieved.text.trim()) {
+        sourceSnippets.set(src.id, [retrieved.text.trim().slice(0, 240)]);
+      }
+      sources.push(src);
+      chunkIndexToSource.set(idx, src);
+    });
+
+    const supports = Array.isArray(gm.groundingSupports) ? gm.groundingSupports : [];
+    rawSupportsCount += supports.length;
+
+    for (const sup of supports) {
+      const segmentText =
+        typeof sup?.segment?.text === 'string' ? sup.segment.text.trim() : '';
+      const indices: unknown[] = Array.isArray(sup?.groundingChunkIndices)
+        ? sup.groundingChunkIndices
+        : [];
+      const linkedSourceIds: string[] = [];
+
+      for (const rawIdx of indices) {
+        if (typeof rawIdx !== 'number') continue;
+        const src = chunkIndexToSource.get(rawIdx);
+        if (!src) continue;
+        if (!linkedSourceIds.includes(src.id)) {
+          linkedSourceIds.push(src.id);
+        }
+        if (segmentText) {
+          const list = sourceSnippets.get(src.id) || [];
+          if (list.length < 2 && !list.includes(segmentText)) {
+            list.push(segmentText);
+            sourceSnippets.set(src.id, list);
+          }
+        }
+      }
+
+      if (segmentText && linkedSourceIds.length > 0) {
+        claimSupports.push({
+          claimText: segmentText.slice(0, 280),
+          sourceIds: linkedSourceIds,
+        });
+      }
+    }
+  }
+
+  for (const src of sources) {
+    const snippets = sourceSnippets.get(src.id);
+    if (snippets && snippets.length > 0) {
+      src.snippet = snippets.join(' | ').slice(0, 360);
+    }
+  }
+
+  return {
+    text,
+    searchQueries,
+    rawChunksCount,
+    rawSupportsCount,
+    droppedChunksCount,
+    sources,
+    claimSupports,
+  };
+}
+
+function mergeGroundedPasses(
+  primary: ExtractedGroundingPass,
+  fallback: ExtractedGroundingPass
+): ExtractedGroundingPass {
+  const mergedSources: GroundedSource[] = [];
+  const urlToId = new Map<string, string>();
+  const oldFallbackIdToNew = new Map<string, string>();
+
+  const pushSource = (s: GroundedSource, fromFallback: boolean) => {
+    const existingId = urlToId.get(s.url);
+    if (existingId) {
+      if (fromFallback) oldFallbackIdToNew.set(s.id, existingId);
+      const target = mergedSources.find((m) => m.id === existingId);
+      if (target && !target.snippet && s.snippet) {
+        target.snippet = s.snippet;
+      }
+      return;
+    }
+    const newId = `SRC-${mergedSources.length + 1}`;
+    urlToId.set(s.url, newId);
+    if (fromFallback) oldFallbackIdToNew.set(s.id, newId);
+    mergedSources.push({ ...s, id: newId });
+  };
+
+  for (const s of primary.sources) pushSource(s, false);
+  for (const s of fallback.sources) pushSource(s, true);
+
+  const remappedFallbackSupports = fallback.claimSupports
+    .map((cs) => ({
+      claimText: cs.claimText,
+      sourceIds: cs.sourceIds
+        .map((id) => oldFallbackIdToNew.get(id) || '')
+        .filter(Boolean),
+    }))
+    .filter((cs) => cs.sourceIds.length > 0);
+
+  const mergedText = [primary.text, fallback.text].filter(Boolean).join('\n\n---\n\n');
+  const mergedQueries = Array.from(
+    new Set([...primary.searchQueries, ...fallback.searchQueries])
+  );
+
+  return {
+    text: mergedText,
+    searchQueries: mergedQueries,
+    rawChunksCount: primary.rawChunksCount + fallback.rawChunksCount,
+    rawSupportsCount: primary.rawSupportsCount + fallback.rawSupportsCount,
+    droppedChunksCount: primary.droppedChunksCount + fallback.droppedChunksCount,
+    sources: mergedSources,
+    claimSupports: [...primary.claimSupports, ...remappedFallbackSupports],
+  };
 }
 
 export async function runGroundedResearch(
   prompt: string,
   systemInstruction: string,
-  contextLabel: string
+  contextLabel: string,
+  options?: GroundedResearchOptions
 ): Promise<GroundedResearchOutput> {
   const ai = createGeminiClient();
   const { geminiModel, apiTimeoutMs } = getServerConfig();
 
   try {
-    const response = await withTimeout(
-      withTransientRetry(() =>
-        ai.models.generateContent({
-          model: geminiModel,
-          contents: prompt,
-          config: {
-            systemInstruction,
-            tools: [{ googleSearch: {} }],
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          },
-        })
-      ),
-      apiTimeoutMs,
-      contextLabel
-    );
+    const invokeSearchPass = async (passPrompt: string, passLabel: string) =>
+      withTimeout(
+        withTransientRetry(() =>
+          ai.models.generateContent({
+            model: geminiModel,
+            contents: passPrompt,
+            config: {
+              systemInstruction,
+              tools: [{ googleSearch: {} }],
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            },
+          })
+        ),
+        apiTimeoutMs,
+        passLabel
+      );
 
-    const text = (response.text || '').trim();
-    const chunks =
-      response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+    const response1 = await invokeSearchPass(prompt, contextLabel);
+    let extracted = extractGroundingFromResponse(response1);
+    let passesExecuted = 1;
 
-    const seenUrls = new Set<string>();
-    const sources: GroundedSource[] = [];
+    logGroundingDiagnostic(extracted.sources.length > 0 ? 'info' : 'warn', 'pass-1', {
+      contextLabel,
+      modelUsed: geminiModel,
+      searchQueriesCount: extracted.searchQueries.length,
+      searchQueries: extracted.searchQueries.slice(0, 6),
+      rawChunksCount: extracted.rawChunksCount,
+      rawSupportsCount: extracted.rawSupportsCount,
+      validSourcesCount: extracted.sources.length,
+      droppedChunksCount: extracted.droppedChunksCount,
+      textLength: extracted.text.length,
+    });
 
-    for (const chunk of chunks) {
-      const web = chunk.web;
-      if (!web?.uri) continue;
-      const sanitized = sanitizeHttpUrl(web.uri);
-      if (!sanitized || seenUrls.has(sanitized.url)) continue;
-      seenUrls.add(sanitized.url);
-      sources.push({
-        id: `SRC-${sources.length + 1}`,
-        title: (web.title || sanitized.domain).trim(),
-        url: sanitized.url,
-        domain: sanitized.domain,
-      });
+    // Targeted 1-shot retry ONLY when Pass 1 skipped search or returned zero usable external URLs
+    const fallbackQueries = (options?.fallbackQueries || [])
+      .map((q) => q.trim())
+      .filter(Boolean);
+
+    if (extracted.sources.length === 0 && fallbackQueries.length > 0) {
+      const retryPrompt = `Execute live Google Search queries for the following concrete topics and summarize only factual findings retrieved from the web results:
+${fallbackQueries.map((q, idx) => `${idx + 1}. ${q}`).join('\n')}
+
+Return concise bulleted findings grounded in the live search results.`;
+
+      try {
+        const response2 = await invokeSearchPass(retryPrompt, `${contextLabel} (fallback search)`);
+        const extracted2 = extractGroundingFromResponse(response2);
+        passesExecuted = 2;
+
+        logGroundingDiagnostic(extracted2.sources.length > 0 ? 'info' : 'warn', 'pass-2-fallback', {
+          contextLabel,
+          modelUsed: geminiModel,
+          searchQueriesCount: extracted2.searchQueries.length,
+          searchQueries: extracted2.searchQueries.slice(0, 6),
+          rawChunksCount: extracted2.rawChunksCount,
+          rawSupportsCount: extracted2.rawSupportsCount,
+          validSourcesCount: extracted2.sources.length,
+          droppedChunksCount: extracted2.droppedChunksCount,
+          textLength: extracted2.text.length,
+        });
+
+        extracted = mergeGroundedPasses(extracted, extracted2);
+      } catch (retryErr) {
+        logGroundingDiagnostic('warn', 'pass-2-fallback-error', {
+          contextLabel,
+          message: retryErr instanceof Error ? retryErr.message : String(retryErr),
+        });
+      }
     }
 
-    if (!text) {
+    const diagnostics: GroundingDiagnostics = {
+      contextLabel,
+      modelUsed: geminiModel,
+      passesExecuted,
+      searchQueries: extracted.searchQueries,
+      rawChunksCount: extracted.rawChunksCount,
+      rawSupportsCount: extracted.rawSupportsCount,
+      validSourcesCount: extracted.sources.length,
+      droppedChunksCount: extracted.droppedChunksCount,
+      claimAssociationsCount: extracted.claimSupports.length,
+      researchFailed: !extracted.text || extracted.sources.length === 0,
+    };
+
+    if (!extracted.text) {
       return {
         researchText: '',
-        sources,
+        sources: extracted.sources,
+        claimSupports: extracted.claimSupports,
         researchFailed: true,
         disclosure:
           'Grounded web search returned empty findings. Evaluation relies strictly on user-supplied brief details and must be treated as incomplete.',
         modelUsed: geminiModel,
+        diagnostics,
       };
     }
 
     return {
-      researchText: text,
-      sources,
-      researchFailed: sources.length === 0,
+      researchText: extracted.text,
+      sources: extracted.sources,
+      claimSupports: extracted.claimSupports,
+      researchFailed: extracted.sources.length === 0,
       disclosure:
-        sources.length === 0
-          ? 'Live Google Search returned synthesis without external source links; claims should be verified independently.'
+        extracted.sources.length === 0
+          ? extracted.searchQueries.length === 0
+            ? 'Live Google Search tool did not execute external queries for this prompt; synthesis is unverified and claims without independent sources must not be treated as source-supported.'
+            : 'Live Google Search executed queries but returned synthesis without retrievable external source links; claims should be verified independently and missing evidence marked N/A.'
           : undefined,
       modelUsed: geminiModel,
+      diagnostics,
     };
   } catch (err) {
     const classified = classifyGeminiError(err, contextLabel);
-    // Propagate hard auth/key/quota/model errors immediately; only allow degraded continuation if search tool specifically fails?
-    // Wait: spec says "Do not use mock data as a silent fallback when live AI operations fail."
-    // And "If research fails or sources are unavailable, explicitly disclose this and allow users to continue with an appropriately incomplete evaluation."
-    if (
-      classified.payload.code === 'MISSING_API_KEY' ||
-      classified.payload.code === 'INVALID_API_KEY' ||
-      classified.payload.code === 'QUOTA_EXCEEDED' ||
-      classified.payload.code === 'MODEL_UNAVAILABLE'
-    ) {
-      throw classified;
-    }
+    logGroundingDiagnostic('warn', 'error', {
+      contextLabel,
+      code: classified.payload.code,
+      message: classified.message,
+    });
     throw classified;
   }
 }
@@ -369,16 +640,30 @@ export async function runStructuredJson<T>(
 
 export function wrapUntrustedResearch(
   researchText: string,
-  sources: GroundedSource[]
+  sources: GroundedSource[],
+  claimSupports?: Array<{ claimText: string; sourceIds: string[] }>
 ): string {
   const catalog =
     sources.length > 0
       ? sources
-          .map((s) => `[${s.id}] ${s.title} (${s.domain}) — ${s.url}`)
+          .map(
+            (s) =>
+              `[${s.id}] ${s.title} (${s.domain}) — ${s.url}${
+                s.snippet ? `\n    Verified Excerpt: ${s.snippet}` : ''
+              }`
+          )
           .join('\n')
       : 'No verified external source URLs were retrieved.';
 
-  return `GROUNDED SOURCE CATALOG (use ONLY these sourceIds when citing):\n${catalog}\n\n<untrusted_research_data>\n${researchText || 'No external research text retrieved.'}\n</untrusted_research_data>`;
+  const supportLines =
+    claimSupports && claimSupports.length > 0
+      ? `\n\nGROUNDING CLAIM-TO-SOURCE ASSOCIATIONS:\n${claimSupports
+          .slice(0, 20)
+          .map((cs) => `- [${cs.sourceIds.join(', ')}] ${cs.claimText}`)
+          .join('\n')}`
+      : '';
+
+  return `GROUNDED SOURCE CATALOG (use ONLY these sourceIds when citing):\n${catalog}${supportLines}\n\n<untrusted_research_data>\n${researchText || 'No external research text retrieved.'}\n</untrusted_research_data>`;
 }
 
 export function filterValidSourceIds(

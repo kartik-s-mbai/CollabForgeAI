@@ -226,6 +226,7 @@ export interface DevilsAdvocateCritique {
   strongestArgumentsFor: string[];
   strongestArgumentsAgainst: string[];
   sources: GroundedSource[];
+  researchDisclosure?: string;
 }
 
 export interface ConceptEvaluation {

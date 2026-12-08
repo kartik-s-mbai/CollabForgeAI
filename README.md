@@ -27,7 +27,7 @@ Configure these variables on the server (never expose secrets in frontend `VITE_
 | `GEMINI_API_KEY` | Yes | — | Google Gemini API key accessed exclusively server-side. |
 | `GEMINI_MODEL` | No | `gemini-4-hydrogen` | Server-side Gemini model identifier. |
 | `TEAM_ACCESS_PASSCODE` | No | `""` | Optional shared team passcode enforcing server-side Bearer auth across `/api/ai/*`. |
-| `API_TIMEOUT_MS` | No | `90000` | Timeout in milliseconds for upstream Gemini calls. |
+| `API_TIMEOUT_MS` | No | `120000` | Timeout in milliseconds for upstream Gemini calls. |
 | `SESSION_SECRET` | No | Random per boot | HMAC signing secret for team access session tokens. |
 | `PORT` | No | `3000` | HTTP server port for Node/Express runtime. |
 
@@ -69,7 +69,7 @@ This repository includes `vercel.json` and a Vercel serverless entrypoint at `ap
    - `GEMINI_MODEL` (optional, e.g., `gemini-4-hydrogen`)
    - `TEAM_ACCESS_PASSCODE` (recommended for shared deployments to restrict API quota usage)
    - `SESSION_SECRET` (recommended persistent random 32+ char secret in serverless environments so HMAC Bearer tokens validate across cold starts)
-5. Deploy. Vercel routes `/api/(.*)` to `api/index.ts` with a 60s function timeout and serves the Vite SPA from `dist/`.
+5. Deploy. Vercel routes `/api/(.*)` to `api/index.ts` with a 300s function timeout and serves the Vite SPA from `dist/`.
 
 ---
 

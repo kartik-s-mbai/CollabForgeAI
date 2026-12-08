@@ -902,13 +902,39 @@ export function StrategicEvaluationModule({
                                       </div>
                                       <p className="text-[#F3F0E9]">{sub.explanation}</p>
                                     </div>
-                                    <div className="space-y-1">
+                                    <div className="space-y-1.5">
                                       <div className="text-[#C6A66B] font-medium">
                                         Supporting Evidence
                                       </div>
                                       <p className="text-[#A09D96]">
                                         {sub.supportingEvidence}
                                       </p>
+                                      {sub.sourceIds.length > 0 && (
+                                        <div className="flex flex-wrap gap-x-3 gap-y-1 pt-1">
+                                          {sub.sourceIds.map((sid) => {
+                                            const src = currentEval.sources.find(
+                                              (s) => s.id === sid
+                                            );
+                                            if (!src) return null;
+                                            return (
+                                              <a
+                                                key={sid}
+                                                href={src.url}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                title={src.snippet || src.title}
+                                                className="inline-flex items-center gap-1 text-[11px] text-[#E4D4B5] hover:text-[#C6A66B] underline underline-offset-2"
+                                              >
+                                                <span className="font-mono text-[#C6A66B]">
+                                                  [{src.id}]
+                                                </span>
+                                                <span>{src.domain}</span>
+                                                <ExternalLink className="h-2.5 w-2.5" />
+                                              </a>
+                                            );
+                                          })}
+                                        </div>
+                                      )}
                                     </div>
                                     <div className="space-y-1">
                                       <div className="text-[#E4D4B5] font-medium">
@@ -1098,6 +1124,47 @@ export function StrategicEvaluationModule({
                       </div>
                     </div>
                   )}
+                  {currentEval.devilsAdvocate.researchDisclosure && (
+                    <div className="border border-[#8A6D3B] bg-[#1D1912] px-4 py-2.5 text-xs text-[#E4D4B5]">
+                      {currentEval.devilsAdvocate.researchDisclosure}
+                    </div>
+                  )}
+
+                  <div className="border-t border-[#2C2A27] pt-5 space-y-2.5">
+                    <h3 className="text-xs uppercase tracking-wider text-[#C6A66B]">
+                      Adversarial Web Grounding Sources (
+                      {currentEval.devilsAdvocate.sources.length})
+                    </h3>
+                    {currentEval.devilsAdvocate.sources.length === 0 ? (
+                      <p className="text-xs text-[#A09D96]">
+                        No external web URLs retrieved for this adversarial challenge pass.
+                      </p>
+                    ) : (
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {currentEval.devilsAdvocate.sources.map((src) => (
+                          <a
+                            key={src.id}
+                            href={src.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={src.snippet || src.title}
+                            className="flex items-center justify-between gap-2 border border-[#2C2A27] bg-[#101010] px-3 py-2 text-xs hover:border-[#C6A66B]"
+                          >
+                            <span className="truncate">
+                              <span className="font-mono text-[#C6A66B] mr-1.5">
+                                [{src.id}]
+                              </span>
+                              <span className="text-[#F3F0E9]">{src.title}</span>
+                              <span className="text-[#A09D96] ml-1.5">
+                                ({src.domain})
+                              </span>
+                            </span>
+                            <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#A09D96]" />
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </section>

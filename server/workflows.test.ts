@@ -3,9 +3,14 @@ import assert from 'node:assert/strict';
 import {
   buildEvaluationPrompt,
   formatUserEvidenceForPrompt,
+  selectConceptSources,
   validateBriefInput,
 } from './workflows.ts';
-import { filterValidSourceIds, wrapUntrustedResearch } from './geminiClient.ts';
+import {
+  extractGroundingFromResponse,
+  filterValidSourceIds,
+  wrapUntrustedResearch,
+} from './geminiClient.ts';
 import { issueSessionToken, verifySessionToken } from './auth.ts';
 import { SAMPLE_BUSINESS_BRIEF } from '../src/core/sampleBrief.ts';
 import type {
@@ -159,4 +164,117 @@ test('formatUserEvidenceForPrompt preserves user-supplied provenance tags separa
   assert.ok(formatted.includes('user-research'));
   assert.ok(formatted.includes('Internal Packaging Survey'));
 });
+
+test('extractGroundingFromResponse extracts web/retrievedContext chunks, drops unsafe URLs, and maps groundingSupports', () => {
+  const mockResponse = {
+    text: 'Aesop partnered with Rimowa on the Köln Travel Kit.',
+    candidates: [
+      {
+        groundingMetadata: {
+          webSearchQueries: ['Aesop Rimowa collaboration', 'Aesop brand partnerships'],
+          groundingChunks: [
+            {
+              web: {
+                uri: 'https://www.aesop.com/us/r/rimowa-koln-travel-kit',
+                title: 'Aesop & Rimowa Köln Travel Kit',
+                domain: 'www.aesop.com',
+              },
+            },
+            {
+              retrievedContext: {
+                uri: 'https://www.designboom.com/design/aesop-rimowa-kit',
+                title: 'Designboom: Aesop Rimowa',
+                text: 'Aluminium travel case holding nine Aesop essentials.',
+              },
+            },
+            {
+              web: {
+                uri: 'javascript:alert(1)',
+                title: 'Unsafe chunk',
+              },
+            },
+          ],
+          groundingSupports: [
+            {
+              segment: {
+                text: 'Aesop and Rimowa created an aluminium travel kit.',
+              },
+              groundingChunkIndices: [0, 1],
+            },
+          ],
+        },
+      },
+    ],
+  };
+
+  const parsed = extractGroundingFromResponse(mockResponse);
+  assert.equal(parsed.searchQueries.length, 2);
+  assert.equal(parsed.rawChunksCount, 3);
+  assert.equal(parsed.droppedChunksCount, 1);
+  assert.equal(parsed.sources.length, 2);
+  assert.equal(parsed.sources[0].id, 'SRC-1');
+  assert.equal(parsed.sources[0].domain, 'aesop.com');
+  assert.ok(parsed.sources[0].snippet?.includes('aluminium travel kit'));
+  assert.equal(parsed.sources[1].id, 'SRC-2');
+  assert.equal(parsed.claimSupports.length, 1);
+  assert.deepEqual(parsed.claimSupports[0].sourceIds, ['SRC-1', 'SRC-2']);
+
+  const wrapped = wrapUntrustedResearch(parsed.text, parsed.sources, parsed.claimSupports);
+  assert.ok(wrapped.includes('Verified Excerpt:'));
+  assert.ok(wrapped.includes('GROUNDING CLAIM-TO-SOURCE ASSOCIATIONS:'));
+  assert.ok(wrapped.includes('[SRC-1, SRC-2] Aesop and Rimowa created an aluminium travel kit.'));
+});
+
+test('selectConceptSources preserves cited sources, matches genuine partner tokens only, and never pads unrelated sources', () => {
+  const portfolioSources: GroundedSource[] = [
+    {
+      id: 'SRC-1',
+      title: 'Aesop x Rimowa Collaboration',
+      url: 'https://example.com/rimowa',
+      domain: 'example.com',
+      snippet: 'Limited edition aluminium kit.',
+    },
+    {
+      id: 'SRC-2',
+      title: 'Leica Photography & Design Partnerships',
+      url: 'https://example.com/leica',
+      domain: 'example.com',
+      snippet: 'Leica partners with design houses.',
+    },
+    {
+      id: 'SRC-3',
+      title: 'Aesop Sustainability Report',
+      url: 'https://aesop.com/sustainability',
+      domain: 'aesop.com',
+    },
+  ];
+
+  // Explicit citation preserved
+  const cited = selectConceptSources(['SRC-2'], portfolioSources, {
+    partnerBrand: 'Leica',
+    comparableExistingCollaborations: [],
+  });
+  assert.deepEqual(
+    cited.map((s) => s.id),
+    ['SRC-2']
+  );
+
+  // When model omits sourceIds for an unrelated partner, returns [] instead of sources.slice(0, 3)
+  const unrelated = selectConceptSources([], portfolioSources, {
+    partnerBrand: 'Bang & Olufsen',
+    comparableExistingCollaborations: ['Sony acoustic edition'],
+  });
+  assert.deepEqual(unrelated, []);
+
+  // When model omits sourceIds for a partner genuinely present in retrieved snippets, matches that relevant source only
+  const matched = selectConceptSources([], portfolioSources, {
+    partnerBrand: 'Rimowa',
+    comparableExistingCollaborations: [],
+  });
+  assert.deepEqual(
+    matched.map((s) => s.id),
+    ['SRC-1']
+  );
+});
+
 
