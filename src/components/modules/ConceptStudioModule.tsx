@@ -27,6 +27,7 @@ import { AiLoadingPanel, ErrorBanner } from '../ErrorBanner';
 import {
   AutoGrowTextarea,
   BriefContextStrip,
+  ExpandablePanel,
   WorkflowFooterNav,
   WorkflowStageHeader,
 } from '../WorkflowChrome';
@@ -185,6 +186,9 @@ export function ConceptStudioModule({
   const [studioTab, setStudioTab] = useState<StudioTab>('blueprint');
   const [confirmOverwriteRegen, setConfirmOverwriteRegen] = useState(false);
   const [editDraft, setEditDraft] = useState<ConceptPrototype | null>(null);
+  const [expandedProtoSections, setExpandedProtoSections] = useState<
+    Record<string, boolean>
+  >({ features: true });
 
   const activeConcepts = concepts.filter((c) => !c.rejected);
   const selectedConcept =
@@ -807,40 +811,61 @@ export function ConceptStudioModule({
           </section>
 
           {/* Progressive Disclosure Tabs for Prototype Blueprint */}
-          <div
-            role="tablist"
-            aria-label="Prototype views"
-            className="flex flex-wrap border-b border-[#2C2A27]"
-          >
-            {[
-              { id: 'blueprint' as StudioTab, label: 'Service Blueprint & Features' },
-              {
-                id: 'partner-roadmap' as StudioTab,
-                label: 'Partner Roles & Roadmap',
-              },
-              {
-                id: 'geo' as StudioTab,
-                label: 'Hypothetical GEO Plan',
-              },
-            ].map((t) => {
-              const active = studioTab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setStudioTab(t.id)}
-                  className={`px-4 py-3 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
-                    active
-                      ? 'border-[#C6A66B] text-[#F3F0E9]'
-                      : 'border-transparent text-[#A09D96] hover:text-[#F3F0E9]'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              );
-            })}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2C2A27]">
+            <div
+              role="tablist"
+              aria-label="Prototype views"
+              className="flex flex-wrap"
+            >
+              {[
+                { id: 'blueprint' as StudioTab, label: 'Service Blueprint & Features' },
+                {
+                  id: 'partner-roadmap' as StudioTab,
+                  label: 'Partner Roles & Roadmap',
+                },
+                {
+                  id: 'geo' as StudioTab,
+                  label: 'Hypothetical GEO Plan',
+                },
+              ].map((t) => {
+                const active = studioTab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setStudioTab(t.id)}
+                    className={`px-4 py-3 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
+                      active
+                        ? 'border-[#C6A66B] text-[#F3F0E9]'
+                        : 'border-transparent text-[#A09D96] hover:text-[#F3F0E9]'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const keys = ['steps', 'features', 'partner', 'roadmap', 'geoDetails'];
+                const allOpen = keys.every((k) => expandedProtoSections[k]);
+                const next: Record<string, boolean> = {};
+                keys.forEach((k) => {
+                  next[k] = !allOpen;
+                });
+                setExpandedProtoSections(next);
+              }}
+              className="text-xs text-[#C6A66B] hover:underline underline-offset-4 px-2 py-2 whitespace-nowrap"
+            >
+              {['steps', 'features', 'partner', 'roadmap', 'geoDetails'].every(
+                (k) => expandedProtoSections[k]
+              )
+                ? 'Collapse All Blueprint Details'
+                : 'Expand All Blueprint Details'}
+            </button>
           </div>
 
           {studioTab === 'blueprint' && (
@@ -921,10 +946,18 @@ export function ConceptStudioModule({
                   </div>
                 )}
 
-                <div className="border-t border-[#2C2A27] pt-5 space-y-3">
-                  <h3 className="text-xs uppercase tracking-wider text-[#C6A66B]">
-                    Step-by-Step Consumer Interaction Mechanics
-                  </h3>
+                <ExpandablePanel
+                  title="Step-by-Step Consumer Interaction Mechanics"
+                  open={Boolean(expandedProtoSections.steps)}
+                  onOpenChange={(next) =>
+                    setExpandedProtoSections((prev) => ({ ...prev, steps: next }))
+                  }
+                  rightSummary={
+                    <span className="font-mono text-[11px] text-[#A09D96]">
+                      {prototype.stepByStepInteraction.length} steps
+                    </span>
+                  }
+                >
                   <ol className="grid gap-3 md:grid-cols-2 text-xs">
                     {prototype.stepByStepInteraction.map((stepText, idx) => (
                       <li
@@ -940,18 +973,26 @@ export function ConceptStudioModule({
                       </li>
                     ))}
                   </ol>
-                </div>
+                </ExpandablePanel>
               </section>
 
-              <section className="space-y-4">
-                <h2 className="font-serif text-2xl font-medium text-[#F3F0E9]">
-                  Core Concept Features & Functional Architecture
-                </h2>
+              <ExpandablePanel
+                title="Core Concept Features & Functional Architecture"
+                open={Boolean(expandedProtoSections.features)}
+                onOpenChange={(next) =>
+                  setExpandedProtoSections((prev) => ({ ...prev, features: next }))
+                }
+                rightSummary={
+                  <span className="font-mono text-[11px] text-[#A09D96]">
+                    {prototype.coreFeatures.length} features
+                  </span>
+                }
+              >
                 <div className="grid gap-5 md:grid-cols-3">
                   {prototype.coreFeatures.map((feat, idx) => (
                     <div
                       key={idx}
-                      className="border border-[#2C2A27] bg-[#1B1B1B] p-5 space-y-3"
+                      className="border border-[#2C2A27] bg-[#101010] p-5 space-y-3"
                     >
                       <h3 className="font-serif text-xl font-medium text-[#E4D4B5]">
                         {feat.title}
@@ -969,124 +1010,145 @@ export function ConceptStudioModule({
                     </div>
                   ))}
                 </div>
-              </section>
+              </ExpandablePanel>
             </div>
           )}
 
           {studioTab === 'partner-roadmap' && (
-            <div className="grid gap-6 lg:grid-cols-2">
-              <section className="border border-[#2C2A27] bg-[#1B1B1B] p-6 space-y-4">
-                <h2 className="font-serif text-2xl font-medium text-[#F3F0E9]">
-                  Partner Architecture & Reciprocal Value
-                </h2>
-                <div className="grid gap-4 sm:grid-cols-2 text-xs">
-                  <div className="border border-[#2C2A27] bg-[#101010] p-4 space-y-2">
-                    <div className="text-[#C6A66B] font-medium">
-                      {brief.primaryBrand || 'Focal Brand'} Contributes
-                    </div>
-                    <ul className="space-y-1 text-[#A09D96]">
-                      {prototype.partnerRoles.primaryBrandContributions.map((x, i) => (
-                        <li key={i}>· {x}</li>
-                      ))}
-                    </ul>
-                    <div className="text-[#E4D4B5] font-medium pt-2">
-                      Receives
-                    </div>
-                    <ul className="space-y-1 text-[#F3F0E9]">
-                      {prototype.partnerRoles.primaryBrandBenefits.map((x, i) => (
-                        <li key={i}>· {x}</li>
-                      ))}
-                    </ul>
-                  </div>
-
-                  <div className="border border-[#2C2A27] bg-[#101010] p-4 space-y-2">
-                    <div className="text-[#C6A66B] font-medium">
-                      {selectedConcept.partnerBrand} Contributes
-                    </div>
-                    <ul className="space-y-1 text-[#A09D96]">
-                      {prototype.partnerRoles.partnerBrandContributions.map((x, i) => (
-                        <li key={i}>· {x}</li>
-                      ))}
-                    </ul>
-                    <div className="text-[#E4D4B5] font-medium pt-2">
-                      Receives
-                    </div>
-                    <ul className="space-y-1 text-[#F3F0E9]">
-                      {prototype.partnerRoles.partnerBrandBenefits.map((x, i) => (
-                        <li key={i}>· {x}</li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-
-                <div className="border-t border-[#2C2A27] pt-4 space-y-2 text-xs">
-                  <div>
-                    <span className="text-[#E4D4B5] font-medium">
-                      Positioning Implications:{' '}
-                    </span>
-                    <span className="text-[#A09D96]">
-                      {prototype.brandPositioningImplications}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[#E4D4B5] font-medium">
-                      Commercial Considerations:{' '}
-                    </span>
-                    <span className="text-[#A09D96]">
-                      {prototype.commercialConsiderations}
-                    </span>
-                  </div>
-                </div>
-              </section>
-
-              <section className="border border-[#2C2A27] bg-[#1B1B1B] p-6 space-y-4">
-                <h2 className="font-serif text-2xl font-medium text-[#F3F0E9]">
-                  Implementation Roadmap & Validation
-                </h2>
-                <div className="space-y-3">
-                  {prototype.implementationRoadmap.map((phase, i) => (
-                    <div
-                      key={i}
-                      className="border border-[#2C2A27] bg-[#101010] p-4 text-xs space-y-1.5"
-                    >
-                      <div className="flex items-center justify-between text-[#C6A66B] font-medium">
-                        <span>{phase.phase}</span>
-                        <span className="font-mono text-[#E4D4B5]">
-                          {phase.timeframe}
-                        </span>
+            <div className="space-y-4">
+              <ExpandablePanel
+                title="Partner Architecture & Reciprocal Value"
+                subtitle={prototype.brandPositioningImplications}
+                open={expandedProtoSections.partner ?? true}
+                onOpenChange={(next) =>
+                  setExpandedProtoSections((prev) => ({ ...prev, partner: next }))
+                }
+                rightSummary={
+                  <span className="font-mono text-[11px] text-[#A09D96]">
+                    {brief.primaryBrand || 'Focal'} × {selectedConcept.partnerBrand}
+                  </span>
+                }
+              >
+                <div className="space-y-4">
+                  <div className="grid gap-4 sm:grid-cols-2 text-xs">
+                    <div className="border border-[#2C2A27] bg-[#101010] p-4 space-y-2">
+                      <div className="text-[#C6A66B] font-medium">
+                        {brief.primaryBrand || 'Focal Brand'} Contributes
                       </div>
                       <ul className="space-y-1 text-[#A09D96]">
-                        {phase.milestones.map((m, j) => (
-                          <li key={j}>· {m}</li>
+                        {prototype.partnerRoles.primaryBrandContributions.map((x, i) => (
+                          <li key={i}>· {x}</li>
+                        ))}
+                      </ul>
+                      <div className="text-[#E4D4B5] font-medium pt-2">
+                        Receives
+                      </div>
+                      <ul className="space-y-1 text-[#F3F0E9]">
+                        {prototype.partnerRoles.primaryBrandBenefits.map((x, i) => (
+                          <li key={i}>· {x}</li>
                         ))}
                       </ul>
                     </div>
-                  ))}
-                </div>
 
-                <div className="grid gap-4 sm:grid-cols-2 pt-2 text-xs">
-                  <div>
-                    <div className="text-[#E4D4B5] font-medium mb-1">
-                      Recommended Validation Methods
+                    <div className="border border-[#2C2A27] bg-[#101010] p-4 space-y-2">
+                      <div className="text-[#C6A66B] font-medium">
+                        {selectedConcept.partnerBrand} Contributes
+                      </div>
+                      <ul className="space-y-1 text-[#A09D96]">
+                        {prototype.partnerRoles.partnerBrandContributions.map((x, i) => (
+                          <li key={i}>· {x}</li>
+                        ))}
+                      </ul>
+                      <div className="text-[#E4D4B5] font-medium pt-2">
+                        Receives
+                      </div>
+                      <ul className="space-y-1 text-[#F3F0E9]">
+                        {prototype.partnerRoles.partnerBrandBenefits.map((x, i) => (
+                          <li key={i}>· {x}</li>
+                        ))}
+                      </ul>
                     </div>
-                    <ul className="space-y-1 text-[#A09D96]">
-                      {prototype.recommendedValidationMethods.map((v, i) => (
-                        <li key={i}>· {v}</li>
-                      ))}
-                    </ul>
                   </div>
-                  <div>
-                    <div className="text-[#E4D4B5] font-medium mb-1">
-                      Key Risks & Assumptions
+
+                  <div className="border-t border-[#2C2A27] pt-3 space-y-2 text-xs">
+                    <div>
+                      <span className="text-[#E4D4B5] font-medium">
+                        Positioning Implications:{' '}
+                      </span>
+                      <span className="text-[#A09D96]">
+                        {prototype.brandPositioningImplications}
+                      </span>
                     </div>
-                    <ul className="space-y-1 text-[#A09D96]">
-                      {prototype.risksAndAssumptions.map((r, i) => (
-                        <li key={i}>· {r}</li>
-                      ))}
-                    </ul>
+                    <div>
+                      <span className="text-[#E4D4B5] font-medium">
+                        Commercial Considerations:{' '}
+                      </span>
+                      <span className="text-[#A09D96]">
+                        {prototype.commercialConsiderations}
+                      </span>
+                    </div>
                   </div>
                 </div>
-              </section>
+              </ExpandablePanel>
+
+              <ExpandablePanel
+                title="Implementation Roadmap & Validation"
+                open={expandedProtoSections.roadmap ?? true}
+                onOpenChange={(next) =>
+                  setExpandedProtoSections((prev) => ({ ...prev, roadmap: next }))
+                }
+                rightSummary={
+                  <span className="font-mono text-[11px] text-[#A09D96]">
+                    {prototype.implementationRoadmap.length} phases
+                  </span>
+                }
+              >
+                <div className="space-y-4">
+                  <div className="space-y-3">
+                    {prototype.implementationRoadmap.map((phase, i) => (
+                      <div
+                        key={i}
+                        className="border border-[#2C2A27] bg-[#101010] p-4 text-xs space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between text-[#C6A66B] font-medium">
+                          <span>{phase.phase}</span>
+                          <span className="font-mono text-[#E4D4B5]">
+                            {phase.timeframe}
+                          </span>
+                        </div>
+                        <ul className="space-y-1 text-[#A09D96]">
+                          {phase.milestones.map((m, j) => (
+                            <li key={j}>· {m}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-2 pt-2 text-xs">
+                    <div>
+                      <div className="text-[#E4D4B5] font-medium mb-1">
+                        Recommended Validation Methods
+                      </div>
+                      <ul className="space-y-1 text-[#A09D96]">
+                        {prototype.recommendedValidationMethods.map((v, i) => (
+                          <li key={i}>· {v}</li>
+                        ))}
+                      </ul>
+                    </div>
+                    <div>
+                      <div className="text-[#E4D4B5] font-medium mb-1">
+                        Key Risks & Assumptions
+                      </div>
+                      <ul className="space-y-1 text-[#A09D96]">
+                        {prototype.risksAndAssumptions.map((r, i) => (
+                          <li key={i}>· {r}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              </ExpandablePanel>
             </div>
           )}
 
@@ -1112,68 +1174,84 @@ export function ConceptStudioModule({
                 {prototype.geoOpportunities.disclaimer}
               </p>
 
-              <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3 text-xs">
-                <div className="border border-[#2C2A27] bg-[#101010] p-4 space-y-2">
-                  <h3 className="font-medium text-[#C6A66B]">
-                    Plausible Consumer Discovery Queries
-                  </h3>
-                  <ul className="space-y-1.5 text-[#F3F0E9]">
-                    {prototype.geoOpportunities.consumerDiscoveryQueries.map(
-                      (q, i) => (
-                        <li key={i}>“{q}”</li>
-                      )
-                    )}
-                  </ul>
-                </div>
+              <ExpandablePanel
+                title="Discovery Queries, Authority Assets & Validation Plan"
+                open={expandedProtoSections.geoDetails ?? true}
+                onOpenChange={(next) =>
+                  setExpandedProtoSections((prev) => ({
+                    ...prev,
+                    geoDetails: next,
+                  }))
+                }
+                rightSummary={
+                  <span className="font-mono text-[11px] text-[#A09D96]">
+                    {prototype.geoOpportunities.consumerDiscoveryQueries.length} queries
+                  </span>
+                }
+              >
+                <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3 text-xs">
+                  <div className="border border-[#2C2A27] bg-[#101010] p-4 space-y-2">
+                    <h3 className="font-medium text-[#C6A66B]">
+                      Plausible Consumer Discovery Queries
+                    </h3>
+                    <ul className="space-y-1.5 text-[#F3F0E9]">
+                      {prototype.geoOpportunities.consumerDiscoveryQueries.map(
+                        (q, i) => (
+                          <li key={i}>“{q}”</li>
+                        )
+                      )}
+                    </ul>
+                  </div>
 
-                <div className="border border-[#2C2A27] bg-[#101010] p-4 space-y-2">
-                  <h3 className="font-medium text-[#C6A66B]">
-                    Potential New Brand Associations
-                  </h3>
-                  <ul className="space-y-1.5 text-[#A09D96]">
-                    {prototype.geoOpportunities.potentialNewBrandAssociations.map(
-                      (a, i) => (
-                        <li key={i}>· {a}</li>
-                      )
-                    )}
-                  </ul>
-                </div>
+                  <div className="border border-[#2C2A27] bg-[#101010] p-4 space-y-2">
+                    <h3 className="font-medium text-[#C6A66B]">
+                      Potential New Brand Associations
+                    </h3>
+                    <ul className="space-y-1.5 text-[#A09D96]">
+                      {prototype.geoOpportunities.potentialNewBrandAssociations.map(
+                        (a, i) => (
+                          <li key={i}>· {a}</li>
+                        )
+                      )}
+                    </ul>
+                  </div>
 
-                <div className="border border-[#2C2A27] bg-[#101010] p-4 space-y-2">
-                  <h3 className="font-medium text-[#C6A66B]">
-                    Credible Content & Information Assets
-                  </h3>
-                  <ul className="space-y-1.5 text-[#A09D96]">
-                    {prototype.geoOpportunities.credibleContentAssets.map((c, i) => (
-                      <li key={i}>· {c}</li>
-                    ))}
-                  </ul>
-                </div>
+                  <div className="border border-[#2C2A27] bg-[#101010] p-4 space-y-2">
+                    <h3 className="font-medium text-[#C6A66B]">
+                      Credible Content & Information Assets
+                    </h3>
+                    <ul className="space-y-1.5 text-[#A09D96]">
+                      {prototype.geoOpportunities.credibleContentAssets.map((c, i) => (
+                        <li key={i}>· {c}</li>
+                      ))}
+                    </ul>
+                  </div>
 
-                <div className="border border-[#2C2A27] bg-[#101010] p-4 space-y-2">
-                  <h3 className="font-medium text-[#C6A66B]">
-                    Third-Party Authority Opportunities
-                  </h3>
-                  <ul className="space-y-1.5 text-[#A09D96]">
-                    {prototype.geoOpportunities.thirdPartyAuthorityOpportunities.map(
-                      (t, i) => (
-                        <li key={i}>· {t}</li>
-                      )
-                    )}
-                  </ul>
-                </div>
+                  <div className="border border-[#2C2A27] bg-[#101010] p-4 space-y-2">
+                    <h3 className="font-medium text-[#C6A66B]">
+                      Third-Party Authority Opportunities
+                    </h3>
+                    <ul className="space-y-1.5 text-[#A09D96]">
+                      {prototype.geoOpportunities.thirdPartyAuthorityOpportunities.map(
+                        (t, i) => (
+                          <li key={i}>· {t}</li>
+                        )
+                      )}
+                    </ul>
+                  </div>
 
-                <div className="md:col-span-2 border border-[#2C2A27] bg-[#101010] p-4 space-y-2">
-                  <h3 className="font-medium text-[#E4D4B5]">
-                    Proposed Future GEO Testing Methods (Post-Launch Empirical Validation)
-                  </h3>
-                  <ul className="space-y-1.5 text-[#A09D96]">
-                    {prototype.geoOpportunities.proposedTestingMethods.map((m, i) => (
-                      <li key={i}>· {m}</li>
-                    ))}
-                  </ul>
+                  <div className="md:col-span-2 border border-[#2C2A27] bg-[#101010] p-4 space-y-2">
+                    <h3 className="font-medium text-[#E4D4B5]">
+                      Proposed Future GEO Testing Methods (Post-Launch Empirical Validation)
+                    </h3>
+                    <ul className="space-y-1.5 text-[#A09D96]">
+                      {prototype.geoOpportunities.proposedTestingMethods.map((m, i) => (
+                        <li key={i}>· {m}</li>
+                      ))}
+                    </ul>
+                  </div>
                 </div>
-              </div>
+              </ExpandablePanel>
             </section>
           )}
         </div>

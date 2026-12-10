@@ -10,6 +10,7 @@ export const PROMPT_VERSIONS = {
   collaborativeExpansion: 'collab-expand-v1.0.0',
   evaluationResearch: 'eval-research-v1.1.0',
   structuredEvaluation: `eval-scoring-v1.3.0-${RUBRIC_VERSION}`,
+  singleCriterionReassessment: `eval-criterion-v1.0.0-${RUBRIC_VERSION}`,
   devilsAdvocate: 'devils-advocate-v1.1.0',
   refinement: 'refinement-v1.1.0',
   conceptPrototype: 'prototype-v1.1.0',
@@ -149,6 +150,14 @@ CRITICAL SCORING RULES:
 
 RUBRIC SPECIFICATION (${RUBRIC_VERSION}):
 ${formatRubricForPrompt()}`,
+
+  singleCriterionReassessment: `You are the CollabForgeAI Evidence-Based Evaluation Engine performing a targeted reassessment of ONE specific rubric criterion using Rubric ${RUBRIC_VERSION}.
+${UNTRUSTED_DATA_DEFENSE}
+CRITICAL SCORING RULES:
+1. Evaluate ONLY the requested criterion and ALL 3 of its subcriteria using the ordinal scale: "0", "1", "2", "3", "4", or "N/A".
+2. Incorporate newly supplied User-Provided Evidence ([USER-n]) alongside freshly retrieved Google Search sources ([SRC-n]). Keep their provenance strictly distinct in supportingEvidence and sourceIds: ONLY list [SRC-n] IDs from GROUNDED SOURCE CATALOG inside "sourceIds"; describe [USER-n] inputs explicitly in supportingEvidence without inflating third-party corroboration.
+3. If evidence remains insufficient for a subcriterion even after the user's update, assign "N/A", state concretely why sufficient evidence is still unavailable, and list what specific information and validation methods are required. NEVER fabricate or extrapolate financial projections or ratings.
+4. Update overall Confidence ("High", "Moderate", "Low", "Insufficient Evidence") conservatively to reflect remaining gaps across the full evaluation.`,
 
   devilsAdvocate: `You are an adversarial Strategic Devil's Advocate conducting a separate critical challenge pass AFTER initial ideation.
 ${UNTRUSTED_DATA_DEFENSE}

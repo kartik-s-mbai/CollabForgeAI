@@ -3,7 +3,6 @@ import {
   AlertCircle,
   ArrowRight,
   CheckCircle2,
-  ExternalLink,
   HelpCircle,
   PencilLine,
   Plus,
@@ -27,6 +26,7 @@ import {
   ApiClientError,
 } from '../../services/apiClient';
 import { AiLoadingPanel, ErrorBanner } from '../ErrorBanner';
+import { InlineSourceLinks, SourceCardList } from '../SourcePresentation';
 import { UserEvidenceManager } from '../UserEvidenceManager';
 import {
   AutoGrowTextarea,
@@ -1055,22 +1055,10 @@ export function BrandIntelligenceModule({
                             </div>
                             <p className="text-[#F3F0E9] leading-relaxed">{c.claim}</p>
                             {citedSources.length > 0 && (
-                              <div className="flex flex-wrap gap-x-3 gap-y-1 pt-0.5">
-                                {citedSources.map((src) => (
-                                  <a
-                                    key={src.id}
-                                    href={src.url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    title={src.snippet || src.title}
-                                    className="inline-flex items-center gap-1 text-[11px] text-[#E4D4B5] hover:text-[#C6A66B] underline underline-offset-2"
-                                  >
-                                    <span className="font-mono text-[#C6A66B]">[{src.id}]</span>
-                                    <span>{src.domain}</span>
-                                    <ExternalLink className="h-2.5 w-2.5" />
-                                  </a>
-                                ))}
-                              </div>
+                              <InlineSourceLinks
+                                sourceIds={c.sourceIds}
+                                sources={brandProfile.sources}
+                              />
                             )}
                           </div>
                         );
@@ -1320,26 +1308,7 @@ export function BrandIntelligenceModule({
                     No web grounding sources attached yet.
                   </p>
                 ) : (
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {brandProfile.sources.map((src) => (
-                      <a
-                        key={src.id}
-                        href={src.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex items-center justify-between gap-2 border border-[#2C2A27] bg-[#101010] px-3 py-2 text-xs hover:border-[#C6A66B] transition-colors"
-                      >
-                          <span className="truncate">
-                            <span className="font-mono text-[#C6A66B] mr-1.5">
-                              [{src.id}]
-                            </span>
-                            <span className="text-[#F3F0E9]">{src.title}</span>
-                            <span className="text-[#A09D96] ml-1.5">({src.domain})</span>
-                          </span>
-                        <ExternalLink className="h-3 w-3 shrink-0 text-[#A09D96]" />
-                      </a>
-                    ))}
-                  </div>
+                  <SourceCardList sources={brandProfile.sources} compact />
                 )}
               </div>
             </div>

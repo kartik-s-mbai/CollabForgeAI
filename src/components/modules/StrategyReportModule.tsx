@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
   Download,
-  ExternalLink,
   FileText,
   Printer,
   Sparkles,
@@ -16,6 +15,7 @@ import {
   TECHNIQUE_METADATA,
 } from '../../core/rubric';
 import { calculateEvaluationScores, roundDisplayScore } from '../../core/scoring';
+import { formatSourceForDisplay } from '../../core/sources';
 import type {
   GroundedSource,
   SessionState,
@@ -27,6 +27,7 @@ import {
 } from '../../services/apiClient';
 import { downloadTextFile } from '../../utils/storage';
 import { AiLoadingPanel, ErrorBanner } from '../ErrorBanner';
+import { InlineSourceLinks, SourceCardList } from '../SourcePresentation';
 import { WorkflowFooterNav, WorkflowStageHeader } from '../WorkflowChrome';
 
 interface StrategyReportModuleProps {
@@ -141,7 +142,10 @@ export function StrategyReportModule({
           const cited = sub.sourceIds
             .map((sid) => evaluation.sources.find((s) => s.id === sid))
             .filter((s): s is GroundedSource => Boolean(s))
-            .map((s) => `[${s.id}: ${s.title} (${s.url})]`)
+            .map((s) => {
+              const d = formatSourceForDisplay(s);
+              return `[${d.id}: ${d.displayTitle}${d.publisherLabel ? ` · ${d.publisherLabel}` : ''}${d.publicationDate ? ` (${d.publicationDate})` : ''} — ${d.href}]`;
+            })
             .join(', ');
           subcriterionLines.push(
             `- **${sub.subcriterionLabel}** — Rating: ${
@@ -173,7 +177,10 @@ export function StrategyReportModule({
         '',
         `### Adversarial Sources (${da.sources.length})`,
         ...(da.sources.length > 0
-          ? da.sources.map((s) => `- [${s.id}] ${s.title} (${s.domain}) — ${s.url}`)
+          ? da.sources.map((s) => {
+              const d = formatSourceForDisplay(s);
+              return `- [${d.id}] ${d.displayTitle}${d.publisherLabel ? ` (${d.publisherLabel})` : ''}${d.publicationDate ? ` · ${d.publicationDate}` : ''} — ${d.href}`;
+            })
           : ['None retrieved.']),
         ''
       );
@@ -202,11 +209,19 @@ export function StrategyReportModule({
       '',
       `## 3. Evaluation Summary (${scoreSummary?.rubricVersion || 'v1.0.0'})`,
       scoreSummary
-        ? `- Overall Status: ${scoreSummary.overallStatus}\n- Overall Score: ${
+        ? `- Assessment Status: ${
             scoreSummary.overallStatus === 'complete'
-              ? `${roundDisplayScore(scoreSummary.overallScore)} / 100`
-              : `Incomplete (${scoreSummary.completeWeightCoveragePct.toFixed(0)}% complete coverage)`
-          }\n- Confidence: ${evaluation?.confidence.level}${
+              ? 'Complete'
+              : 'Provisional — Incomplete Assessment'
+          }\n- ${
+            scoreSummary.overallStatus === 'complete'
+              ? `Overall Score: ${roundDisplayScore(scoreSummary.overallScore)} / 100`
+              : `Provisional Weighted Index: ${
+                  scoreSummary.provisionalWeightedIndex !== null
+                    ? `${roundDisplayScore(scoreSummary.provisionalWeightedIndex)} / 100 (partial — not a definitive overall score)`
+                    : 'Incomplete'
+                }`
+          }\n- Subcriteria Assessed: ${scoreSummary.ratedSubcriteriaCount}/${scoreSummary.totalSubcriteriaCount}\n- Fully Assessed Criterion Weight: ${scoreSummary.completeWeightCoveragePct.toFixed(0)}%\n- Evidence Confidence: ${evaluation?.confidence.level}${
             evaluation?.researchLimitedDisclosure
               ? `\n- Research Disclosure: ${evaluation.researchLimitedDisclosure}`
               : ''
@@ -229,12 +244,12 @@ export function StrategyReportModule({
       '',
       `## 6. Independently Researched Grounding Sources (Google Search)`,
       ...(allSources.length > 0
-        ? allSources.map(
-            (s, i) =>
-              `${i + 1}. [${s.id} · ${s.stages.join(', ')}] ${s.title} (${s.domain}) — ${s.url}${
-                s.snippet ? `\n   Excerpt: ${s.snippet}` : ''
-              }`
-          )
+        ? allSources.map((s, i) => {
+            const d = formatSourceForDisplay(s);
+            return `${i + 1}. [${d.id} · ${s.stages.join(', ')}] ${d.displayTitle}${d.publisherLabel ? ` (${d.publisherLabel})` : ''}${d.publicationDate ? ` · ${d.publicationDate}` : ''} — ${d.href}${
+              d.snippet ? `\n   Excerpt: ${d.snippet}` : ''
+            }`;
+          })
         : ['None recorded.']),
     ];
     downloadTextFile(
@@ -509,13 +524,18 @@ export function StrategyReportModule({
             <div className="print-subtle-box border border-[#2C2A27] bg-[#101010] p-4 text-xs space-y-2">
               <div className="flex flex-wrap justify-between gap-4">
                 <span>
-                  Rubric {scoreSummary.rubricVersion} · Ordinal scale 0–4 or N/A · Criterion Score = (Sum ÷ 12) × 100
+                  Rubric {scoreSummary.rubricVersion} · {scoreSummary.ratedSubcriteriaCount}/
+                  {scoreSummary.totalSubcriteriaCount} subcriteria assessed ·{' '}
+                  {scoreSummary.completeWeightCoveragePct.toFixed(0)}% fully assessed weight
                 </span>
                 <span className="font-mono font-semibold text-[#C6A66B]">
-                  Overall:{' '}
                   {scoreSummary.overallStatus === 'complete'
-                    ? `${roundDisplayScore(scoreSummary.overallScore)} / 100`
-                    : `Incomplete (${scoreSummary.completeWeightCoveragePct.toFixed(0)}% complete coverage)`}
+                    ? `Overall Score: ${roundDisplayScore(scoreSummary.overallScore)} / 100`
+                    : `Provisional — Incomplete Assessment (${
+                        scoreSummary.provisionalWeightedIndex !== null
+                          ? `Provisional Index ${roundDisplayScore(scoreSummary.provisionalWeightedIndex)}/100`
+                          : 'N/A'
+                      })`}
                 </span>
               </div>
               <p className="text-[#A09D96]">
@@ -593,21 +613,10 @@ export function StrategyReportModule({
                             </div>
                           )}
                           {citedSources.length > 0 && (
-                            <div className="flex flex-wrap gap-x-3 gap-y-1">
-                              {citedSources.map((src) => (
-                                <a
-                                  key={src.id}
-                                  href={src.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 text-[11px] text-[#E4D4B5] hover:text-[#C6A66B] underline underline-offset-2"
-                                >
-                                  <span className="font-mono text-[#C6A66B]">[{src.id}]</span>
-                                  <span>{src.title} ({src.domain})</span>
-                                  <ExternalLink className="h-2.5 w-2.5 no-print" />
-                                </a>
-                              ))}
-                            </div>
+                            <InlineSourceLinks
+                              sourceIds={sub.sourceIds}
+                              sources={evaluation.sources}
+                            />
                           )}
                         </div>
                       );
@@ -652,23 +661,7 @@ export function StrategyReportModule({
                 <div className="text-[#C6A66B] font-medium">
                   Adversarial Research Sources ({evaluation.devilsAdvocate.sources.length})
                 </div>
-                <div className="flex flex-wrap gap-x-4 gap-y-1.5">
-                  {evaluation.devilsAdvocate.sources.map((src) => (
-                    <a
-                      key={src.id}
-                      href={src.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[11px] text-[#E4D4B5] hover:text-[#C6A66B] underline underline-offset-2"
-                    >
-                      <span className="font-mono text-[#C6A66B]">[{src.id}]</span>
-                      <span>
-                        {src.title} ({src.domain})
-                      </span>
-                      <ExternalLink className="h-2.5 w-2.5 no-print" />
-                    </a>
-                  ))}
-                </div>
+                <InlineSourceLinks sources={evaluation.devilsAdvocate.sources} />
               </div>
             )}
           </section>
@@ -784,33 +777,7 @@ export function StrategyReportModule({
                 No external web grounding URLs recorded in this session.
               </p>
             ) : (
-              <ol className="space-y-2 text-xs">
-                {allSources.map((src, i) => (
-                  <li key={src.url} className="space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-[#C6A66B]">
-                        {i + 1}. [{src.id} · {src.stages.join(', ')}]
-                      </span>
-                      <a
-                        href={src.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-[#F3F0E9] hover:text-[#C6A66B] underline underline-offset-2 inline-flex items-center gap-1"
-                      >
-                        <span>
-                          {src.title} ({src.domain})
-                        </span>
-                        <ExternalLink className="h-3 w-3 no-print" />
-                      </a>
-                    </div>
-                    {src.snippet && (
-                      <p className="text-[11px] text-[#A09D96] pl-5">
-                        Excerpt: {src.snippet}
-                      </p>
-                    )}
-                  </li>
-                ))}
-              </ol>
+              <SourceCardList sources={allSources} />
             )}
           </div>
           <div className="print-subtle-box border border-[#2C2A27] bg-[#101010] p-4 text-xs text-[#A09D96] space-y-1">

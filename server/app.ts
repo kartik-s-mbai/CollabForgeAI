@@ -8,6 +8,7 @@ import {
 } from './auth.ts';
 import { ApiWorkflowError } from './geminiClient.ts';
 import { PROMPT_VERSIONS } from './prompts.ts';
+import { CRITERION_IDS } from '../src/core/scoring.ts';
 import {
   type CollaborativeDraftInput,
   evaluateConcept,
@@ -17,6 +18,7 @@ import {
   generateConceptPrototype,
   generateDiscoveryQuestions,
   generateReportExecutiveSummary,
+  reassessSingleCriterion,
   refineConceptAndReevaluate,
   researchBrandProfile,
   runDevilsAdvocate,
@@ -27,6 +29,7 @@ import type {
   CollaborationConcept,
   ConceptEvaluation,
   CreativityTechniqueId,
+  CriterionId,
   DiscoveryQuestion,
   RiskTier,
 } from '../src/core/types.ts';
@@ -193,6 +196,52 @@ export function createApiApp(): express.Express {
         );
       }
       const result = await evaluateConcept({ brief, brandProfile, concept });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/ai/reassess-criterion', requireTeamAccess, async (req, res, next) => {
+    try {
+      const brief = validateBriefInput(req.body?.brief);
+      const brandProfile = (req.body?.brandProfile || null) as BrandIntelligenceProfile | null;
+      const concept = req.body?.concept as CollaborationConcept | undefined;
+      const existingEvaluation = req.body?.existingEvaluation as ConceptEvaluation | undefined;
+      const criterionId = req.body?.criterionId as CriterionId | undefined;
+
+      if (!concept || !concept.conceptName || !concept.partnerBrand) {
+        throw new ApiWorkflowError(
+          400,
+          'VALIDATION_ERROR',
+          'A valid collaboration concept with partnerBrand and conceptName is required.',
+          false
+        );
+      }
+      if (!existingEvaluation || !Array.isArray(existingEvaluation.criteria)) {
+        throw new ApiWorkflowError(
+          400,
+          'VALIDATION_ERROR',
+          'An existing evaluation is required for single-criterion reassessment.',
+          false
+        );
+      }
+      if (!criterionId || !CRITERION_IDS.includes(criterionId)) {
+        throw new ApiWorkflowError(
+          400,
+          'VALIDATION_ERROR',
+          'A valid rubric criterionId is required for targeted reassessment.',
+          false
+        );
+      }
+
+      const result = await reassessSingleCriterion({
+        brief,
+        brandProfile,
+        concept,
+        existingEvaluation,
+        criterionId,
+      });
       res.json(result);
     } catch (err) {
       next(err);

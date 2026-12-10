@@ -59,6 +59,8 @@ export interface GroundedSource {
   title: string;
   url: string;
   domain: string;
+  publisher?: string;
+  publicationDate?: string;
   snippet?: string;
 }
 
@@ -270,6 +272,8 @@ export interface OverallScoreSummary {
   provisionalWeightedIndex: number | null;
   completeWeightCoveragePct: number;
   assessedWeightCoveragePct: number;
+  ratedSubcriteriaCount: number;
+  totalSubcriteriaCount: number;
   incompleteWeightedCriteria: CriterionId[];
   criterionResults: CriterionScoreResult[];
   radarData: Array<{

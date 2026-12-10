@@ -7,7 +7,6 @@ import {
   ChevronDown,
   ChevronUp,
   Edit3,
-  ExternalLink,
   GitBranch,
   Layers,
   MessageSquarePlus,
@@ -45,6 +44,7 @@ import {
   ApiClientError,
 } from '../../services/apiClient';
 import { AiLoadingPanel, ErrorBanner } from '../ErrorBanner';
+import { InlineSourceLinks, SourceCardList } from '../SourcePresentation';
 import { UserEvidenceManager } from '../UserEvidenceManager';
 import {
   AutoGrowTextarea,
@@ -125,6 +125,9 @@ export function CollaborationEngineModule({
     researchFailed?: boolean;
     disclosure?: string;
   } | null>(null);
+  const [expandedConceptDetails, setExpandedConceptDetails] = useState<
+    Record<string, boolean>
+  >({});
 
   // Confirmation gates (never overwrite manual work without explicit consent)
   const [confirmPortfolioReplace, setConfirmPortfolioReplace] = useState(false);
@@ -1493,23 +1496,7 @@ export function CollaborationEngineModule({
                   <span className="text-[#C6A66B] font-medium block">
                     Retrieved Grounding Sources ({stagedProposal.concept.sources.length})
                   </span>
-                  <div className="flex flex-wrap gap-3">
-                    {stagedProposal.concept.sources.map((src) => (
-                      <a
-                        key={src.id}
-                        href={src.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-[11px] text-[#E4D4B5] hover:text-[#C6A66B] underline underline-offset-2"
-                      >
-                        <span className="font-mono text-[#C6A66B]">[{src.id}]</span>
-                        <span>
-                          {src.title} ({src.domain})
-                        </span>
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                    ))}
-                  </div>
+                  <InlineSourceLinks sources={stagedProposal.concept.sources} />
                 </div>
               )}
 
@@ -1581,25 +1568,7 @@ export function CollaborationEngineModule({
           title={`Ideation Web Grounding Sources (${portfolioResearchInfo.sources.length})`}
           subtitle="Live Google Search sources consulted during precedent and partner discovery."
         >
-          <div className="grid gap-2 sm:grid-cols-2">
-            {portfolioResearchInfo.sources.map((src) => (
-              <a
-                key={src.id}
-                href={src.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                title={src.snippet || src.title}
-                className="flex items-center justify-between gap-2 border border-[#2C2A27] bg-[#101010] px-3 py-2 text-xs hover:border-[#C6A66B] transition-colors"
-              >
-                <span className="truncate">
-                  <span className="font-mono text-[#C6A66B] mr-1.5">[{src.id}]</span>
-                  <span className="text-[#F3F0E9]">{src.title}</span>
-                  <span className="text-[#A09D96] ml-1.5">({src.domain})</span>
-                </span>
-                <ExternalLink className="h-3 w-3 shrink-0 text-[#A09D96]" />
-              </a>
-            ))}
-          </div>
+          <SourceCardList sources={portfolioResearchInfo.sources} compact />
         </ExpandablePanel>
       )}
 
@@ -1656,16 +1625,40 @@ export function CollaborationEngineModule({
               </div>
             </div>
 
-            {!studioOpen && (
-              <button
-                type="button"
-                onClick={() => setStudioOpen(true)}
-                className="inline-flex items-center gap-1.5 text-xs text-[#C6A66B] hover:underline underline-offset-4 whitespace-nowrap"
-              >
-                <ChevronDown className="h-3.5 w-3.5" />
-                Open Creation Studio
-              </button>
-            )}
+            <div className="flex items-center gap-3">
+              {filteredConcepts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allOpen = filteredConcepts.every(
+                      (c) => expandedConceptDetails[c.id]
+                    );
+                    const next: Record<string, boolean> = {
+                      ...expandedConceptDetails,
+                    };
+                    filteredConcepts.forEach((c) => {
+                      next[c.id] = !allOpen;
+                    });
+                    setExpandedConceptDetails(next);
+                  }}
+                  className="text-xs text-[#C6A66B] hover:underline underline-offset-4 whitespace-nowrap"
+                >
+                  {filteredConcepts.every((c) => expandedConceptDetails[c.id])
+                    ? 'Collapse All Details'
+                    : 'Expand All Details'}
+                </button>
+              )}
+              {!studioOpen && (
+                <button
+                  type="button"
+                  onClick={() => setStudioOpen(true)}
+                  className="inline-flex items-center gap-1.5 text-xs text-[#C6A66B] hover:underline underline-offset-4 whitespace-nowrap"
+                >
+                  <ChevronDown className="h-3.5 w-3.5" />
+                  Open Creation Studio
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -2071,6 +2064,13 @@ export function CollaborationEngineModule({
 
                     <ExpandablePanel
                       title="Rationale, Risks, Precedents & Sources"
+                      open={Boolean(expandedConceptDetails[concept.id])}
+                      onOpenChange={(next) =>
+                        setExpandedConceptDetails((prev) => ({
+                          ...prev,
+                          [concept.id]: next,
+                        }))
+                      }
                       rightSummary={
                         <span className="font-mono text-[11px] text-[#A09D96]">
                           {concept.preliminaryRisksAndAssumptions.length} risks ·{' '}
@@ -2162,23 +2162,11 @@ export function CollaborationEngineModule({
                           </div>
                         )}
                         {concept.sources.length > 0 && (
-                          <div className="flex flex-wrap gap-3 pt-1">
-                            {concept.sources.map((src) => (
-                              <a
-                                key={src.id}
-                                href={src.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                title={src.snippet || src.title}
-                                className="inline-flex items-center gap-1 text-[11px] text-[#E4D4B5] hover:text-[#C6A66B] underline underline-offset-2"
-                              >
-                                <span className="font-mono text-[#C6A66B]">[{src.id}]</span>
-                                <span>
-                                  {src.title} ({src.domain})
-                                </span>
-                                <ExternalLink className="h-3 w-3" />
-                              </a>
-                            ))}
+                          <div className="border-t border-[#2C2A27] pt-2 space-y-1">
+                            <div className="text-[#C6A66B] font-medium">
+                              Concept Grounding Sources ({concept.sources.length}):
+                            </div>
+                            <InlineSourceLinks sources={concept.sources} />
                           </div>
                         )}
                       </div>

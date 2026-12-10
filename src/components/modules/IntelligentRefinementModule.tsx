@@ -89,6 +89,7 @@ export function IntelligentRefinementModule({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<ApiClientError | Error | string | null>(null);
   const [inspectVersionNum, setInspectVersionNum] = useState<number | null>(null);
+  const [expandAllDelta, setExpandAllDelta] = useState(false);
 
   const [stagedAiRevision, setStagedAiRevision] = useState<{
     conceptId: string;
@@ -842,46 +843,69 @@ export function IntelligentRefinementModule({
 
       {/* Before-and-After Score Comparison */}
       {deltaComparison && previousVersion && latestVersion && (
-        <section className="border border-[#2C2A27] bg-[#1B1B1B] p-6 sm:p-8 space-y-6">
-          <div className="space-y-1 border-b border-[#2C2A27] pb-4">
-            <span className="text-xs uppercase tracking-wider text-[#C6A66B]">
-              Before-and-After Rubric Comparison
-            </span>
-            <h2 className="font-serif text-2xl font-medium text-[#F3F0E9]">
-              Version {previousVersion.versionNumber} → Version{' '}
-              {latestVersion.versionNumber}
-            </h2>
+        <section className="border border-[#2C2A27] bg-[#1B1B1B] p-6 sm:p-8 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2C2A27] pb-4">
+            <div className="space-y-1">
+              <span className="text-xs uppercase tracking-wider text-[#C6A66B]">
+                Before-and-After Rubric Comparison
+              </span>
+              <h2 className="font-serif text-2xl font-medium text-[#F3F0E9]">
+                Version {previousVersion.versionNumber} → Version{' '}
+                {latestVersion.versionNumber}
+              </h2>
+            </div>
+            {latestVersion.changeSummary && (
+              <button
+                type="button"
+                onClick={() => setExpandAllDelta((v) => !v)}
+                className="text-xs text-[#C6A66B] hover:underline underline-offset-4 whitespace-nowrap"
+              >
+                {expandAllDelta ? 'Collapse Rationale & Trade-Offs' : 'Expand Rationale & Trade-Offs'}
+              </button>
+            )}
           </div>
 
           {latestVersion.changeSummary && (
-            <div className="grid gap-4 md:grid-cols-2 text-xs">
-              <div className="border border-[#2C2A27] bg-[#101010] p-4 space-y-1.5">
-                <div className="text-[#C6A66B] font-medium">
-                  What Changed & Why
-                </div>
-                <p className="text-[#F3F0E9] leading-relaxed">
-                  {latestVersion.changeSummary}
-                </p>
-                <p className="text-[#A09D96] leading-relaxed">
-                  {latestVersion.whyChanged}
-                </p>
-              </div>
-              <div className="border border-[#2C2A27] bg-[#101010] p-4 space-y-1.5">
-                <div className="text-[#E4D4B5] font-medium">
-                  Strategic Trade-Offs & Evidence Distinction
-                </div>
-                <ul className="space-y-1 text-[#A09D96]">
-                  {(latestVersion.strategicTradeOffs || []).map((t, i) => (
-                    <li key={i}>· {t}</li>
-                  ))}
-                </ul>
-                {latestVersion.evidenceVsConceptChanges && (
-                  <p className="text-[#A09D96] pt-1 border-t border-[#2C2A27]">
-                    {latestVersion.evidenceVsConceptChanges}
+            <ExpandablePanel
+              title="Revision Rationale, Trade-Offs & Evidence Distinction"
+              subtitle={latestVersion.changeSummary}
+              open={expandAllDelta}
+              onOpenChange={setExpandAllDelta}
+              rightSummary={
+                <span className="font-mono text-[11px] text-[#A09D96]">
+                  {(latestVersion.strategicTradeOffs || []).length} trade-offs
+                </span>
+              }
+            >
+              <div className="grid gap-4 md:grid-cols-2 text-xs">
+                <div className="border border-[#2C2A27] bg-[#101010] p-4 space-y-1.5">
+                  <div className="text-[#C6A66B] font-medium">
+                    What Changed & Why
+                  </div>
+                  <p className="text-[#F3F0E9] leading-relaxed">
+                    {latestVersion.changeSummary}
                   </p>
-                )}
+                  <p className="text-[#A09D96] leading-relaxed">
+                    {latestVersion.whyChanged}
+                  </p>
+                </div>
+                <div className="border border-[#2C2A27] bg-[#101010] p-4 space-y-1.5">
+                  <div className="text-[#E4D4B5] font-medium">
+                    Strategic Trade-Offs & Evidence Distinction
+                  </div>
+                  <ul className="space-y-1 text-[#A09D96]">
+                    {(latestVersion.strategicTradeOffs || []).map((t, i) => (
+                      <li key={i}>· {t}</li>
+                    ))}
+                  </ul>
+                  {latestVersion.evidenceVsConceptChanges && (
+                    <p className="text-[#A09D96] pt-1 border-t border-[#2C2A27]">
+                      {latestVersion.evidenceVsConceptChanges}
+                    </p>
+                  )}
+                </div>
               </div>
-            </div>
+            </ExpandablePanel>
           )}
 
           <div className="overflow-x-auto">

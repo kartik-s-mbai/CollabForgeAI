@@ -207,3 +207,26 @@ test('computeRefinementDelta tracks negative and positive trade-offs faithfully'
   assert.equal(origDelta?.scoreDelta, -50);
   assert.equal(feasDelta?.scoreDelta, 50);
 });
+
+test('17/18 rated subcriteria reports 90% fully assessed criterion weight and exact provisional weighted index', () => {
+  // 5 complete criteria (25+20+20+15+10 = 90% weight) + 1 partially assessed (commercialPotential = 10% weight, 2/3 rated)
+  const assessments = buildAssessments({
+    brandCompatibility: [3, 3, 3], // 75
+    originality: [3, 3, 2], // 66.6667
+    consumerAppeal: [3, 3, 3], // 75
+    feasibility: [2, 2, 2], // 50
+    commercialPotential: [3, 2, null], // 2/3 rated -> provisional 5/8 * 100 = 62.5
+    geoPotential: [3, 3, 3], // 75
+  });
+
+  const summary = calculateEvaluationScores(assessments, DEFAULT_CRITERION_WEIGHTS);
+  assert.equal(summary.overallStatus, 'incomplete');
+  assert.equal(summary.overallScore, null);
+  assert.equal(summary.ratedSubcriteriaCount, 17);
+  assert.equal(summary.totalSubcriteriaCount, 18);
+  assert.equal(summary.completeWeightCoveragePct, 90);
+  // Weighted sum: 75*0.25 + 66.6667*0.20 + 75*0.20 + 50*0.15 + 62.5*0.10 + 75*0.10 = 18.75 + 13.3333 + 15 + 7.5 + 6.25 + 7.5 = 68.3333
+  assert.ok(summary.provisionalWeightedIndex !== null);
+  assert.ok(Math.abs(summary.provisionalWeightedIndex - 68.3333333333) < 1e-6);
+});
+

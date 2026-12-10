@@ -2,11 +2,14 @@ import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
-  ExternalLink,
   GitBranch,
+  HelpCircle,
   Layers,
+  Plus,
+  RefreshCw,
   RotateCcw,
   ShieldAlert,
   Sparkles,
@@ -43,16 +46,20 @@ import type {
   CriterionId,
   CriterionWeights,
   DevilsAdvocateCritique,
+  SubcriterionAssessment,
   UserEvidenceItem,
 } from '../../core/types';
 import {
   apiDevilsAdvocate,
   apiEvaluateConcept,
+  apiReassessCriterion,
   ApiClientError,
 } from '../../services/apiClient';
 import { AiLoadingPanel, ErrorBanner } from '../ErrorBanner';
+import { InlineSourceLinks, SourceCardList } from '../SourcePresentation';
 import { UserEvidenceManager } from '../UserEvidenceManager';
 import {
+  AutoGrowTextarea,
   BriefContextStrip,
   ContextualHint,
   ExpandablePanel,
@@ -79,6 +86,64 @@ interface StrategicEvaluationModuleProps {
 
 type EvaluationTab = 'rubric' | 'advocate' | 'weights-sources' | 'compare';
 
+const SHORT_RADAR_LABELS: Record<CriterionId, string> = {
+  brandCompatibility: 'Brand Fit',
+  originality: 'Originality',
+  consumerAppeal: 'Consumer Appeal',
+  feasibility: 'Feasibility',
+  commercialPotential: 'Commercial',
+  geoPotential: 'GEO Potential',
+};
+
+interface RadarPointDatum {
+  criterionId: CriterionId;
+  shortLabel: string;
+  fullLabel: string;
+  plotScore: number | null;
+  status: 'complete' | 'provisional' | 'insufficient';
+  ratedCount: number;
+  weightPct: number;
+}
+
+function RadarCustomTooltip({
+  active,
+  payload,
+}: {
+  active?: boolean;
+  payload?: Array<{ payload: RadarPointDatum }>;
+}) {
+  if (!active || !payload || payload.length === 0) return null;
+  const item = payload[0]?.payload;
+  if (!item) return null;
+
+  const statusText =
+    item.status === 'complete'
+      ? `Fully Assessed (${item.ratedCount}/3)`
+      : item.status === 'provisional'
+        ? `Provisional (${item.ratedCount}/3 rated)`
+        : `Insufficient Evidence (0/3 rated)`;
+
+  const scoreText =
+    item.plotScore === null
+      ? 'N/A (omitted)'
+      : item.status === 'provisional'
+        ? `~${item.plotScore.toFixed(1)} / 100 (provisional)`
+        : `${item.plotScore.toFixed(1)} / 100`;
+
+  return (
+    <div className="border border-[#C6A66B] bg-[#101010] px-3.5 py-2.5 text-xs shadow-xl space-y-1 max-w-[240px]">
+      <div className="font-serif text-sm font-medium text-[#F3F0E9]">
+        {item.fullLabel}
+      </div>
+      <div className="font-mono tabular-nums text-[#C6A66B]">{scoreText}</div>
+      <div className="text-[11px] text-[#E4D4B5]">{statusText}</div>
+      <div className="text-[11px] text-[#A09D96]">
+        Active Weight: {item.weightPct.toFixed(1)}%
+      </div>
+    </div>
+  );
+}
+
 export function StrategicEvaluationModule({
   brief,
   brandProfile,
@@ -96,11 +161,34 @@ export function StrategicEvaluationModule({
   onGoToIdeation,
 }: StrategicEvaluationModuleProps) {
   const [loadingMode, setLoadingMode] = useState<'evaluate' | 'advocate' | null>(null);
+  const [reassessingCriterionId, setReassessingCriterionId] = useState<CriterionId | null>(
+    null
+  );
   const [error, setError] = useState<ApiClientError | Error | string | null>(null);
   const [activeTab, setActiveTab] = useState<EvaluationTab>('rubric');
-  const [expandedCriteria, setExpandedCriteria] = useState<Record<string, boolean>>({
-    brandCompatibility: true,
-  });
+
+  const [expandedCriteria, setExpandedCriteria] = useState<Record<string, boolean>>({});
+  const [expandedSubDetails, setExpandedSubDetails] = useState<Record<string, boolean>>({});
+  const [showConfidenceDetail, setShowConfidenceDetail] = useState(false);
+  const [expandedTakeaways, setExpandedTakeaways] = useState<{
+    strengths: boolean;
+    weaknesses: boolean;
+    actions: boolean;
+  }>({ strengths: false, weaknesses: false, actions: false });
+  const [expandAllAdvocate, setExpandAllAdvocate] = useState(false);
+
+  // Per-criterion inline evidence drafts inside "What's needed to complete this assessment?"
+  const [criterionEvidenceDrafts, setCriterionEvidenceDrafts] = useState<
+    Record<
+      string,
+      {
+        title: string;
+        summary: string;
+        url: string;
+        insightType: UserEvidenceItem['insightType'];
+      }
+    >
+  >({});
 
   const activeConcepts = concepts.filter((c) => !c.rejected);
   const selectedConcept =
@@ -126,13 +214,42 @@ export function StrategicEvaluationModule({
       }));
   }, [activeConcepts, evaluations, weights]);
 
-  const ratedSubcriteriaCount = useMemo(() => {
-    if (!currentEval) return 0;
-    return currentEval.criteria.reduce(
-      (sum, c) => sum + c.subcriteria.filter((s) => s.rating !== null).length,
-      0
-    );
-  }, [currentEval]);
+  const missingByCriterion = useMemo(() => {
+    if (!currentEval || !scoreSummary) return [];
+    return EVALUATION_RUBRIC.map((def) => {
+      const criterion = currentEval.criteria.find((c) => c.criterionId === def.id);
+      const calc = scoreSummary.criterionResults.find((r) => r.criterionId === def.id);
+      const missingSubcriteria: SubcriterionAssessment[] = criterion
+        ? criterion.subcriteria.filter((s) => s.rating === null)
+        : [];
+      return {
+        criterionId: def.id,
+        criterionLabel: def.label,
+        normalizedWeight: calc?.normalizedWeight || 0,
+        status: calc?.status || 'insufficient',
+        ratedCount: calc?.ratedCount ?? 0,
+        missingSubcriteria,
+      };
+    }).filter((entry) => entry.missingSubcriteria.length > 0);
+  }, [currentEval, scoreSummary]);
+
+  const radarChartData: RadarPointDatum[] = useMemo(() => {
+    if (!scoreSummary) return [];
+    return scoreSummary.criterionResults.map((cr) => ({
+      criterionId: cr.criterionId,
+      shortLabel: SHORT_RADAR_LABELS[cr.criterionId],
+      fullLabel: cr.criterionLabel,
+      plotScore:
+        cr.status === 'complete' && cr.completeScore !== null
+          ? Number(cr.completeScore.toFixed(1))
+          : cr.status === 'provisional' && cr.provisionalScore !== null
+            ? Number(cr.provisionalScore.toFixed(1))
+            : null,
+      status: cr.status,
+      ratedCount: cr.ratedCount,
+      weightPct: cr.normalizedWeight,
+    }));
+  }, [scoreSummary]);
 
   const handleRunEvaluation = async () => {
     if (!selectedConcept) return;
@@ -179,6 +296,77 @@ export function StrategicEvaluationModule({
     }
   };
 
+  const handleReassessCriterion = async (
+    criterionId: CriterionId,
+    optionalEvidenceItem?: UserEvidenceItem
+  ) => {
+    if (!selectedConcept || !currentEval) return;
+    setError(null);
+    setReassessingCriterionId(criterionId);
+    try {
+      const nextUserEvidence = optionalEvidenceItem
+        ? [...(selectedConcept.userEvidence || []), optionalEvidenceItem]
+        : selectedConcept.userEvidence || [];
+
+      if (optionalEvidenceItem) {
+        onUpdateConceptUserEvidence(selectedConcept.id, nextUserEvidence);
+      }
+
+      const conceptPayload: CollaborationConcept = {
+        ...selectedConcept,
+        userEvidence: nextUserEvidence,
+      };
+
+      const res = await apiReassessCriterion({
+        brief,
+        brandProfile,
+        concept: conceptPayload,
+        existingEvaluation: currentEval,
+        criterionId,
+      });
+
+      onSaveEvaluation(selectedConcept.id, {
+        ...res.evaluation,
+        devilsAdvocate: currentEval.devilsAdvocate,
+      });
+
+      setExpandedCriteria((prev) => ({ ...prev, [criterionId]: true }));
+      if (optionalEvidenceItem) {
+        setCriterionEvidenceDrafts((prev) => {
+          const next = { ...prev };
+          delete next[criterionId];
+          return next;
+        });
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err : String(err));
+    } finally {
+      setReassessingCriterionId(null);
+    }
+  };
+
+  const handleSupplyEvidenceAndReassess = async (criterionId: CriterionId) => {
+    const draft = criterionEvidenceDrafts[criterionId];
+    if (!draft || (!draft.title.trim() && !draft.summary.trim() && !draft.url.trim())) {
+      await handleReassessCriterion(criterionId);
+      return;
+    }
+
+    const newItem: UserEvidenceItem = {
+      id: `ue-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+      title: draft.title.trim() || `Evidence for ${SHORT_RADAR_LABELS[criterionId]}`,
+      summary:
+        draft.summary.trim() ||
+        draft.title.trim() ||
+        'Strategist-supplied source reference.',
+      url: draft.url.trim() || undefined,
+      insightType: draft.insightType || 'user-research',
+      addedAt: new Date().toISOString(),
+    };
+
+    await handleReassessCriterion(criterionId, newItem);
+  };
+
   const handleWeightChange = (id: CriterionId, rawValue: number) => {
     const safeVal = Number.isFinite(rawValue) ? Math.max(0, Math.min(100, rawValue)) : 0;
     const next = { ...weights, [id]: safeVal };
@@ -189,6 +377,10 @@ export function StrategicEvaluationModule({
 
   const toggleCriterion = (id: string) => {
     setExpandedCriteria((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const toggleSubDetail = (subId: string) => {
+    setExpandedSubDetails((prev) => ({ ...prev, [subId]: !prev[subId] }));
   };
 
   if (activeConcepts.length === 0) {
@@ -220,22 +412,38 @@ export function StrategicEvaluationModule({
     );
   }
 
-  const nextActionHint = !currentEval || currentEval.criteria.length === 0
-    ? `Run Grounded Evaluation on "${selectedConcept?.conceptName}" to audit all 18 rubric subcriteria.`
-    : currentEval.needsReassessment
-      ? 'Concept or user evidence changed after scoring—re-run evaluation to reflect the latest specification.'
-      : !currentEval.devilsAdvocate
-        ? 'Inspect criterion scores below, run Devil’s Advocate critique, or proceed to Refine / Prototype.'
-        : 'Evaluation and adversarial audit complete—continue to Refine to strengthen weak criteria or Prototype in Concept Studio.';
-
   const hasCriterionRatings = Boolean(currentEval && currentEval.criteria.length > 0);
+  const isAssessmentComplete =
+    hasCriterionRatings && scoreSummary?.overallStatus === 'complete';
+  const ratedCount = scoreSummary?.ratedSubcriteriaCount ?? 0;
+  const totalCount = scoreSummary?.totalSubcriteriaCount ?? 18;
+  const missingCount = Math.max(0, totalCount - ratedCount);
+
+  const nextActionHint = !hasCriterionRatings
+    ? `Run Grounded Evaluation on "${selectedConcept?.conceptName}" to audit all 18 rubric subcriteria.`
+    : currentEval?.needsReassessment
+      ? 'Concept or user evidence changed after scoring—re-run evaluation or reassess the affected criterion.'
+      : !isAssessmentComplete
+        ? `Assessment is provisional (${ratedCount}/${totalCount} subcriteria). Supply missing evidence below or review available dimensions.`
+        : !currentEval?.devilsAdvocate
+          ? 'Inspect criterion scores below, run Devil’s Advocate critique, or proceed to Refine / Prototype.'
+          : 'Evaluation and adversarial audit complete—continue to Refine or Prototype in Concept Studio.';
+
+  const allCriteriaExpanded = EVALUATION_RUBRIC.every((c) => expandedCriteria[c.id]);
+  const allSubcriteriaIds =
+    currentEval?.criteria.flatMap((c) =>
+      c.subcriteria.map((s) => `${c.criterionId}:${s.subcriterionId}`)
+    ) || [];
+  const allSubDetailsExpanded =
+    allSubcriteriaIds.length > 0 &&
+    allSubcriteriaIds.every((key) => expandedSubDetails[key]);
 
   return (
     <div className="space-y-5">
       <WorkflowStageHeader
         stageLabel="Stage 03 · Evaluate"
         title="Strategic Assessment Dashboard"
-        description="Every subcriterion is rated 0–4 or N/A against explicit scoring anchors. Numerical scores are calculated deterministically in code, and missing evidence is never treated as zero."
+        description="Every subcriterion is rated 0–4 or N/A against explicit scoring anchors. Scores are computed deterministically, and missing evidence is never converted to zero."
         nextActionHint={nextActionHint}
         rightControls={
           <>
@@ -257,17 +465,17 @@ export function StrategicEvaluationModule({
                 <button
                   type="button"
                   onClick={handleRunEvaluation}
-                  disabled={loadingMode !== null || !selectedConcept}
+                  disabled={loadingMode !== null || reassessingCriterionId !== null || !selectedConcept}
                   className="inline-flex items-center gap-2 bg-[#C6A66B] px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-[#101010] hover:bg-[#E4D4B5] disabled:opacity-50 whitespace-nowrap"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  {hasCriterionRatings ? 'Re-Run Evaluation' : 'Run Evaluation'}
+                  {hasCriterionRatings ? 'Re-Run Full Evaluation' : 'Run Evaluation'}
                 </button>
 
                 <button
                   type="button"
                   onClick={handleRunDevilsAdvocate}
-                  disabled={loadingMode !== null || !selectedConcept}
+                  disabled={loadingMode !== null || reassessingCriterionId !== null || !selectedConcept}
                   className="inline-flex items-center gap-2 border border-[#8B3A3A] bg-[#1F1515] px-4 py-2.5 text-xs font-medium text-[#E07A7A] hover:bg-[#2A1B1B] disabled:opacity-50 whitespace-nowrap"
                 >
                   <ShieldAlert className="h-3.5 w-3.5" />
@@ -318,7 +526,7 @@ export function StrategicEvaluationModule({
         />
       )}
 
-      {/* User-Provided Concept Evidence (Collapsible to reduce scroll clutter) */}
+      {/* User-Provided Concept Evidence */}
       {selectedConcept && loadingMode !== 'evaluate' && (
         <ExpandablePanel
           title="Concept-Specific User Research, URLs & Strategic Insights"
@@ -337,7 +545,7 @@ export function StrategicEvaluationModule({
             }
             compact
             heading="Attach Evidence for Independent Audit"
-            subheading="Editing user evidence after scoring automatically triggers a reassessment reminder."
+            subheading="Editing user evidence after scoring triggers a reassessment reminder; you can then reassess only the affected criterion."
           />
         </ExpandablePanel>
       )}
@@ -377,7 +585,7 @@ export function StrategicEvaluationModule({
         </div>
       )}
 
-      {/* Evaluation Overview + Progressive Tabs */}
+      {/* EVALUATION OVERVIEW + PROGRESSIVE SECTIONS */}
       {currentEval && scoreSummary && selectedConcept && (
         <>
           {currentEval.needsReassessment && (
@@ -385,7 +593,7 @@ export function StrategicEvaluationModule({
               <div className="space-y-1 text-[#E4D4B5] max-w-2xl">
                 <div className="font-medium flex items-center gap-1.5 text-[#C6A66B]">
                   <AlertTriangle className="h-4 w-4" />
-                  Reassessment Required (Scores Reflect Prior Specification v
+                  Reassessment Recommended (Scores Reflect Prior State v
                   {currentEval.versionNumber})
                 </div>
                 <p className="text-[#A09D96]">
@@ -396,11 +604,11 @@ export function StrategicEvaluationModule({
               <button
                 type="button"
                 onClick={handleRunEvaluation}
-                disabled={loadingMode !== null}
+                disabled={loadingMode !== null || reassessingCriterionId !== null}
                 className="inline-flex items-center gap-2 bg-[#C6A66B] px-4 py-2 font-semibold text-[#101010] hover:bg-[#E4D4B5] whitespace-nowrap"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                Re-Run Evaluation on v{selectedConcept.versionNumber}
+                Re-Run Full Evaluation
               </button>
             </div>
           )}
@@ -411,18 +619,18 @@ export function StrategicEvaluationModule({
             </div>
           )}
 
-          {/* FOCUSED EVALUATION OVERVIEW */}
+          {/* 1. REDESIGNED EXECUTIVE EVALUATION OVERVIEW */}
           <section
             aria-label="Evaluation Overview"
             className="grid gap-5 lg:grid-cols-12 items-stretch"
           >
-            {/* Left: Overall Score, Confidence, Evidence Coverage, Recommended Actions */}
+            {/* Left: Provisional / Overall Index + Transparent Metrics */}
             <div className="lg:col-span-5 border border-[#2C2A27] bg-[#1B1B1B] p-5 flex flex-col justify-between space-y-4">
               <div className="space-y-4">
-                <div className="text-xs text-[#A09D96] border-b border-[#2C2A27] pb-3 space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#A09D96] border-b border-[#2C2A27] pb-3">
                   <div>
                     {brief.primaryBrand || 'Focal Brand'} × {selectedConcept.partnerBrand}{' '}
-                    · v{selectedConcept.versionNumber} · Rubric {scoreSummary.rubricVersion}
+                    · v{selectedConcept.versionNumber}
                   </div>
                   <div className="font-mono text-[11px] text-[#E4D4B5]">
                     {IDEATION_MODE_METADATA[inferConceptIdeationMode(selectedConcept)].shortLabel}{' '}
@@ -433,16 +641,15 @@ export function StrategicEvaluationModule({
 
                 {!hasCriterionRatings ? (
                   <div className="space-y-3">
-                    <div className="text-xs uppercase tracking-wider text-[#E4D4B5]">
-                      Adversarial Critique Only · Formal Rubric Pending
-                    </div>
+                    <span className="inline-flex items-center gap-1.5 border border-[#8A6D3B] bg-[#1D1912] px-2.5 py-1 text-[11px] uppercase tracking-wider text-[#E4D4B5]">
+                      Provisional — Rubric Evaluation Pending
+                    </span>
                     <div className="font-serif text-3xl font-medium text-[#F3F0E9]">
-                      Incomplete
+                      Adversarial Audit Only
                     </div>
                     <p className="text-xs text-[#A09D96] leading-relaxed">
-                      Devil’s Advocate risks are available in the tab below. Run
-                      the 18-subcriterion grounded evaluation to generate rubric
-                      ratings and deterministic scores.
+                      Devil’s Advocate risks are ready below. Run the grounded
+                      18-subcriterion rubric evaluation to produce calibrated ratings.
                     </p>
                     <button
                       type="button"
@@ -453,82 +660,142 @@ export function StrategicEvaluationModule({
                       Run 18-Subcriterion Evaluation
                     </button>
                   </div>
-                ) : scoreSummary.overallStatus === 'complete' ? (
-                  <div>
-                    <div className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-[#C6A66B]">
-                      <span>Weighted Composite Score</span>
+                ) : isAssessmentComplete ? (
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 border border-[#C6A66B]/60 bg-[#C6A66B]/10 px-2.5 py-0.5 text-[11px] uppercase tracking-wider text-[#C6A66B]">
+                        <CheckCircle2 className="h-3 w-3" />
+                        Complete Assessment
+                      </span>
                       <ContextualHint
-                        label="Composite score calculation"
-                        detail="Computed deterministically as the weighted average of all 6 criterion scores (each 0–100) using your active criterion weights."
+                        label="Overall score formula"
+                        detail="Deterministic weighted average of all 6 complete criterion scores (each 0–100) using your active weights."
                       />
                     </div>
-                    <div className="font-serif text-5xl font-medium tabular-nums text-[#F3F0E9] mt-1">
+                    <div className="font-serif text-5xl font-medium tabular-nums text-[#F3F0E9] pt-1">
                       {roundDisplayScore(scoreSummary.overallScore)}
-                      <span className="text-xl text-[#A09D96] ml-1">/ 100</span>
+                      <span className="text-xl text-[#A09D96] ml-1.5">/ 100</span>
                     </div>
-                    <p className="text-xs text-[#A09D96] mt-1">
-                      100% weighted criteria coverage · Deterministic math
+                    <p className="text-xs text-[#A09D96]">
+                      Overall Score · {ratedCount}/{totalCount} subcriteria · 100% of
+                      criterion weight fully assessed.
                     </p>
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    <div className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-[#E4D4B5]">
-                      <span>Incomplete Assessment</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span
+                        data-testid="provisional-status-badge"
+                        className="inline-flex items-center gap-1.5 border border-[#8A6D3B] bg-[#1D1912] px-2.5 py-0.5 text-[11px] uppercase tracking-wider text-[#E4D4B5]"
+                      >
+                        <AlertTriangle className="h-3 w-3 text-[#C6A66B]" />
+                        Provisional — Incomplete Assessment
+                      </span>
                       <ContextualHint
-                        label="Why this assessment is incomplete"
-                        detail="When any subcriterion lacks verifiable evidence, it is marked N/A rather than zero. Weighted totals are withheld as Incomplete whenever criteria remain unassessed."
+                        label="Provisional index transparency"
+                        detail="When any subcriterion lacks verifiable evidence, it is scored N/A rather than zero. The provisional weighted index averages assessed criteria only and is NOT a final overall score."
                       />
                     </div>
-                    <div className="font-serif text-3xl font-medium text-[#F3F0E9]">
-                      Incomplete
+                    <div className="pt-1">
+                      <div className="text-[11px] uppercase tracking-wider text-[#C6A66B]">
+                        Provisional Weighted Index
+                      </div>
+                      <div className="font-serif text-5xl font-medium tabular-nums text-[#E4D4B5]">
+                        {scoreSummary.provisionalWeightedIndex !== null
+                          ? roundDisplayScore(scoreSummary.provisionalWeightedIndex)
+                          : 'N/A'}
+                        {scoreSummary.provisionalWeightedIndex !== null && (
+                          <span className="text-xl text-[#A09D96] ml-1.5">/ 100</span>
+                        )}
+                      </div>
                     </div>
                     <p className="text-xs text-[#A09D96] leading-relaxed">
-                      Complete weighted coverage:{' '}
-                      <span className="font-mono tabular-nums text-[#E4D4B5]">
-                        {scoreSummary.completeWeightCoveragePct.toFixed(0)}%
-                      </span>
-                      . Missing evidence is marked N/A and never converted to zero.
+                      Partial index subject to {missingCount} unrated subcriteri
+                      {missingCount === 1 ? 'on' : 'a'}. Missing evidence is marked N/A
+                      and never converted to zero.
                     </p>
-                    {scoreSummary.provisionalWeightedIndex !== null && (
-                      <p className="text-xs text-[#E4D4B5] font-mono tabular-nums">
-                        Provisional index ({scoreSummary.assessedWeightCoveragePct.toFixed(0)}% assessed):{' '}
-                        {roundDisplayScore(scoreSummary.provisionalWeightedIndex)} / 100
-                      </p>
-                    )}
                   </div>
                 )}
 
-                {/* Confidence & Evidence Coverage Metrics */}
-                <div className="border-t border-[#2C2A27] pt-4 space-y-2.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-[#A09D96]">Evidence Confidence</span>
-                    <span className="font-medium text-[#C6A66B]">
+                {/* Differentiated Transparency Metrics Strip */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 border border-[#2C2A27] bg-[#101010] p-3">
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-[#A09D96]">
+                      Subcriteria Assessed
+                    </div>
+                    <div className="font-mono text-sm tabular-nums text-[#F3F0E9] mt-0.5">
+                      {ratedCount}/{totalCount}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-[#A09D96]">
+                      Fully Assessed Weight
+                    </div>
+                    <div className="font-mono text-sm tabular-nums text-[#F3F0E9] mt-0.5">
+                      {scoreSummary.completeWeightCoveragePct.toFixed(0)}%
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-[#A09D96]">
+                      {isAssessmentComplete ? 'Overall Score' : 'Provisional Index'}
+                    </div>
+                    <div className="font-mono text-sm tabular-nums text-[#C6A66B] mt-0.5">
+                      {isAssessmentComplete
+                        ? `${roundDisplayScore(scoreSummary.overallScore)}/100`
+                        : scoreSummary.provisionalWeightedIndex !== null
+                          ? `${roundDisplayScore(scoreSummary.provisionalWeightedIndex)}/100`
+                          : 'N/A'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-[#A09D96]">
+                      Evidence Confidence
+                    </div>
+                    <div className="text-xs font-medium text-[#E4D4B5] mt-1">
                       {currentEval.confidence.level}
-                    </span>
-                  </div>
-                  <p className="text-xs leading-relaxed text-[#A09D96]">
-                    {currentEval.confidence.explanation}
-                  </p>
-                  <div className="grid grid-cols-3 gap-2 border border-[#2C2A27] bg-[#101010] p-2.5 text-center">
-                    <div>
-                      <div className="font-mono text-sm tabular-nums text-[#F3F0E9]">
-                        {ratedSubcriteriaCount}/18
-                      </div>
-                      <div className="text-[10px] text-[#A09D96]">Subcriteria</div>
-                    </div>
-                    <div>
-                      <div className="font-mono text-sm tabular-nums text-[#F3F0E9]">
-                        {currentEval.sources.length}
-                      </div>
-                      <div className="text-[10px] text-[#A09D96]">Web Sources</div>
-                    </div>
-                    <div>
-                      <div className="font-mono text-sm tabular-nums text-[#F3F0E9]">
-                        {(selectedConcept.userEvidence || []).length}
-                      </div>
-                      <div className="text-[10px] text-[#A09D96]">User Evidence</div>
                     </div>
                   </div>
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-[#A09D96]">
+                      Web Sources
+                    </div>
+                    <div className="font-mono text-sm tabular-nums text-[#F3F0E9] mt-0.5">
+                      {currentEval.sources.length}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-[#A09D96]">
+                      User Evidence
+                    </div>
+                    <div className="font-mono text-sm tabular-nums text-[#F3F0E9] mt-0.5">
+                      {(selectedConcept.userEvidence || []).length}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Collapsible Evidence Confidence Details */}
+                <div className="border-t border-[#2C2A27] pt-3 space-y-2">
+                  <button
+                    type="button"
+                    aria-expanded={showConfidenceDetail}
+                    onClick={() => setShowConfidenceDetail((v) => !v)}
+                    className="w-full flex items-center justify-between text-xs text-[#E4D4B5] hover:text-[#C6A66B]"
+                  >
+                    <span>Evidence Confidence Basis ({currentEval.confidence.level})</span>
+                    {showConfidenceDetail ? (
+                      <ChevronUp className="h-3.5 w-3.5 text-[#A09D96]" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5 text-[#A09D96]" />
+                    )}
+                  </button>
+                  {showConfidenceDetail && (
+                    <div className="text-xs text-[#A09D96] leading-relaxed space-y-1 bg-[#101010] border border-[#2C2A27] p-3">
+                      <p className="text-[#E4D4B5]">{currentEval.confidence.explanation}</p>
+                      {currentEval.confidence.evidenceQualityNotes && (
+                        <p>{currentEval.confidence.evidenceQualityNotes}</p>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -552,7 +819,7 @@ export function StrategicEvaluationModule({
               </div>
             </div>
 
-            {/* Right: Six-Dimensional Profile Radar + At-a-Glance Criterion Strip */}
+            {/* Right: Refined Radar Chart + Accessible Criterion Table */}
             <div className="lg:col-span-7 border border-[#2C2A27] bg-[#1B1B1B] p-5 flex flex-col justify-between space-y-3">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
@@ -560,7 +827,8 @@ export function StrategicEvaluationModule({
                     Six-Dimensional Criterion Profile
                   </h2>
                   <p className="text-xs text-[#A09D96]">
-                    Assessed criteria plotted 0–100. Unassessed axes remain omitted.
+                    Complete (3/3) vs. Provisional (1–2/3) dimensions plotted 0–100; N/A
+                    dimensions omitted.
                   </p>
                 </div>
                 <span className="text-[11px] font-mono text-[#A09D96]">
@@ -569,121 +837,487 @@ export function StrategicEvaluationModule({
               </div>
 
               <div className="grid gap-4 md:grid-cols-12 items-center">
-                <div className="md:col-span-7 h-[250px] w-full" data-testid="evaluation-radar-chart">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <RadarChart
-                      cx="50%"
-                      cy="50%"
-                      outerRadius="70%"
-                      data={scoreSummary.radarData.map((d) => ({
-                        label: d.criterionLabel.replace(' Potential', '').replace('Brand ', ''),
-                        score:
-                          d.status === 'complete'
-                            ? Number(d.score?.toFixed(1))
-                            : d.status === 'provisional'
-                              ? Number(d.provisionalScore?.toFixed(1))
-                              : null,
-                      }))}
-                    >
-                      <PolarGrid stroke="#2C2A27" />
-                      <PolarAngleAxis
-                        dataKey="label"
-                        tick={{ fill: '#A09D96', fontSize: 11 }}
-                      />
-                      <PolarRadiusAxis
-                        angle={30}
-                        domain={[0, 100]}
-                        tick={{ fill: '#A09D96', fontSize: 10 }}
-                      />
-                      <Radar
-                        name={selectedConcept.conceptName}
-                        dataKey="score"
-                        stroke="#C6A66B"
-                        fill="#C6A66B"
-                        fillOpacity={0.28}
-                        connectNulls={false}
-                      />
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: '#101010',
-                          borderColor: '#C6A66B',
-                          color: '#F3F0E9',
-                          fontSize: '12px',
-                        }}
-                      />
-                    </RadarChart>
-                  </ResponsiveContainer>
+                <div className="md:col-span-7 space-y-2">
+                  <div
+                    className="h-[290px] w-full [&_.recharts-surface]:overflow-visible"
+                    data-testid="evaluation-radar-chart"
+                  >
+                    <ResponsiveContainer width="100%" height="100%">
+                      <RadarChart
+                        cx="50%"
+                        cy="50%"
+                        outerRadius="54%"
+                        margin={{ top: 20, right: 60, bottom: 20, left: 60 }}
+                        data={radarChartData}
+                      >
+                        <PolarGrid stroke="#2C2A27" />
+                        <PolarAngleAxis
+                          dataKey="shortLabel"
+                          tick={(props) => {
+                            const { x, y, payload, textAnchor } = props;
+                            const datum = radarChartData.find(
+                              (d) => d.shortLabel === payload?.value
+                            );
+                            const statusSuffix =
+                              datum?.status === 'provisional'
+                                ? 'Prov.'
+                                : datum?.status === 'insufficient'
+                                  ? 'N/A'
+                                  : null;
+                            return (
+                              <g transform={`translate(${x},${y})`}>
+                                <text
+                                  textAnchor={textAnchor}
+                                  fill="#E4D4B5"
+                                  fontSize={10.5}
+                                  dy={statusSuffix ? -2 : 4}
+                                >
+                                  {payload?.value}
+                                </text>
+                                {statusSuffix && (
+                                  <text
+                                    textAnchor={textAnchor}
+                                    fill={
+                                      datum?.status === 'provisional'
+                                        ? '#C6A66B'
+                                        : '#A09D96'
+                                    }
+                                    fontSize={9}
+                                    dy={10}
+                                  >
+                                    ({statusSuffix})
+                                  </text>
+                                )}
+                              </g>
+                            );
+                          }}
+                        />
+                        <PolarRadiusAxis
+                          angle={60}
+                          domain={[0, 100]}
+                          tick={{ fill: '#A09D96', fontSize: 9.5 }}
+                        />
+                        <Radar
+                          name={selectedConcept.conceptName}
+                          dataKey="plotScore"
+                          stroke="#C6A66B"
+                          fill="#C6A66B"
+                          fillOpacity={0.24}
+                          connectNulls={false}
+                          dot={(dotProps) => {
+                            const { cx, cy, payload, index } = dotProps;
+                            if (
+                              cx === undefined ||
+                              cy === undefined ||
+                              payload?.plotScore === null ||
+                              payload?.plotScore === undefined
+                            ) {
+                              return <g key={`empty-${index}`} />;
+                            }
+                            if (payload.status === 'provisional') {
+                              return (
+                                <circle
+                                  key={`prov-${index}`}
+                                  cx={cx}
+                                  cy={cy}
+                                  r={5}
+                                  fill="#101010"
+                                  stroke="#E4D4B5"
+                                  strokeWidth={2.5}
+                                />
+                              );
+                            }
+                            return (
+                              <circle
+                                key={`comp-${index}`}
+                                cx={cx}
+                                cy={cy}
+                                r={4.5}
+                                fill="#C6A66B"
+                                stroke="#101010"
+                                strokeWidth={1.5}
+                              />
+                            );
+                          }}
+                        />
+                        <Tooltip content={<RadarCustomTooltip />} />
+                      </RadarChart>
+                    </ResponsiveContainer>
+                  </div>
+
+                  {/* Explicit Radar Legend */}
+                  <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] text-[#A09D96]">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2.5 w-2.5 rounded-full bg-[#C6A66B] inline-block" />
+                      Complete (3/3)
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2.5 w-2.5 rounded-full border-2 border-[#E4D4B5] bg-[#101010] inline-block" />
+                      Provisional (1–2/3)
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="font-mono text-[#A09D96]">×</span>
+                      N/A Omitted (0/3)
+                    </span>
+                  </div>
                 </div>
 
-                {/* Compact Criterion Snapshot List */}
-                <div className="md:col-span-5 divide-y divide-[#2C2A27] border border-[#2C2A27] bg-[#101010]">
-                  {scoreSummary.criterionResults.map((cr) => (
-                    <button
-                      key={cr.criterionId}
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('rubric');
-                        setExpandedCriteria((prev) => ({
-                          ...prev,
-                          [cr.criterionId]: true,
-                        }));
-                      }}
-                      className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-xs hover:bg-[#1B1B1B] transition-colors"
-                    >
-                      <span className="text-[#F3F0E9] truncate">
-                        {cr.criterionLabel}
-                      </span>
-                      <span className="font-mono tabular-nums shrink-0 text-[#C6A66B]">
-                        {cr.status === 'complete'
-                          ? roundDisplayScore(cr.completeScore)
-                          : cr.status === 'provisional'
-                            ? `~${roundDisplayScore(cr.provisionalScore)}`
-                            : 'N/A'}
-                      </span>
-                    </button>
-                  ))}
+                {/* Accessible Numeric Criterion Table */}
+                <div className="md:col-span-5 border border-[#2C2A27] bg-[#101010]">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-[#2C2A27] text-[10px] uppercase tracking-wider text-[#A09D96]">
+                        <th className="py-2 px-3 font-medium">Criterion</th>
+                        <th className="py-2 px-2 font-medium text-right">Wt</th>
+                        <th className="py-2 px-3 font-medium text-right">Score</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#2C2A27]">
+                      {scoreSummary.criterionResults.map((cr) => (
+                        <tr
+                          key={cr.criterionId}
+                          onClick={() => {
+                            setActiveTab('rubric');
+                            setExpandedCriteria((prev) => ({
+                              ...prev,
+                              [cr.criterionId]: true,
+                            }));
+                          }}
+                          className="hover:bg-[#1B1B1B] cursor-pointer transition-colors"
+                        >
+                          <td className="py-2 px-3">
+                            <div className="text-[#F3F0E9] leading-tight">
+                              {SHORT_RADAR_LABELS[cr.criterionId]}
+                            </div>
+                            <div className="text-[10px] text-[#A09D96]">
+                              {cr.ratedCount}/3 ·{' '}
+                              {cr.status === 'complete'
+                                ? 'Complete'
+                                : cr.status === 'provisional'
+                                  ? 'Provisional'
+                                  : 'N/A'}
+                            </div>
+                          </td>
+                          <td className="py-2 px-2 text-right font-mono tabular-nums text-[11px] text-[#A09D96]">
+                            {cr.normalizedWeight.toFixed(0)}%
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums">
+                            {cr.status === 'complete' ? (
+                              <span className="text-[#C6A66B] font-medium">
+                                {roundDisplayScore(cr.completeScore)}
+                              </span>
+                            ) : cr.status === 'provisional' ? (
+                              <span className="text-[#E4D4B5]">
+                                ~{roundDisplayScore(cr.provisionalScore)}
+                              </span>
+                            ) : (
+                              <span className="text-[#A09D96]">N/A</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               </div>
             </div>
           </section>
 
-          {/* Key Strengths, Major Risks & Recommended Next Validation Actions */}
+          {/* Summary-First 3-Column Takeaways (Max 3 points upfront + Expand toggle) */}
           {hasCriterionRatings && (
             <div className="grid gap-5 md:grid-cols-3 border border-[#2C2A27] bg-[#1B1B1B] p-5">
-              <div className="space-y-2">
-                <h3 className="text-xs uppercase tracking-wider text-[#C6A66B]">
-                  Key Strengths
-                </h3>
-                <ul className="space-y-1.5 text-xs leading-relaxed text-[#F3F0E9]">
-                  {currentEval.strategicStrengths.map((s, i) => (
-                    <li key={i}>· {s}</li>
-                  ))}
-                </ul>
-              </div>
-              <div className="space-y-2">
-                <h3 className="text-xs uppercase tracking-wider text-[#E07A7A]">
-                  Major Risks & Weaknesses
-                </h3>
-                <ul className="space-y-1.5 text-xs leading-relaxed text-[#A09D96]">
-                  {currentEval.strategicWeaknesses.map((w, i) => (
-                    <li key={i}>· {w}</li>
-                  ))}
-                </ul>
-              </div>
-              <div className="space-y-2">
-                <h3 className="text-xs uppercase tracking-wider text-[#C6A66B]">
-                  Recommended Next Actions
-                </h3>
-                <ul className="space-y-1.5 text-xs leading-relaxed text-[#E4D4B5]">
-                  {currentEval.recommendedValidationSteps.map((v, i) => (
-                    <li key={i}>· {v}</li>
-                  ))}
-                </ul>
-              </div>
+              {[
+                {
+                  key: 'strengths' as const,
+                  title: 'Key Strategic Strengths',
+                  titleColor: 'text-[#C6A66B]',
+                  textColor: 'text-[#F3F0E9]',
+                  items: currentEval.strategicStrengths,
+                },
+                {
+                  key: 'weaknesses' as const,
+                  title: 'Major Risks & Weaknesses',
+                  titleColor: 'text-[#E07A7A]',
+                  textColor: 'text-[#A09D96]',
+                  items: currentEval.strategicWeaknesses,
+                },
+                {
+                  key: 'actions' as const,
+                  title: 'Recommended Next Actions',
+                  titleColor: 'text-[#C6A66B]',
+                  textColor: 'text-[#E4D4B5]',
+                  items: currentEval.recommendedValidationSteps,
+                },
+              ].map((col) => {
+                const isOpen = expandedTakeaways[col.key];
+                const visible = isOpen ? col.items : col.items.slice(0, 3);
+                const hiddenCount = Math.max(0, col.items.length - 3);
+                return (
+                  <div key={col.key} className="space-y-2">
+                    <h3 className={`text-xs uppercase tracking-wider ${col.titleColor}`}>
+                      {col.title}
+                    </h3>
+                    {col.items.length === 0 ? (
+                      <p className="text-xs text-[#A09D96]">None noted.</p>
+                    ) : (
+                      <>
+                        <ul className={`space-y-1.5 text-xs leading-relaxed ${col.textColor}`}>
+                          {visible.map((item, i) => (
+                            <li key={i}>· {item}</li>
+                          ))}
+                        </ul>
+                        {hiddenCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedTakeaways((prev) => ({
+                                ...prev,
+                                [col.key]: !prev[col.key],
+                              }))
+                            }
+                            className="text-[11px] text-[#C6A66B] hover:underline underline-offset-4"
+                          >
+                            {isOpen
+                              ? 'Show fewer'
+                              : `Show ${hiddenCount} more`}
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
 
-          {/* Progressive Disclosure Tabs for Detailed Inspection */}
+          {/* 3. ASSESSMENT COMPLETION PANEL ("What's needed to complete this assessment?") */}
+          {hasCriterionRatings &&
+            !isAssessmentComplete &&
+            missingByCriterion.length > 0 && (
+              <section
+                aria-label="What's needed to complete this assessment?"
+                data-testid="assessment-completion-panel"
+                className="border border-[#C6A66B]/70 bg-[#1B1914] p-5 sm:p-6 space-y-4"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#2C2A27] pb-3.5">
+                  <div className="space-y-1">
+                    <div className="inline-flex items-center gap-1.5 text-xs uppercase tracking-wider text-[#C6A66B]">
+                      <HelpCircle className="h-3.5 w-3.5" />
+                      Assessment Gap Resolution · {missingCount} Missing Subcriteri
+                      {missingCount === 1 ? 'on' : 'a'}
+                    </div>
+                    <h2 className="font-serif text-2xl font-medium text-[#F3F0E9]">
+                      What&apos;s needed to complete this assessment?
+                    </h2>
+                    <p className="text-xs text-[#A09D96] max-w-2xl">
+                      Supply concrete commercial assumptions, partner data, or links
+                      below, then reassess only the affected criterion without re-running
+                      completed criteria.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-4">
+                  {missingByCriterion.map((entry) => {
+                    const draft = criterionEvidenceDrafts[entry.criterionId] || {
+                      title: '',
+                      summary: '',
+                      url: '',
+                      insightType: 'user-research' as const,
+                    };
+                    const isReassessingThis =
+                      reassessingCriterionId === entry.criterionId;
+
+                    return (
+                      <div
+                        key={entry.criterionId}
+                        className="border border-[#2C2A27] bg-[#101010] p-4 sm:p-5 space-y-4"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2C2A27] pb-2.5">
+                          <div>
+                            <div className="text-xs font-medium text-[#C6A66B]">
+                              {entry.criterionLabel} · Weight{' '}
+                              {entry.normalizedWeight.toFixed(1)}% ({entry.ratedCount}/3
+                              rated)
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={
+                              loadingMode !== null || reassessingCriterionId !== null
+                            }
+                            onClick={() => handleReassessCriterion(entry.criterionId)}
+                            className="inline-flex items-center gap-1.5 border border-[#C6A66B]/60 bg-[#1B1B1B] px-3 py-1.5 text-[11px] font-medium text-[#E4D4B5] hover:border-[#C6A66B] disabled:opacity-50"
+                          >
+                            <RefreshCw
+                              className={`h-3 w-3 text-[#C6A66B] ${
+                                isReassessingThis ? 'animate-spin' : ''
+                              }`}
+                            />
+                            {isReassessingThis
+                              ? 'Reassessing Criterion...'
+                              : `Reassess ${SHORT_RADAR_LABELS[entry.criterionId]} Only`}
+                          </button>
+                        </div>
+
+                        <div className="space-y-3">
+                          {entry.missingSubcriteria.map((sub) => (
+                            <div
+                              key={sub.subcriterionId}
+                              className="border border-[#2C2A27]/80 bg-[#161616] p-3.5 space-y-2 text-xs"
+                            >
+                              <div className="font-medium text-[#F3F0E9]">
+                                Missing: {sub.subcriterionLabel}
+                              </div>
+                              <div className="grid gap-3 md:grid-cols-3 leading-relaxed">
+                                <div>
+                                  <div className="text-[11px] text-[#C6A66B] font-medium mb-0.5">
+                                    Why Evidence Is Unavailable
+                                  </div>
+                                  <p className="text-[#A09D96]">
+                                    {sub.uncertaintyAndLimitations || sub.explanation}
+                                  </p>
+                                </div>
+                                <div>
+                                  <div className="text-[11px] text-[#E4D4B5] font-medium mb-0.5">
+                                    Information Required
+                                  </div>
+                                  {sub.materialAssumptions.length > 0 ? (
+                                    <ul className="space-y-0.5 text-[#A09D96]">
+                                      {sub.materialAssumptions.map((m: string, idx: number) => (
+                                        <li key={idx}>· {m}</li>
+                                      ))}
+                                    </ul>
+                                  ) : (
+                                    <p className="text-[#A09D96]">
+                                      Verifiable unit economics, channel margin split, or
+                                      pilot cost parameters for responsible scoring.
+                                    </p>
+                                  )}
+                                </div>
+                                <div>
+                                  <div className="text-[11px] text-[#C6A66B] font-medium mb-0.5">
+                                    Suggested Validation Methods
+                                  </div>
+                                  {sub.improvementActions.length > 0 ? (
+                                    <ul className="space-y-0.5 text-[#A09D96]">
+                                      {sub.improvementActions.map((a: string, idx: number) => (
+                                        <li key={idx}>· {a}</li>
+                                      ))}
+                                    </ul>
+                                  ) : (
+                                    <p className="text-[#A09D96]">
+                                      Supply internal commercial assumptions or attach a
+                                      reference benchmark.
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Inline Supply Evidence & Targeted Criterion Reassessment */}
+                        <div className="border-t border-[#2C2A27] pt-3 space-y-2.5">
+                          <div className="text-[11px] uppercase tracking-wider text-[#C6A66B]">
+                            Supply Evidence to Complete {entry.criterionLabel}
+                          </div>
+                          <div className="grid gap-2.5 sm:grid-cols-3 text-xs">
+                            <input
+                              type="text"
+                              aria-label={`Evidence title for ${entry.criterionLabel}`}
+                              value={draft.title}
+                              onChange={(e) =>
+                                setCriterionEvidenceDrafts((prev) => ({
+                                  ...prev,
+                                  [entry.criterionId]: {
+                                    ...draft,
+                                    title: e.target.value,
+                                  },
+                                }))
+                              }
+                              placeholder="Short label (e.g., Target Pilot Economics)"
+                              className="border border-[#2C2A27] bg-[#161616] px-3 py-1.5 text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
+                            />
+                            <input
+                              type="url"
+                              aria-label={`Reference URL for ${entry.criterionLabel}`}
+                              value={draft.url}
+                              onChange={(e) =>
+                                setCriterionEvidenceDrafts((prev) => ({
+                                  ...prev,
+                                  [entry.criterionId]: {
+                                    ...draft,
+                                    url: e.target.value,
+                                  },
+                                }))
+                              }
+                              placeholder="Optional reference URL (https://...)"
+                              className="border border-[#2C2A27] bg-[#161616] px-3 py-1.5 text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
+                            />
+                            <select
+                              aria-label={`Evidence type for ${entry.criterionLabel}`}
+                              value={draft.insightType}
+                              onChange={(e) =>
+                                setCriterionEvidenceDrafts((prev) => ({
+                                  ...prev,
+                                  [entry.criterionId]: {
+                                    ...draft,
+                                    insightType: e.target
+                                      .value as UserEvidenceItem['insightType'],
+                                  },
+                                }))
+                              }
+                              className="border border-[#2C2A27] bg-[#161616] px-3 py-1.5 text-[#F3F0E9]"
+                            >
+                              <option value="internal-data">Internal Data / Economics</option>
+                              <option value="user-research">User / Consumer Research</option>
+                              <option value="source-url">External Source Link</option>
+                              <option value="strategic-insight">Strategic Hypothesis</option>
+                            </select>
+                          </div>
+                          <AutoGrowTextarea
+                            minRows={1}
+                            aria-label={`Evidence detail for ${entry.criterionLabel}`}
+                            value={draft.summary}
+                            onChange={(e) =>
+                              setCriterionEvidenceDrafts((prev) => ({
+                                ...prev,
+                                [entry.criterionId]: {
+                                  ...draft,
+                                  summary: e.target.value,
+                                },
+                              }))
+                            }
+                            placeholder="Provide target gross margin, pilot capex, licensing terms, or commercial validation data..."
+                            className="w-full border border-[#2C2A27] bg-[#161616] px-3 py-2 text-xs text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
+                          />
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              disabled={
+                                loadingMode !== null || reassessingCriterionId !== null
+                              }
+                              onClick={() =>
+                                handleSupplyEvidenceAndReassess(entry.criterionId)
+                              }
+                              className="inline-flex items-center gap-1.5 bg-[#C6A66B] px-4 py-2 text-xs font-semibold text-[#101010] hover:bg-[#E4D4B5] disabled:opacity-50"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              {isReassessingThis
+                                ? `Reassessing ${SHORT_RADAR_LABELS[entry.criterionId]}...`
+                                : `Save Evidence & Reassess ${SHORT_RADAR_LABELS[entry.criterionId]}`}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+          {/* Progressive Disclosure Tabs */}
           <div
             role="tablist"
             aria-label="Evaluation detail views"
@@ -692,7 +1326,7 @@ export function StrategicEvaluationModule({
             {[
               {
                 id: 'rubric' as EvaluationTab,
-                label: `18-Subcriterion Audit (${ratedSubcriteriaCount}/18)`,
+                label: `18-Subcriterion Audit (${ratedCount}/${totalCount})`,
               },
               {
                 id: 'advocate' as EvaluationTab,
@@ -733,7 +1367,7 @@ export function StrategicEvaluationModule({
             })}
           </div>
 
-          {/* TAB 1: Expandable 6 Criterion Accordions + All 18 Subcriteria */}
+          {/* TAB 1: Summary-First Criterion Accordions + Subcriterion Evidence */}
           {activeTab === 'rubric' && (
             <div className="space-y-4">
               {!hasCriterionRatings ? (
@@ -754,28 +1388,50 @@ export function StrategicEvaluationModule({
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <p className="text-xs text-[#A09D96]">
-                      Expand any criterion to inspect subcriterion ratings, exact
-                      scoring anchors, evidence citations, assumptions, and
-                      improvement actions.
+                      Summary-first audit: concise subcriterion reasoning shows first;
+                      expand anchors, evidence excerpts, and assumptions when needed.
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const anyClosed = EVALUATION_RUBRIC.some(
-                          (c) => !expandedCriteria[c.id]
-                        );
-                        const next: Record<string, boolean> = {};
-                        EVALUATION_RUBRIC.forEach((c) => {
-                          next[c.id] = anyClosed;
-                        });
-                        setExpandedCriteria(next);
-                      }}
-                      className="text-xs text-[#C6A66B] hover:underline whitespace-nowrap"
-                    >
-                      {EVALUATION_RUBRIC.every((c) => expandedCriteria[c.id])
-                        ? 'Collapse All Criteria'
-                        : 'Expand All 6 Criteria'}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetOpen = !allCriteriaExpanded;
+                          const next: Record<string, boolean> = {};
+                          EVALUATION_RUBRIC.forEach((c) => {
+                            next[c.id] = targetOpen;
+                          });
+                          setExpandedCriteria(next);
+                        }}
+                        className="text-xs text-[#C6A66B] hover:underline whitespace-nowrap"
+                      >
+                        {allCriteriaExpanded
+                          ? 'Collapse All Criteria'
+                          : 'Expand All 6 Criteria'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetOpen = !allSubDetailsExpanded;
+                          const nextCriteria: Record<string, boolean> = {};
+                          EVALUATION_RUBRIC.forEach((c) => {
+                            nextCriteria[c.id] = targetOpen;
+                          });
+                          if (targetOpen) {
+                            setExpandedCriteria(nextCriteria);
+                          }
+                          const nextSubs: Record<string, boolean> = {};
+                          allSubcriteriaIds.forEach((key) => {
+                            nextSubs[key] = targetOpen;
+                          });
+                          setExpandedSubDetails(nextSubs);
+                        }}
+                        className="text-xs text-[#E4D4B5] hover:underline whitespace-nowrap"
+                      >
+                        {allSubDetailsExpanded
+                          ? 'Collapse All Subcriterion Details'
+                          : 'Expand All Details'}
+                      </button>
+                    </div>
                   </div>
 
                   {EVALUATION_RUBRIC.map((rubricDef) => {
@@ -786,6 +1442,8 @@ export function StrategicEvaluationModule({
                       (r) => r.criterionId === rubricDef.id
                     );
                     const isExpanded = Boolean(expandedCriteria[rubricDef.id]);
+                    const isReassessingThis =
+                      reassessingCriterionId === rubricDef.id;
                     const rawSum = criterionData
                       ? criterionData.subcriteria.reduce(
                           (acc, s) => acc + (s.rating ?? 0),
@@ -813,7 +1471,7 @@ export function StrategicEvaluationModule({
                                 · Weight {calcResult?.normalizedWeight.toFixed(1)}%
                               </span>
                               <span className="text-xs text-[#A09D96]">
-                                · {calcResult?.ratedCount}/3 Subcriteria Rated
+                                · {calcResult?.ratedCount}/3 Rated
                               </span>
                             </div>
                             <p className="text-xs text-[#A09D96]">
@@ -847,136 +1505,162 @@ export function StrategicEvaluationModule({
 
                         {isExpanded && criterionData && (
                           <div className="border-t border-[#2C2A27]">
-                            {/* Deterministic Calculation Breakdown Strip */}
                             <div className="bg-[#141414] px-6 py-2.5 border-b border-[#2C2A27] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#A09D96]">
                               <span>
-                                Calculation: ({criterionData.subcriteria
+                                Formula: ({criterionData.subcriteria
                                   .map((s) => (s.rating === null ? 'N/A' : s.rating))
                                   .join(' + ')}
-                                ) = {rawSum} / 12 max
+                                ) = {rawSum} / 12
                               </span>
-                              <span className="text-[#E4D4B5]">
-                                {calcResult?.status === 'complete'
-                                  ? `(${rawSum} ÷ 12) × 100 = ${roundDisplayScore(calcResult.completeScore)}`
-                                  : calcResult?.status === 'provisional'
-                                    ? `Partial average across ${calcResult.ratedCount}/3 rated = ~${roundDisplayScore(calcResult.provisionalScore)}`
-                                    : 'Withheld due to insufficient verifiable evidence'}
-                              </span>
+                              <div className="flex flex-wrap items-center gap-3">
+                                <span className="text-[#E4D4B5]">
+                                  {calcResult?.status === 'complete'
+                                    ? `(${rawSum} ÷ 12) × 100 = ${roundDisplayScore(calcResult.completeScore)}`
+                                    : calcResult?.status === 'provisional'
+                                      ? `Partial (${calcResult.ratedCount}/3 rated) = ~${roundDisplayScore(calcResult.provisionalScore)}`
+                                      : 'Withheld due to insufficient verifiable evidence'}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={
+                                    loadingMode !== null || reassessingCriterionId !== null
+                                  }
+                                  onClick={() => handleReassessCriterion(rubricDef.id)}
+                                  className="inline-flex items-center gap-1 font-sans text-[11px] text-[#C6A66B] hover:underline disabled:opacity-50"
+                                >
+                                  <RefreshCw
+                                    className={`h-3 w-3 ${
+                                      isReassessingThis ? 'animate-spin' : ''
+                                    }`}
+                                  />
+                                  {isReassessingThis
+                                    ? 'Reassessing...'
+                                    : 'Reassess Criterion Only'}
+                                </button>
+                              </div>
                             </div>
 
                             <div className="divide-y divide-[#2C2A27]">
-                              {criterionData.subcriteria.map((sub) => (
-                                <div key={sub.subcriterionId} className="p-6 space-y-4">
-                                  <div className="flex flex-wrap items-start justify-between gap-4">
-                                    <div className="space-y-1 max-w-2xl">
-                                      <div className="text-xs text-[#C6A66B]">
-                                        {sub.evidenceClassification}
-                                        {sub.sourceIds.length > 0 &&
-                                          ` · Sources: ${sub.sourceIds.join(', ')}`}
-                                      </div>
-                                      <h4 className="text-base font-medium text-[#F3F0E9]">
-                                        {sub.subcriterionLabel}
-                                      </h4>
-                                    </div>
+                              {criterionData.subcriteria.map((sub) => {
+                                const detailKey = `${criterionData.criterionId}:${sub.subcriterionId}`;
+                                const isDetailOpen = Boolean(
+                                  expandedSubDetails[detailKey]
+                                );
 
-                                    <div className="text-right shrink-0">
-                                      <div className="font-mono text-lg tabular-nums text-[#E4D4B5]">
-                                        {sub.rating === null
-                                          ? 'N/A'
-                                          : `${sub.rating} / 4 · ${RATING_LABELS[sub.rating]}`}
-                                      </div>
-                                    </div>
-                                  </div>
-
-                                  <div className="text-xs text-[#A09D96] bg-[#101010] border border-[#2C2A27] p-3">
-                                    <span className="text-[#E4D4B5] font-medium">
-                                      Selected Anchor:{' '}
-                                    </span>
-                                    {sub.selectedAnchorText}
-                                  </div>
-
-                                  <div className="grid gap-4 md:grid-cols-2 text-xs leading-relaxed">
-                                    <div className="space-y-1">
-                                      <div className="text-[#C6A66B] font-medium">
-                                        Criterion-Specific Reasoning
-                                      </div>
-                                      <p className="text-[#F3F0E9]">{sub.explanation}</p>
-                                    </div>
-                                    <div className="space-y-1.5">
-                                      <div className="text-[#C6A66B] font-medium">
-                                        Supporting Evidence
-                                      </div>
-                                      <p className="text-[#A09D96]">
-                                        {sub.supportingEvidence}
-                                      </p>
-                                      {sub.sourceIds.length > 0 && (
-                                        <div className="flex flex-wrap gap-x-3 gap-y-1 pt-1">
-                                          {sub.sourceIds.map((sid) => {
-                                            const src = currentEval.sources.find(
-                                              (s) => s.id === sid
-                                            );
-                                            if (!src) return null;
-                                            return (
-                                              <a
-                                                key={sid}
-                                                href={src.url}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                title={src.snippet || src.title}
-                                                className="inline-flex items-center gap-1 text-[11px] text-[#E4D4B5] hover:text-[#C6A66B] underline underline-offset-2"
-                                              >
-                                                <span className="font-mono text-[#C6A66B]">
-                                                  [{src.id}]
-                                                </span>
-                                                <span>{src.domain}</span>
-                                                <ExternalLink className="h-2.5 w-2.5" />
-                                              </a>
-                                            );
-                                          })}
+                                return (
+                                  <div
+                                    key={sub.subcriterionId}
+                                    className="p-5 sm:p-6 space-y-3"
+                                  >
+                                    <div className="flex flex-wrap items-start justify-between gap-4">
+                                      <div className="space-y-1 max-w-2xl">
+                                        <div className="text-xs text-[#C6A66B]">
+                                          {sub.evidenceClassification}
+                                          {sub.sourceIds.length > 0 &&
+                                            ` · ${sub.sourceIds.join(', ')}`}
                                         </div>
-                                      )}
-                                    </div>
-                                    <div className="space-y-1">
-                                      <div className="text-[#E4D4B5] font-medium">
-                                        Contradictory Evidence
+                                        <h4 className="text-base font-medium text-[#F3F0E9]">
+                                          {sub.subcriterionLabel}
+                                        </h4>
                                       </div>
-                                      <p className="text-[#A09D96]">
-                                        {sub.contradictoryEvidence}
-                                      </p>
-                                    </div>
-                                    <div className="space-y-1">
-                                      <div className="text-[#E4D4B5] font-medium">
-                                        Uncertainty & Limitations
-                                      </div>
-                                      <p className="text-[#A09D96]">
-                                        {sub.uncertaintyAndLimitations}
-                                      </p>
-                                    </div>
-                                  </div>
 
-                                  {(sub.materialAssumptions.length > 0 ||
-                                    sub.improvementActions.length > 0) && (
-                                    <div className="grid gap-4 md:grid-cols-2 text-xs pt-2 border-t border-[#2C2A27]/60">
-                                      <div>
-                                        <span className="text-[#E4D4B5] font-medium">
-                                          Material Assumptions:{' '}
-                                        </span>
-                                        <span className="text-[#A09D96]">
-                                          {sub.materialAssumptions.join(' · ') || 'None noted'}
-                                        </span>
-                                      </div>
-                                      <div>
-                                        <span className="text-[#C6A66B] font-medium">
-                                          Actions to Improve Score/Confidence:{' '}
-                                        </span>
-                                        <span className="text-[#A09D96]">
-                                          {sub.improvementActions.join(' · ') || 'None noted'}
-                                        </span>
+                                      <div className="text-right shrink-0">
+                                        <div className="font-mono text-base sm:text-lg tabular-nums text-[#E4D4B5]">
+                                          {sub.rating === null
+                                            ? 'N/A'
+                                            : `${sub.rating} / 4 · ${RATING_LABELS[sub.rating]}`}
+                                        </div>
                                       </div>
                                     </div>
-                                  )}
-                                </div>
-                              ))}
+
+                                    {/* Concise Summary-First Reasoning */}
+                                    <p className="text-xs sm:text-sm leading-relaxed text-[#F3F0E9]">
+                                      {sub.explanation}
+                                    </p>
+
+                                    <InlineSourceLinks
+                                      sourceIds={sub.sourceIds}
+                                      sources={currentEval.sources}
+                                    />
+
+                                    <div>
+                                      <button
+                                        type="button"
+                                        aria-expanded={isDetailOpen}
+                                        onClick={() => toggleSubDetail(detailKey)}
+                                        className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#C6A66B] hover:text-[#E4D4B5]"
+                                      >
+                                        {isDetailOpen
+                                          ? 'Hide anchor, full evidence & assumptions'
+                                          : 'Inspect anchor, supporting/contradictory evidence & assumptions'}
+                                        {isDetailOpen ? (
+                                          <ChevronUp className="h-3.5 w-3.5" />
+                                        ) : (
+                                          <ChevronDown className="h-3.5 w-3.5" />
+                                        )}
+                                      </button>
+                                    </div>
+
+                                    {isDetailOpen && (
+                                      <div className="border-t border-[#2C2A27]/70 pt-3 space-y-3">
+                                        <div className="text-xs text-[#A09D96] bg-[#101010] border border-[#2C2A27] p-3">
+                                          <span className="text-[#E4D4B5] font-medium">
+                                            Selected Anchor:{' '}
+                                          </span>
+                                          {sub.selectedAnchorText}
+                                        </div>
+
+                                        <div className="grid gap-4 md:grid-cols-2 text-xs leading-relaxed">
+                                          <div className="space-y-1">
+                                            <div className="text-[#C6A66B] font-medium">
+                                              Supporting Evidence
+                                            </div>
+                                            <p className="text-[#A09D96]">
+                                              {sub.supportingEvidence}
+                                            </p>
+                                          </div>
+                                          <div className="space-y-1">
+                                            <div className="text-[#E4D4B5] font-medium">
+                                              Contradictory Evidence
+                                            </div>
+                                            <p className="text-[#A09D96]">
+                                              {sub.contradictoryEvidence}
+                                            </p>
+                                          </div>
+                                          <div className="space-y-1">
+                                            <div className="text-[#E4D4B5] font-medium">
+                                              Uncertainty & Limitations
+                                            </div>
+                                            <p className="text-[#A09D96]">
+                                              {sub.uncertaintyAndLimitations}
+                                            </p>
+                                          </div>
+                                          <div className="space-y-1">
+                                            <div className="text-[#E4D4B5] font-medium">
+                                              Material Assumptions
+                                            </div>
+                                            <p className="text-[#A09D96]">
+                                              {sub.materialAssumptions.join(' · ') ||
+                                                'None noted'}
+                                            </p>
+                                          </div>
+                                        </div>
+
+                                        {sub.improvementActions.length > 0 && (
+                                          <div className="text-xs border-t border-[#2C2A27]/60 pt-2">
+                                            <span className="text-[#C6A66B] font-medium">
+                                              Actions to Improve Score / Confidence:{' '}
+                                            </span>
+                                            <span className="text-[#A09D96]">
+                                              {sub.improvementActions.join(' · ')}
+                                            </span>
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
                             </div>
                           </div>
                         )}
@@ -1000,16 +1684,27 @@ export function StrategicEvaluationModule({
                     Strategic Devil’s Advocate Critique
                   </h2>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleRunDevilsAdvocate}
-                  disabled={loadingMode !== null}
-                  className="border border-[#8B3A3A] bg-[#1F1515] px-4 py-2 text-xs font-medium text-[#E07A7A] hover:bg-[#2A1B1B]"
-                >
-                  {currentEval.devilsAdvocate
-                    ? 'Re-Run Adversarial Critique'
-                    : 'Run Devil’s Advocate Pass'}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {currentEval.devilsAdvocate && (
+                    <button
+                      type="button"
+                      onClick={() => setExpandAllAdvocate((v) => !v)}
+                      className="border border-[#2C2A27] bg-[#101010] px-3 py-2 text-xs text-[#E4D4B5] hover:border-[#C6A66B]"
+                    >
+                      {expandAllAdvocate ? 'Collapse Long Lists' : 'Expand All Risks'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleRunDevilsAdvocate}
+                    disabled={loadingMode !== null}
+                    className="border border-[#8B3A3A] bg-[#1F1515] px-4 py-2 text-xs font-medium text-[#E07A7A] hover:bg-[#2A1B1B]"
+                  >
+                    {currentEval.devilsAdvocate
+                      ? 'Re-Run Adversarial Critique'
+                      : 'Run Devil’s Advocate Pass'}
+                  </button>
+                </div>
               </div>
 
               {!currentEval.devilsAdvocate ? (
@@ -1030,11 +1725,12 @@ export function StrategicEvaluationModule({
                         Strongest Arguments FOR Proceeding
                       </h3>
                       <ul className="space-y-1.5 text-xs leading-relaxed text-[#F3F0E9]">
-                        {currentEval.devilsAdvocate.strongestArgumentsFor.map(
-                          (arg, i) => (
-                            <li key={i}>· {arg}</li>
-                          )
-                        )}
+                        {(expandAllAdvocate
+                          ? currentEval.devilsAdvocate.strongestArgumentsFor
+                          : currentEval.devilsAdvocate.strongestArgumentsFor.slice(0, 3)
+                        ).map((arg, i) => (
+                          <li key={i}>· {arg}</li>
+                        ))}
                       </ul>
                     </div>
 
@@ -1043,16 +1739,20 @@ export function StrategicEvaluationModule({
                         Strongest Arguments AGAINST Proceeding
                       </h3>
                       <ul className="space-y-1.5 text-xs leading-relaxed text-[#F3F0E9]">
-                        {currentEval.devilsAdvocate.strongestArgumentsAgainst.map(
-                          (arg, i) => (
-                            <li key={i}>· {arg}</li>
-                          )
-                        )}
+                        {(expandAllAdvocate
+                          ? currentEval.devilsAdvocate.strongestArgumentsAgainst
+                          : currentEval.devilsAdvocate.strongestArgumentsAgainst.slice(
+                              0,
+                              3
+                            )
+                        ).map((arg, i) => (
+                          <li key={i}>· {arg}</li>
+                        ))}
                       </ul>
                     </div>
                   </div>
 
-                  <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3 text-xs">
+                  <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 text-xs">
                     {[
                       {
                         title: 'Brand Dilution Risks',
@@ -1082,19 +1782,24 @@ export function StrategicEvaluationModule({
                         items: currentEval.devilsAdvocate.unsupportedGeoAssumptions,
                       },
                     ].map((block) => (
-                      <div
+                      <ExpandablePanel
                         key={block.title}
-                        className="border border-[#2C2A27] bg-[#101010] p-4 space-y-2"
+                        title={block.title}
+                        open={expandAllAdvocate ? true : undefined}
+                        rightSummary={
+                          <span className="font-mono text-[11px] text-[#A09D96]">
+                            {block.items.length}
+                          </span>
+                        }
                       >
-                        <h4 className="font-medium text-[#E4D4B5]">
-                          {block.title}
-                        </h4>
-                        <ul className="space-y-1.5 text-[#A09D96] leading-relaxed">
-                          {block.items.map((item, idx) => (
-                            <li key={idx}>· {item}</li>
-                          ))}
+                        <ul className="space-y-1.5 text-xs text-[#A09D96] leading-relaxed">
+                          {block.items.length === 0 ? (
+                            <li>None noted.</li>
+                          ) : (
+                            block.items.map((item, idx) => <li key={idx}>· {item}</li>)
+                          )}
                         </ul>
-                      </div>
+                      </ExpandablePanel>
                     ))}
                   </div>
 
@@ -1102,8 +1807,7 @@ export function StrategicEvaluationModule({
                     .length > 0 && (
                     <div className="border-t border-[#2C2A27] pt-5 space-y-3">
                       <h3 className="text-xs uppercase tracking-wider text-[#C6A66B]">
-                        Capability Gaps & Realistic Mitigation Pathways (Licensing
-                        / Outsourcing / Pilots)
+                        Capability Gaps & Realistic Mitigation Pathways
                       </h3>
                       <div className="grid gap-3 md:grid-cols-2">
                         {currentEval.devilsAdvocate.capabilityGapsAndMitigationPaths.map(
@@ -1124,6 +1828,7 @@ export function StrategicEvaluationModule({
                       </div>
                     </div>
                   )}
+
                   {currentEval.devilsAdvocate.researchDisclosure && (
                     <div className="border border-[#8A6D3B] bg-[#1D1912] px-4 py-2.5 text-xs text-[#E4D4B5]">
                       {currentEval.devilsAdvocate.researchDisclosure}
@@ -1140,29 +1845,10 @@ export function StrategicEvaluationModule({
                         No external web URLs retrieved for this adversarial challenge pass.
                       </p>
                     ) : (
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        {currentEval.devilsAdvocate.sources.map((src) => (
-                          <a
-                            key={src.id}
-                            href={src.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            title={src.snippet || src.title}
-                            className="flex items-center justify-between gap-2 border border-[#2C2A27] bg-[#101010] px-3 py-2 text-xs hover:border-[#C6A66B]"
-                          >
-                            <span className="truncate">
-                              <span className="font-mono text-[#C6A66B] mr-1.5">
-                                [{src.id}]
-                              </span>
-                              <span className="text-[#F3F0E9]">{src.title}</span>
-                              <span className="text-[#A09D96] ml-1.5">
-                                ({src.domain})
-                              </span>
-                            </span>
-                            <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#A09D96]" />
-                          </a>
-                        ))}
-                      </div>
+                      <SourceCardList
+                        sources={currentEval.devilsAdvocate.sources}
+                        compact
+                      />
                     )}
                   </div>
                 </div>
@@ -1232,8 +1918,8 @@ export function StrategicEvaluationModule({
                     {currentEval.sources.length})
                   </h3>
                   <p className="text-[11px] text-[#A09D96]">
-                    Retrieved independently during AI evaluation and kept distinct from
-                    user-supplied research & URLs.
+                    Verified sources extracted cleanly from search grounding, kept
+                    distinct from user-supplied notes.
                   </p>
                 </div>
                 {currentEval.sources.length === 0 ? (
@@ -1241,28 +1927,7 @@ export function StrategicEvaluationModule({
                     No external web URLs retrieved for this evaluation run.
                   </p>
                 ) : (
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {currentEval.sources.map((src) => (
-                      <a
-                        key={src.id}
-                        href={src.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex items-center justify-between gap-2 border border-[#2C2A27] bg-[#101010] px-3 py-2 text-xs hover:border-[#C6A66B]"
-                      >
-                        <span className="truncate">
-                          <span className="font-mono text-[#C6A66B] mr-2">
-                            [{src.id}]
-                          </span>
-                          <span className="text-[#F3F0E9]">{src.title}</span>
-                          <span className="text-[#A09D96] ml-1.5">
-                            ({src.domain})
-                          </span>
-                        </span>
-                        <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#A09D96]" />
-                      </a>
-                    ))}
-                  </div>
+                  <SourceCardList sources={currentEval.sources} />
                 )}
               </div>
             </div>
@@ -1276,9 +1941,8 @@ export function StrategicEvaluationModule({
                   Side-by-Side Collaboration Comparison
                 </h2>
                 <p className="text-xs text-[#A09D96]">
-                  Scores reflect your active criterion weights. Incomplete
-                  assessments are never ranked definitively. Click any row to
-                  inspect that concept.
+                  Scores reflect active criterion weights. Incomplete assessments display
+                  their provisional index separately and are never ranked definitively.
                 </p>
               </div>
               <table className="w-full text-left text-xs border-collapse">
@@ -1287,11 +1951,11 @@ export function StrategicEvaluationModule({
                     <th className="py-2.5 pr-4 font-medium">Concept</th>
                     {EVALUATION_RUBRIC.map((r) => (
                       <th key={r.id} className="py-2.5 px-3 font-medium text-right">
-                        {r.label}
+                        {SHORT_RADAR_LABELS[r.id]}
                       </th>
                     ))}
                     <th className="py-2.5 px-3 font-medium text-right">
-                      Overall
+                      Overall / Prov.
                     </th>
                     <th className="py-2.5 pl-3 font-medium text-right">
                       Confidence
@@ -1312,8 +1976,8 @@ export function StrategicEvaluationModule({
                           {concept.conceptName}
                         </div>
                         <div className="text-[#A09D96]">
-                          {concept.partnerBrand} · {concept.riskTier} ·{' '}
-                          {IDEATION_MODE_METADATA[inferConceptIdeationMode(concept)].shortLabel}
+                          {concept.partnerBrand} · {summary.ratedSubcriteriaCount}/18
+                          assessed
                           {evaluation.needsReassessment && ' · Reassessment Needed'}
                         </div>
                       </td>
@@ -1332,7 +1996,9 @@ export function StrategicEvaluationModule({
                       <td className="py-3 px-3 text-right font-mono tabular-nums font-medium text-[#C6A66B]">
                         {summary.overallStatus === 'complete'
                           ? roundDisplayScore(summary.overallScore)
-                          : 'Incomplete'}
+                          : summary.provisionalWeightedIndex !== null
+                            ? `Prov. ${roundDisplayScore(summary.provisionalWeightedIndex)}`
+                            : 'Incomplete'}
                       </td>
                       <td className="py-3 pl-3 text-right text-[#A09D96]">
                         {evaluation.confidence.level}

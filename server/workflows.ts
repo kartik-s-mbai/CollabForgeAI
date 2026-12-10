@@ -12,6 +12,7 @@ import type {
   ConceptPrototype,
   CreativityTechniqueId,
   CriterionAssessment,
+  CriterionId,
   DevilsAdvocateCritique,
   DiscoveryQuestion,
   EvidenceClassification,
@@ -1509,6 +1510,447 @@ export async function evaluateConcept(params: {
   return {
     evaluation: data,
     promptVersion: PROMPT_VERSIONS.structuredEvaluation,
+  };
+}
+
+export function mergeReassessedCriterionIntoEvaluation(params: {
+  existingEvaluation: ConceptEvaluation;
+  updatedCriterion: CriterionAssessment;
+  newSources: GroundedSource[];
+  confidenceUpdate?: ConceptEvaluation['confidence'];
+  strategicStrengths?: string[];
+  strategicWeaknesses?: string[];
+  recommendedValidationSteps?: string[];
+  combinedUserEvidence: UserEvidenceItem[];
+  conceptVersion: number;
+  modelUsed: string;
+}): { evaluation: ConceptEvaluation; newSourcesAddedCount: number } {
+  const {
+    existingEvaluation,
+    updatedCriterion,
+    newSources,
+    confidenceUpdate,
+    strategicStrengths,
+    strategicWeaknesses,
+    recommendedValidationSteps,
+    combinedUserEvidence,
+    conceptVersion,
+    modelUsed,
+  } = params;
+
+  const mergedSources: GroundedSource[] = existingEvaluation.sources.map((s) => ({ ...s }));
+  const urlToId = new Map<string, string>(mergedSources.map((s) => [s.url, s.id]));
+  const localIdToCanonicalId = new Map<string, string>();
+  let newSourcesAddedCount = 0;
+
+  for (const src of newSources) {
+    const existingId = urlToId.get(src.url);
+    if (existingId) {
+      localIdToCanonicalId.set(src.id, existingId);
+      const target = mergedSources.find((m) => m.id === existingId);
+      if (target) {
+        if (!target.snippet && src.snippet) target.snippet = src.snippet;
+        if (!target.publisher && src.publisher) target.publisher = src.publisher;
+        if (!target.publicationDate && src.publicationDate) {
+          target.publicationDate = src.publicationDate;
+        }
+      }
+    } else {
+      const nextNum =
+        mergedSources.reduce((maxNum, s) => {
+          const parsed = Number.parseInt(s.id.replace(/[^0-9]/g, ''), 10);
+          return Number.isFinite(parsed) && parsed > maxNum ? parsed : maxNum;
+        }, 0) + 1;
+      const newId = `SRC-${nextNum}`;
+      urlToId.set(src.url, newId);
+      localIdToCanonicalId.set(src.id, newId);
+      mergedSources.push({ ...src, id: newId });
+      newSourcesAddedCount += 1;
+    }
+  }
+
+  const allowedIds = new Set(mergedSources.map((s) => s.id));
+  const remappedCriterion: CriterionAssessment = {
+    ...updatedCriterion,
+    subcriteria: updatedCriterion.subcriteria.map((sub) => {
+      const mappedIds: string[] = [];
+      for (const sid of sub.sourceIds) {
+        const canonical = localIdToCanonicalId.get(sid) || (allowedIds.has(sid) ? sid : '');
+        if (canonical && !mappedIds.includes(canonical)) {
+          mappedIds.push(canonical);
+        }
+      }
+      return {
+        ...sub,
+        sourceIds: mappedIds,
+      };
+    }),
+  };
+
+  const hasExisting = existingEvaluation.criteria.some(
+    (c) => c.criterionId === remappedCriterion.criterionId
+  );
+  const nextCriteria = hasExisting
+    ? existingEvaluation.criteria.map((c) =>
+        c.criterionId === remappedCriterion.criterionId ? remappedCriterion : c
+      )
+    : [...existingEvaluation.criteria, remappedCriterion];
+
+  return {
+    newSourcesAddedCount,
+    evaluation: {
+      ...existingEvaluation,
+      versionNumber: conceptVersion,
+      evaluatedAt: new Date().toISOString(),
+      modelUsed: modelUsed || existingEvaluation.modelUsed,
+      criteria: nextCriteria,
+      confidence: confidenceUpdate || existingEvaluation.confidence,
+      strategicStrengths:
+        strategicStrengths && strategicStrengths.length > 0
+          ? strategicStrengths
+          : existingEvaluation.strategicStrengths,
+      strategicWeaknesses:
+        strategicWeaknesses && strategicWeaknesses.length > 0
+          ? strategicWeaknesses
+          : existingEvaluation.strategicWeaknesses,
+      recommendedValidationSteps:
+        recommendedValidationSteps && recommendedValidationSteps.length > 0
+          ? recommendedValidationSteps
+          : existingEvaluation.recommendedValidationSteps,
+      sources: mergedSources,
+      userEvidenceUsed: combinedUserEvidence,
+      needsReassessment: false,
+      reassessmentReason: undefined,
+    },
+  };
+}
+
+// 5B. Targeted Single-Criterion Reassessment (avoids re-running all 18 subcriteria)
+export async function reassessSingleCriterion(params: {
+  brief: BusinessBrief;
+  brandProfile: BrandIntelligenceProfile | null;
+  concept: CollaborationConcept;
+  existingEvaluation: ConceptEvaluation;
+  criterionId: CriterionId;
+}): Promise<{
+  evaluation: ConceptEvaluation;
+  reassessedCriterionId: CriterionId;
+  newSourcesAddedCount: number;
+  promptVersion: string;
+}> {
+  const { brief, brandProfile, concept, existingEvaluation, criterionId } = params;
+  const rubricDef = EVALUATION_RUBRIC.find((c) => c.id === criterionId);
+  if (!rubricDef) {
+    throw new ApiWorkflowError(
+      400,
+      'VALIDATION_ERROR',
+      `Invalid criterionId "${String(criterionId)}".`,
+      false
+    );
+  }
+
+  const priorCriterion = existingEvaluation.criteria.find(
+    (c) => c.criterionId === criterionId
+  );
+
+  const subcriteriaRubricText = rubricDef.subcriteria
+    .map(
+      (sub) =>
+        `- ${sub.id} (${sub.label}): ${sub.description}\n  Anchors:\n    0: ${sub.anchors['0']}\n    1: ${sub.anchors['1']}\n    2: ${sub.anchors['2']}\n    3: ${sub.anchors['3']}\n    4: ${sub.anchors['4']}\n    N/A: ${sub.anchors.NA}`
+    )
+    .join('\n\n');
+
+  const priorGapSummary = priorCriterion
+    ? priorCriterion.subcriteria
+        .map(
+          (s) =>
+            `- ${s.subcriterionId} (${s.rating === null ? 'N/A' : `${s.rating}/4`}): ${s.uncertaintyAndLimitations}`
+        )
+        .join('\n')
+    : 'No prior assessment for this criterion.';
+
+  const researchPrompt = `Search the live web for targeted evidence specifically to assess "${rubricDef.label}" (${rubricDef.description}) for a proposed ${concept.collaborationType} collaboration between "${brief.primaryBrand}" and "${concept.partnerBrand}" ("${concept.conceptName}").
+
+Focus queries specifically on resolving these gaps:
+${priorGapSummary}
+
+Concept details:
+- Description: ${concept.description}
+- Objective: ${concept.businessObjectiveAddressed}
+- Target Audience: ${concept.targetAudience || concept.consumerProblemOrOpportunity}`;
+
+  const fallbackQueries = [
+    `"${concept.partnerBrand}" "${rubricDef.label}" "${brief.primaryBrand}"`,
+    `"${concept.partnerBrand}" ${rubricDef.id === 'commercialPotential' ? 'revenue pricing business model partnerships' : rubricDef.id === 'feasibility' ? 'manufacturing operations licensing supply chain' : 'collaborations consumer perception'}`,
+  ];
+
+  let newSources: GroundedSource[] = [];
+  let researchText = '';
+  let claimSupports: Array<{ claimText: string; sourceIds: string[] }> = [];
+
+  try {
+    const res = await runGroundedResearch(
+      researchPrompt,
+      SYSTEM_PROMPTS.evaluationResearchGrounded,
+      `targeted reassessment research (${criterionId})`,
+      { fallbackQueries }
+    );
+    researchText = res.researchText;
+    newSources = res.sources;
+    claimSupports = res.claimSupports;
+  } catch (err) {
+    if (
+      err instanceof ApiWorkflowError &&
+      ['MISSING_API_KEY', 'INVALID_API_KEY', 'QUOTA_EXCEEDED', 'MODEL_UNAVAILABLE'].includes(
+        err.payload.code
+      )
+    ) {
+      throw err;
+    }
+    researchText =
+      'Additional web research failed; rely carefully on user-supplied evidence and existing verified sources, marking items N/A where evidence remains insufficient.';
+  }
+
+  // Present both existing catalog sources (prefixed nicely if distinct) and freshly retrieved sources:
+  // Map newly retrieved sources locally with IDs SRC-1..N; merge step remaps onto canonical evaluation sources.
+  const combinedUserEvidence: UserEvidenceItem[] = [
+    ...(brandProfile?.userEvidence || []),
+    ...(concept.userEvidence || []),
+  ];
+
+  const schema = {
+    type: Type.OBJECT,
+    properties: {
+      subcriteria: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            subcriterionId: { type: Type.STRING },
+            rating: {
+              type: Type.STRING,
+              enum: ['0', '1', '2', '3', '4', 'N/A'],
+            },
+            selectedAnchorText: { type: Type.STRING },
+            explanation: { type: Type.STRING },
+            supportingEvidence: { type: Type.STRING },
+            evidenceClassification: {
+              type: Type.STRING,
+              enum: ['Source-supported', 'Inferred', 'Assumed', 'Unknown'],
+            },
+            sourceIds: { type: Type.ARRAY, items: { type: Type.STRING } },
+            contradictoryEvidence: { type: Type.STRING },
+            materialAssumptions: { type: Type.ARRAY, items: { type: Type.STRING } },
+            uncertaintyAndLimitations: { type: Type.STRING },
+            improvementActions: { type: Type.ARRAY, items: { type: Type.STRING } },
+          },
+          required: [
+            'subcriterionId',
+            'rating',
+            'selectedAnchorText',
+            'explanation',
+            'supportingEvidence',
+            'evidenceClassification',
+            'sourceIds',
+            'contradictoryEvidence',
+            'materialAssumptions',
+            'uncertaintyAndLimitations',
+            'improvementActions',
+          ],
+        },
+      },
+      confidence: {
+        type: Type.OBJECT,
+        properties: {
+          level: {
+            type: Type.STRING,
+            enum: ['High', 'Moderate', 'Low', 'Insufficient Evidence'],
+          },
+          explanation: { type: Type.STRING },
+          evidenceQualityNotes: { type: Type.STRING },
+        },
+        required: ['level', 'explanation', 'evidenceQualityNotes'],
+      },
+      strategicStrengths: { type: Type.ARRAY, items: { type: Type.STRING } },
+      strategicWeaknesses: { type: Type.ARRAY, items: { type: Type.STRING } },
+      recommendedValidationSteps: { type: Type.ARRAY, items: { type: Type.STRING } },
+    },
+    required: ['subcriteria', 'confidence'],
+  };
+
+  const prompt = `${formatBriefForPrompt(brief)}
+
+${formatProfileForPrompt(brandProfile)}
+
+CONCEPT UNDER TARGETED REASSESSMENT (v${concept.versionNumber}):
+- Concept Name: ${concept.conceptName}
+- Partner Brand: ${concept.partnerBrand}
+- Type: ${concept.collaborationType} | Tier: ${concept.riskTier}
+- Description: ${concept.description}
+- Objective Addressed: ${concept.businessObjectiveAddressed}
+- Target Audience: ${concept.targetAudience || concept.consumerProblemOrOpportunity}
+- Primary Contribution: ${concept.primaryBrandContribution}
+- Partner Contribution: ${concept.partnerBrandContribution}
+- Creative Connection: ${concept.creativeConnectionExplanation}
+- Additional Strategist Notes: ${concept.additionalInformation || 'None'}
+
+TARGET CRITERION TO REASSESS: ${rubricDef.id} — ${rubricDef.label}
+${subcriteriaRubricText}
+
+PRIOR GAPS ON THIS CRITERION:
+${priorGapSummary}
+
+${formatUserEvidenceForPrompt(brandProfile, concept)}
+
+${wrapUntrustedResearch(researchText, newSources, claimSupports)}
+
+Reassess ONLY the 3 subcriteria of "${rubricDef.label}" (${rubricDef.subcriteria.map((s) => s.id).join(', ')}).`;
+
+  const { data, modelUsed } = await runStructuredJson<{
+    criterion: CriterionAssessment;
+    confidence: ConceptEvaluation['confidence'];
+    strategicStrengths: string[];
+    strategicWeaknesses: string[];
+    recommendedValidationSteps: string[];
+  }>(
+    prompt,
+    SYSTEM_PROMPTS.singleCriterionReassessment,
+    schema,
+    (raw) => {
+      const obj = raw as Record<string, unknown>;
+      const rawSubs = Array.isArray(obj.subcriteria)
+        ? (obj.subcriteria as Array<Record<string, unknown>>)
+        : [];
+      const subMap = new Map(rawSubs.map((s) => [String(s.subcriterionId), s]));
+
+      const subcriteria: SubcriterionAssessment[] = rubricDef.subcriteria.map((subDef, idx) => {
+        const rawSub = subMap.get(subDef.id) || rawSubs[idx];
+        if (!rawSub) {
+          return (
+            priorCriterion?.subcriteria.find((p) => p.subcriterionId === subDef.id) || {
+              subcriterionId: subDef.id,
+              subcriterionLabel: subDef.label,
+              rating: null,
+              selectedAnchorText: subDef.anchors.NA,
+              explanation: 'Reassessment omitted this subcriterion; retained N/A.',
+              supportingEvidence: 'No evidence returned.',
+              evidenceClassification: 'Unknown',
+              sourceIds: [],
+              contradictoryEvidence: 'None retrieved.',
+              materialAssumptions: [],
+              uncertaintyAndLimitations: 'Missing reassessment output.',
+              improvementActions: ['Supply targeted evidence and retry criterion reassessment.'],
+            }
+          );
+        }
+
+        const rawRatingStr = rawSub.rating;
+        const parsedRating =
+          rawRatingStr === 'N/A' || rawRatingStr === null
+            ? null
+            : validateSubcriterionRating(
+                typeof rawRatingStr === 'string' ? Number(rawRatingStr) : rawRatingStr
+              );
+
+        const anchorKey =
+          parsedRating === null ? 'NA' : (String(parsedRating) as '0' | '1' | '2' | '3' | '4');
+        const validSourceIds = filterValidSourceIds(rawSub.sourceIds, newSources);
+        let evClass = parseEvidenceClassification(rawSub.evidenceClassification);
+        if (evClass === 'Source-supported' && validSourceIds.length === 0) {
+          evClass = 'Inferred';
+        }
+
+        return {
+          subcriterionId: subDef.id,
+          subcriterionLabel: subDef.label,
+          rating: parsedRating,
+          selectedAnchorText: asNonEmptyString(
+            rawSub.selectedAnchorText,
+            subDef.anchors[anchorKey]
+          ),
+          explanation: asNonEmptyString(
+            rawSub.explanation,
+            'Insufficient explanation provided.'
+          ),
+          supportingEvidence: asNonEmptyString(
+            rawSub.supportingEvidence,
+            'No direct external evidence cited.'
+          ),
+          evidenceClassification: evClass,
+          sourceIds: validSourceIds,
+          contradictoryEvidence: asNonEmptyString(
+            rawSub.contradictoryEvidence,
+            'No specific contradictory evidence identified in retrieved sources.'
+          ),
+          materialAssumptions: asStringArray(rawSub.materialAssumptions),
+          uncertaintyAndLimitations: asNonEmptyString(
+            rawSub.uncertaintyAndLimitations,
+            'Subject to market validation.'
+          ),
+          improvementActions: asStringArray(rawSub.improvementActions),
+        };
+      });
+
+      const confObj = (obj.confidence || {}) as Record<string, unknown>;
+      const totalCatalogCount = existingEvaluation.sources.length + newSources.length;
+      let confLevel: ConceptEvaluation['confidence']['level'] =
+        confObj.level === 'High' ||
+        confObj.level === 'Moderate' ||
+        confObj.level === 'Low' ||
+        confObj.level === 'Insufficient Evidence'
+          ? confObj.level
+          : totalCatalogCount === 0
+            ? 'Low'
+            : 'Moderate';
+
+      if (totalCatalogCount === 0 && confLevel === 'High') {
+        confLevel = combinedUserEvidence.length > 0 ? 'Moderate' : 'Low';
+      }
+
+      return {
+        criterion: {
+          criterionId: rubricDef.id,
+          criterionLabel: rubricDef.label,
+          subcriteria,
+        },
+        confidence: {
+          level: confLevel,
+          explanation: asNonEmptyString(
+            confObj.explanation,
+            existingEvaluation.confidence.explanation
+          ),
+          evidenceQualityNotes: asNonEmptyString(
+            confObj.evidenceQualityNotes,
+            existingEvaluation.confidence.evidenceQualityNotes
+          ),
+        },
+        strategicStrengths: asStringArray(obj.strategicStrengths),
+        strategicWeaknesses: asStringArray(obj.strategicWeaknesses),
+        recommendedValidationSteps: asStringArray(obj.recommendedValidationSteps),
+      };
+    },
+    `targeted reassessment (${rubricDef.label})`,
+    ThinkingLevel.MEDIUM
+  );
+
+  const merged = mergeReassessedCriterionIntoEvaluation({
+    existingEvaluation,
+    updatedCriterion: data.criterion,
+    newSources,
+    confidenceUpdate: data.confidence,
+    strategicStrengths: data.strategicStrengths,
+    strategicWeaknesses: data.strategicWeaknesses,
+    recommendedValidationSteps: data.recommendedValidationSteps,
+    combinedUserEvidence,
+    conceptVersion: concept.versionNumber,
+    modelUsed,
+  });
+
+  return {
+    evaluation: merged.evaluation,
+    reassessedCriterionId: criterionId,
+    newSourcesAddedCount: merged.newSourcesAddedCount,
+    promptVersion: PROMPT_VERSIONS.singleCriterionReassessment,
   };
 }
 

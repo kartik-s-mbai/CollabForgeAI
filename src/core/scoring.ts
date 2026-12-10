@@ -199,6 +199,15 @@ export function calculateEvaluationScores(
     });
   }
 
+  const ratedSubcriteriaCount = criterionResults.reduce(
+    (sum, cr) => sum + cr.ratedCount,
+    0
+  );
+  const totalSubcriteriaCount = criterionResults.reduce(
+    (sum, cr) => sum + cr.totalSubcriteria,
+    0
+  );
+
   const isComplete = incompleteWeightedCriteria.length === 0;
   const overallScore = isComplete ? weightedCompleteSum : null;
   const provisionalWeightedIndex =
@@ -221,6 +230,8 @@ export function calculateEvaluationScores(
     provisionalWeightedIndex,
     completeWeightCoveragePct,
     assessedWeightCoveragePct,
+    ratedSubcriteriaCount,
+    totalSubcriteriaCount,
     incompleteWeightedCriteria,
     criterionResults,
     radarData,

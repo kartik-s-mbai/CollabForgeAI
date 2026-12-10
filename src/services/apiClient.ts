@@ -7,6 +7,7 @@ import type {
   ConceptEvaluation,
   ConceptPrototype,
   CreativityTechniqueId,
+  CriterionId,
   DevilsAdvocateCritique,
   DiscoveryQuestion,
   GroundedSource,
@@ -253,6 +254,25 @@ export function apiEvaluateConcept(params: {
     '/api/ai/evaluate-concept',
     params,
     `evaluate-${params.concept.id}`
+  );
+}
+
+export function apiReassessCriterion(params: {
+  brief: BusinessBrief;
+  brandProfile: BrandIntelligenceProfile | null;
+  concept: CollaborationConcept;
+  existingEvaluation: ConceptEvaluation;
+  criterionId: CriterionId;
+}) {
+  return postJson<{
+    evaluation: ConceptEvaluation;
+    reassessedCriterionId: CriterionId;
+    newSourcesAddedCount: number;
+    promptVersion: string;
+  }>(
+    '/api/ai/reassess-criterion',
+    params,
+    `reassess-${params.concept.id}-${params.criterionId}`
   );
 }
 

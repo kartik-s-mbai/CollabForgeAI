@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildEvaluationPrompt,
   formatUserEvidenceForPrompt,
+  mergeReassessedCriterionIntoEvaluation,
   selectConceptSources,
   validateBriefInput,
 } from './workflows.ts';
@@ -11,10 +12,13 @@ import {
   filterValidSourceIds,
   wrapUntrustedResearch,
 } from './geminiClient.ts';
+import { formatSourceForDisplay } from '../src/core/sources.ts';
 import { issueSessionToken, verifySessionToken } from './auth.ts';
 import { SAMPLE_BUSINESS_BRIEF } from '../src/core/sampleBrief.ts';
+import { EVALUATION_RUBRIC } from '../src/core/rubric.ts';
 import type {
   CollaborationConcept,
+  ConceptEvaluation,
   GroundedSource,
 } from '../src/core/types.ts';
 
@@ -276,5 +280,173 @@ test('selectConceptSources preserves cited sources, matches genuine partner toke
     ['SRC-1']
   );
 });
+
+test('extractGroundingFromResponse and formatSourceForDisplay eliminate bare vertexaisearch redirect labels while preserving authentic redirect href', () => {
+  const redirectUrl =
+    'https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQE123';
+  const mockResponse = {
+    text: 'Retail partner overview.',
+    candidates: [
+      {
+        groundingMetadata: {
+          groundingChunks: [
+            {
+              web: {
+                uri: redirectUrl,
+                title: 'voguebusiness.com',
+              },
+            },
+            {
+              retrievedContext: {
+                uri: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQE456',
+                title: 'Aesop Strategic Growth Outlook',
+                customMetadata: [
+                  { key: 'publisher', stringValue: 'Financial Times' },
+                  { key: 'published_date', stringValue: '2025-11-14' },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    ],
+  };
+
+  const parsed = extractGroundingFromResponse(mockResponse);
+  assert.equal(parsed.sources.length, 2);
+
+  // Domain-only title with redirect URL resolves authentic domain/publisher cleanly without exposing vertexaisearch.cloud.google.com
+  const d0 = formatSourceForDisplay(parsed.sources[0]);
+  assert.equal(d0.href, redirectUrl);
+  assert.equal(d0.publisherLabel, 'voguebusiness.com');
+  assert.equal(d0.displayTitle.includes('vertexaisearch'), false);
+
+  // Explicit publisher & date metadata preserved cleanly
+  const d1 = formatSourceForDisplay(parsed.sources[1]);
+  assert.equal(d1.publisherLabel, 'Financial Times');
+  assert.equal(d1.publicationDate, '2025-11-14');
+  assert.equal(d1.displayTitle, 'Aesop Strategic Growth Outlook');
+});
+
+test('mergeReassessedCriterionIntoEvaluation updates only target criterion, remaps new sources, and preserves sibling criteria and Devils Advocate', () => {
+  const baseCriteria = EVALUATION_RUBRIC.map((def) => ({
+    criterionId: def.id,
+    criterionLabel: def.label,
+    subcriteria: def.subcriteria.map((s) => ({
+      subcriterionId: s.id,
+      subcriterionLabel: s.label,
+      rating: (s.id === 'commercialViability' ? null : 3) as 3 | null,
+      selectedAnchorText: 'Anchor',
+      explanation: 'Explanation',
+      supportingEvidence: 'Support',
+      evidenceClassification: 'Source-supported' as const,
+      sourceIds: ['SRC-1'],
+      contradictoryEvidence: 'None',
+      materialAssumptions: [],
+      uncertaintyAndLimitations: 'Limit',
+      improvementActions: [],
+    })),
+  }));
+
+  const existingEvaluation: ConceptEvaluation = {
+    conceptId: 'c-1',
+    versionNumber: 1,
+    evaluatedAt: '2026-01-01T00:00:00.000Z',
+    modelUsed: 'gemini-3-flash-preview',
+    rubricVersion: 'v1.0.0',
+    criteria: baseCriteria,
+    confidence: {
+      level: 'Moderate',
+      explanation: 'One commercial metric unverified.',
+      evidenceQualityNotes: '1 source retrieved.',
+    },
+    strategicStrengths: ['Strong aesthetic match'],
+    strategicWeaknesses: ['Commercial margin unverified'],
+    recommendedValidationSteps: ['Audit unit cost'],
+    sources: [
+      {
+        id: 'SRC-1',
+        title: 'Existing Source',
+        url: 'https://example.com/existing',
+        domain: 'example.com',
+      },
+    ],
+    needsReassessment: true,
+    devilsAdvocate: {
+      generatedAt: '2026-01-01T00:00:00.000Z',
+      modelUsed: 'gemini-3-flash-preview',
+      disclaimer: 'AI pass',
+      brandDilutionRisks: ['Risk 1'],
+      strategicContradictions: [],
+      consumerRejectionRisks: [],
+      comparableExistingCollaborations: [],
+      capabilityGapsAndMitigationPaths: [],
+      implementationBarriers: [],
+      reputationalRisks: [],
+      commercialWeaknesses: [],
+      unsupportedGeoAssumptions: [],
+      strongestArgumentsFor: ['Arg for'],
+      strongestArgumentsAgainst: ['Arg against'],
+      sources: [],
+    },
+  };
+
+  const commercialDef = EVALUATION_RUBRIC.find((c) => c.id === 'commercialPotential')!;
+  const updatedCommercial = {
+    criterionId: 'commercialPotential' as const,
+    criterionLabel: commercialDef.label,
+    subcriteria: commercialDef.subcriteria.map((s) => ({
+      subcriterionId: s.id,
+      subcriterionLabel: s.label,
+      rating: 3 as const,
+      selectedAnchorText: 'Strong commercial anchor',
+      explanation: 'Updated with user unit economics note and retail report.',
+      supportingEvidence: 'Verified in [SRC-1] and [USER-1].',
+      evidenceClassification: 'Source-supported' as const,
+      // Locally indexed as SRC-1 for the new research pass; also duplicates existing URL in SRC-2
+      sourceIds: ['SRC-1', 'SRC-2'],
+      contradictoryEvidence: 'Margin cap risk remains.',
+      materialAssumptions: [],
+      uncertaintyAndLimitations: 'Pilot scale only.',
+      improvementActions: [],
+    })),
+  };
+
+  const result = mergeReassessedCriterionIntoEvaluation({
+    existingEvaluation,
+    updatedCriterion: updatedCommercial,
+    newSources: [
+      {
+        id: 'SRC-1',
+        title: 'New Retail Economics Benchmark',
+        url: 'https://example.com/new-retail',
+        domain: 'example.com',
+      },
+      {
+        id: 'SRC-2',
+        title: 'Existing Source Duplicate',
+        url: 'https://example.com/existing',
+        domain: 'example.com',
+      },
+    ],
+    combinedUserEvidence: [],
+    conceptVersion: 1,
+    modelUsed: 'gemini-3-flash-preview',
+  });
+
+  assert.equal(result.newSourcesAddedCount, 1);
+  assert.equal(result.evaluation.sources.length, 2);
+  assert.equal(result.evaluation.needsReassessment, false);
+  // Preserved Devil's Advocate
+  assert.equal(result.evaluation.devilsAdvocate?.strongestArgumentsAgainst[0], 'Arg against');
+  // Sibling criterion untouched
+  const brandCrit = result.evaluation.criteria.find((c) => c.criterionId === 'brandCompatibility');
+  assert.deepEqual(brandCrit?.subcriteria[0].sourceIds, ['SRC-1']);
+  // Reassessed criterion remapped: local SRC-1 -> SRC-2 (new), local SRC-2 -> SRC-1 (existing deduplicated)
+  const commCrit = result.evaluation.criteria.find((c) => c.criterionId === 'commercialPotential');
+  assert.equal(commCrit?.subcriteria[2].rating, 3);
+  assert.deepEqual(commCrit?.subcriteria[2].sourceIds, ['SRC-2', 'SRC-1']);
+});
+
 
 

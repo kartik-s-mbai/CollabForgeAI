@@ -209,6 +209,8 @@ interface ExpandablePanelProps {
   title: string;
   subtitle?: string;
   defaultOpen?: boolean;
+  open?: boolean;
+  onOpenChange?: (next: boolean) => void;
   rightSummary?: React.ReactNode;
   children: React.ReactNode;
 }
@@ -217,17 +219,29 @@ export function ExpandablePanel({
   title,
   subtitle,
   defaultOpen = false,
+  open: controlledOpen,
+  onOpenChange,
   rightSummary,
   children,
 }: ExpandablePanelProps) {
-  const [open, setOpen] = useState(defaultOpen);
+  const [internalOpen, setInternalOpen] = useState(defaultOpen);
+  const isControlled = controlledOpen !== undefined;
+  const open = isControlled ? controlledOpen : internalOpen;
+
+  const handleToggle = () => {
+    const next = !open;
+    if (!isControlled) {
+      setInternalOpen(next);
+    }
+    onOpenChange?.(next);
+  };
 
   return (
     <div className="border border-[#2C2A27] bg-[#161616]">
       <button
         type="button"
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
+        onClick={handleToggle}
         className="w-full px-4 py-3 flex items-center justify-between gap-4 text-left hover:bg-[#1E1D1B] transition-colors"
       >
         <div className="min-w-0">

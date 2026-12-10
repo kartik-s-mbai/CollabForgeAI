@@ -1,5 +1,10 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import type { GroundedSource, ApiErrorPayload } from '../src/core/types.ts';
+import {
+  formatSourceForDisplay,
+  isGoogleGroundingRedirectUrl,
+  looksLikeHostname,
+} from '../src/core/sources.ts';
 import { getServerConfig } from './config.ts';
 
 export class ApiWorkflowError extends Error {
@@ -284,9 +289,22 @@ export function extractGroundingFromResponse(
     rawChunksCount += chunks.length;
 
     chunks.forEach((chunk: Record<string, unknown>, idx: number) => {
-      const web = chunk?.web as { uri?: string; title?: string; domain?: string } | undefined;
+      const web = chunk?.web as
+        | {
+            uri?: string;
+            title?: string;
+            domain?: string;
+            publisher?: string;
+            publicationDate?: string;
+          }
+        | undefined;
       const retrieved = chunk?.retrievedContext as
-        | { uri?: string; title?: string; text?: string }
+        | {
+            uri?: string;
+            title?: string;
+            text?: string;
+            customMetadata?: Array<{ key?: string; stringValue?: string }>;
+          }
         | undefined;
       const candidateUri = web?.uri || retrieved?.uri;
       if (!candidateUri || typeof candidateUri !== 'string') {
@@ -307,15 +325,84 @@ export function extractGroundingFromResponse(
       }
 
       seenUrls.add(sanitized.url);
-      const rawTitle = web?.title || retrieved?.title || sanitized.domain;
+
+      // Extract any authentic structured metadata present on retrieved chunk without guessing missing fields
+      const metaEntries = Array.isArray(retrieved?.customMetadata)
+        ? retrieved.customMetadata
+        : [];
+      const findMeta = (keys: string[]): string | undefined => {
+        for (const entry of metaEntries) {
+          const k = typeof entry?.key === 'string' ? entry.key.toLowerCase() : '';
+          const v =
+            typeof entry?.stringValue === 'string' ? entry.stringValue.trim() : '';
+          if (v && keys.some((target) => k.includes(target))) {
+            return v;
+          }
+        }
+        return undefined;
+      };
+
+      const rawTitleCandidate =
+        typeof web?.title === 'string' && web.title.trim()
+          ? web.title.trim()
+          : typeof retrieved?.title === 'string' && retrieved.title.trim()
+            ? retrieved.title.trim()
+            : '';
+
+      const explicitWebDomain =
+        typeof web?.domain === 'string' &&
+        web.domain.trim() &&
+        !isGoogleGroundingRedirectUrl(web.domain)
+          ? web.domain.trim().replace(/^www\./, '')
+          : '';
+
+      const titleHostname =
+        !explicitWebDomain &&
+        looksLikeHostname(rawTitleCandidate) &&
+        !isGoogleGroundingRedirectUrl(rawTitleCandidate)
+          ? rawTitleCandidate.toLowerCase().replace(/^www\./, '')
+          : '';
+
+      const nonRedirectUrlDomain = !isGoogleGroundingRedirectUrl(sanitized.domain)
+        ? sanitized.domain
+        : '';
+
+      const resolvedDomain =
+        explicitWebDomain ||
+        nonRedirectUrlDomain ||
+        titleHostname ||
+        sanitized.domain;
+
+      const explicitPublisher =
+        (typeof web?.publisher === 'string' &&
+        web.publisher.trim() &&
+        !isGoogleGroundingRedirectUrl(web.publisher)
+          ? web.publisher.trim()
+          : undefined) ||
+        findMeta(['publisher', 'source', 'site']) ||
+        (explicitWebDomain || titleHostname || nonRedirectUrlDomain || undefined);
+
+      const publicationDate =
+        (typeof web?.publicationDate === 'string' && web.publicationDate.trim()
+          ? web.publicationDate.trim()
+          : undefined) ||
+        findMeta(['published_date', 'publication_date', 'published', 'date', 'year']) ||
+        undefined;
+
+      const safeTitle =
+        rawTitleCandidate && !isGoogleGroundingRedirectUrl(rawTitleCandidate)
+          ? rawTitleCandidate
+          : resolvedDomain && !isGoogleGroundingRedirectUrl(resolvedDomain)
+            ? resolvedDomain
+            : `Web Source SRC-${sources.length + 1}`;
+
       const src: GroundedSource = {
         id: `SRC-${sources.length + 1}`,
-        title: (typeof rawTitle === 'string' && rawTitle.trim() ? rawTitle : sanitized.domain).trim(),
+        title: safeTitle,
         url: sanitized.url,
-        domain:
-          typeof web?.domain === 'string' && web.domain.trim()
-            ? web.domain.trim().replace(/^www\./, '')
-            : sanitized.domain,
+        domain: resolvedDomain,
+        ...(explicitPublisher ? { publisher: explicitPublisher } : {}),
+        ...(publicationDate ? { publicationDate } : {}),
       };
       if (typeof retrieved?.text === 'string' && retrieved.text.trim()) {
         sourceSnippets.set(src.id, [retrieved.text.trim().slice(0, 240)]);
@@ -646,12 +733,16 @@ export function wrapUntrustedResearch(
   const catalog =
     sources.length > 0
       ? sources
-          .map(
-            (s) =>
-              `[${s.id}] ${s.title} (${s.domain}) — ${s.url}${
-                s.snippet ? `\n    Verified Excerpt: ${s.snippet}` : ''
-              }`
-          )
+          .map((s) => {
+            const display = formatSourceForDisplay(s);
+            const metaParts = [
+              display.publisherLabel,
+              display.publicationDate,
+            ].filter(Boolean);
+            return `[${s.id}] ${display.displayTitle}${
+              metaParts.length > 0 ? ` (${metaParts.join(' · ')})` : ''
+            } — ${s.url}${s.snippet ? `\n    Verified Excerpt: ${s.snippet}` : ''}`;
+          })
           .join('\n')
       : 'No verified external source URLs were retrieved.';
 
