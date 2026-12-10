@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --color-obsidian: #101010;
@@ -15,12 +16,67 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+:root {
+  color-scheme: light;
+  --cf-bg: #F6F5F1;
+  --cf-surface: #FFFFFF;
+  --cf-surface-subtle: #FAF9F6;
+  --cf-surface-elevated: #EFECE5;
+  --cf-text: #242424;
+  --cf-text-secondary: #555555;
+  --cf-text-muted: #66635E;
+  --cf-border: #DCD8D0;
+  --cf-gold: #C6A66B;
+  --cf-gold-hover: #B89454;
+  --cf-gold-on-bg: #141414;
+  --cf-gold-text: #7A5F30;
+  --cf-gold-soft-text: #634B22;
+  --cf-gold-soft-bg: rgba(198, 166, 107, 0.14);
+  --cf-warn-bg: #FDF8EC;
+  --cf-warn-border: #B89454;
+  --cf-warn-text: #5E471F;
+  --cf-danger-bg: #FDF2F2;
+  --cf-danger-border: #C97A7A;
+  --cf-danger-text: #992B2B;
+  --cf-ok-bg: #EEF7F1;
+  --cf-ok-border: #6BB88A;
+  --cf-ok-text: #1F5E38;
+}
+
+.dark {
+  color-scheme: dark;
+  --cf-bg: #101010;
+  --cf-surface: #1B1B1B;
+  --cf-surface-subtle: #141414;
+  --cf-surface-elevated: #232220;
+  --cf-text: #F3F0E9;
+  --cf-text-secondary: #B8B4AC;
+  --cf-text-muted: #A09D96;
+  --cf-border: #2C2A27;
+  --cf-gold: #C6A66B;
+  --cf-gold-hover: #E4D4B5;
+  --cf-gold-on-bg: #101010;
+  --cf-gold-text: #C6A66B;
+  --cf-gold-soft-text: #E4D4B5;
+  --cf-gold-soft-bg: rgba(198, 166, 107, 0.15);
+  --cf-warn-bg: #1D1912;
+  --cf-warn-border: #8A6D3B;
+  --cf-warn-text: #E4D4B5;
+  --cf-danger-bg: #1F1515;
+  --cf-danger-border: #8B3A3A;
+  --cf-danger-text: #E07A7A;
+  --cf-ok-bg: #122117;
+  --cf-ok-border: #2E5A3E;
+  --cf-ok-text: #6EE7B7;
+}
+
 @layer base {
   html {
-    background-color: #101010;
-    color: #F3F0E9;
+    background-color: var(--cf-bg);
+    color: var(--cf-text);
     font-family: var(--font-sans);
-    letter-spacing: 0.01em;
+    font-size: 16px;
+    letter-spacing: 0.005em;
   }
 
   h1, h2, h3, .font-display {
@@ -29,7 +85,7 @@
   }
 
   *:focus-visible {
-    outline: 2px solid #C6A66B;
+    outline: 2px solid var(--cf-gold);
     outline-offset: 2px;
   }
 }
@@ -44,17 +100,17 @@
   height: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: #101010;
+  background: var(--cf-bg);
 }
 ::-webkit-scrollbar-thumb {
-  background: #2C2A27;
+  background: var(--cf-border);
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #3E3B36;
+  background: var(--cf-gold);
 }
 
-/* Clean print-friendly layout for Strategy Report without dark ink saturation */
+/* Clean print-friendly layout for Strategy Report */
 @media print {
   @page {
     margin: 16mm;

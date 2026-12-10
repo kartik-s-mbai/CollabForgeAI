@@ -1,15 +1,24 @@
-import { DEFAULT_CRITERION_WEIGHTS } from '../core/rubric';
+import { DEFAULT_CRITERION_WEIGHTS, RUBRIC_VERSION } from '../core/rubric';
 import { createEmptyBrief } from '../core/sampleBrief';
 import {
   countContributionsByActor,
   inferConceptIdeationMode,
   normalizeConceptProvenance,
 } from '../core/conceptLifecycle';
+import {
+  parseStandardizedBriefJson,
+  STANDARDIZED_BRIEFS_STORAGE_KEY,
+} from '../core/experimentPacks';
 import { calculateEvaluationScores } from '../core/scoring';
-import type { ExperimentRun, SessionState } from '../core/types';
+import type {
+  ExperimentRun,
+  HumanBlindEvaluation,
+  SessionState,
+  StandardizedExperimentalBrief,
+} from '../core/types';
 
 export const SESSION_STORAGE_KEY = 'collabforge_ai_session_v1';
-export const SESSION_SCHEMA_VERSION = '1.0.0';
+export const SESSION_SCHEMA_VERSION = '2.0.0';
 
 export function createInitialSessionState(): SessionState {
   return {
@@ -30,6 +39,46 @@ export function createInitialSessionState(): SessionState {
     prototypes: {},
     experimentRuns: [],
     reportSummary: null,
+    isDemoSession: false,
+  };
+}
+
+export function migrateSessionState(parsed: Partial<SessionState>): SessionState {
+  const base = createInitialSessionState();
+  const migratedRuns: ExperimentRun[] = Array.isArray(parsed.experimentRuns)
+    ? parsed.experimentRuns.map((r) => ({
+        ...r,
+        status: r.status || 'success',
+        experimentScope: r.experimentScope || 'full-platform',
+        rubricVersion: r.rubricVersion || RUBRIC_VERSION,
+        briefId: r.briefId || 'custom-brief',
+        briefVersion: r.briefVersion || 'v0',
+        briefSnapshot: { ...base.brief, ...(r.briefSnapshot || {}) },
+        concepts: Array.isArray(r.concepts)
+          ? r.concepts.map((c) => normalizeConceptProvenance(c))
+          : [],
+        humanEvaluations: r.humanEvaluations || {},
+      }))
+    : [];
+
+  return {
+    ...base,
+    ...parsed,
+    schemaVersion: SESSION_SCHEMA_VERSION,
+    brief: {
+      ...base.brief,
+      ...(parsed.brief || {}),
+      timeRequirements: parsed.brief?.timeRequirements ?? '',
+    },
+    concepts: Array.isArray(parsed.concepts)
+      ? parsed.concepts.map((c) => normalizeConceptProvenance(c))
+      : [],
+    criterionWeights: {
+      ...DEFAULT_CRITERION_WEIGHTS,
+      ...(parsed.criterionWeights || {}),
+    },
+    experimentRuns: migratedRuns,
+    isDemoSession: Boolean(parsed.isDemoSession),
   };
 }
 
@@ -41,19 +90,7 @@ export function loadSessionFromStorage(): SessionState | null {
     if (!parsed || typeof parsed !== 'object' || !parsed.brief) {
       return null;
     }
-    const base = createInitialSessionState();
-    return {
-      ...base,
-      ...parsed,
-      brief: { ...base.brief, ...parsed.brief },
-      concepts: Array.isArray(parsed.concepts)
-        ? parsed.concepts.map((c) => normalizeConceptProvenance(c))
-        : [],
-      criterionWeights: {
-        ...DEFAULT_CRITERION_WEIGHTS,
-        ...(parsed.criterionWeights || {}),
-      },
-    };
+    return migrateSessionState(parsed);
   } catch {
     return null;
   }
@@ -79,6 +116,39 @@ export function clearSessionStorage(): void {
   }
 }
 
+export function loadStandardizedBriefs(): StandardizedExperimentalBrief[] {
+  try {
+    const raw = window.localStorage.getItem(STANDARDIZED_BRIEFS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const valid: StandardizedExperimentalBrief[] = [];
+    for (const item of parsed) {
+      try {
+        valid.push(parseStandardizedBriefJson(JSON.stringify(item)));
+      } catch {
+        // Ignore invalid entries
+      }
+    }
+    return valid;
+  } catch {
+    return [];
+  }
+}
+
+export function saveStandardizedBriefs(
+  briefs: StandardizedExperimentalBrief[]
+): void {
+  try {
+    window.localStorage.setItem(
+      STANDARDIZED_BRIEFS_STORAGE_KEY,
+      JSON.stringify(briefs)
+    );
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
 export function validateImportedSession(rawText: string): SessionState {
   const parsed = JSON.parse(rawText) as Partial<SessionState>;
   if (
@@ -89,18 +159,8 @@ export function validateImportedSession(rawText: string): SessionState {
   ) {
     throw new Error('Selected file is not a valid CollabForgeAI session JSON export.');
   }
-  const base = createInitialSessionState();
   return {
-    ...base,
-    ...parsed,
-    brief: { ...base.brief, ...parsed.brief },
-    concepts: Array.isArray(parsed.concepts)
-      ? parsed.concepts.map((c) => normalizeConceptProvenance(c))
-      : [],
-    criterionWeights: {
-      ...DEFAULT_CRITERION_WEIGHTS,
-      ...(parsed.criterionWeights || {}),
-    },
+    ...migrateSessionState(parsed),
     lastUpdated: new Date().toISOString(),
   };
 }
@@ -129,15 +189,31 @@ function escapeCsv(val: string | number | boolean | null | undefined): string {
   return str;
 }
 
+function avgNumeric(nums: Array<number | null | undefined>): string {
+  const valid = nums.filter((n): n is number => typeof n === 'number' && Number.isFinite(n));
+  if (valid.length === 0) return '';
+  return (valid.reduce((a, b) => a + b, 0) / valid.length).toFixed(2);
+}
+
 export function exportExperimentsToCsv(runs: ExperimentRun[]): string {
   const headers = [
     'run_id',
     'timestamp',
+    'run_status',
+    'duration_ms',
+    'experiment_scope',
+    'error_message',
     'ideation_mode',
     'technique',
     'model_identifier',
     'prompt_version',
+    'rubric_version',
     'prototype_version',
+    'brief_id',
+    'brief_version',
+    'repeat_group_id',
+    'repeat_index',
+    'repeat_total',
     'grounded_research',
     'primary_brand',
     'concept_id',
@@ -152,6 +228,10 @@ export function exportExperimentsToCsv(runs: ExperimentRun[]): string {
     'ai_confidence',
     'human_evaluations_count',
     'human_avg_rating_0_to_4',
+    'human_originality_avg',
+    'human_practicality_avg',
+    'human_integrative_depth_avg',
+    'human_brief_relevance_avg',
     'human_outcomes',
     'run_notes',
     'usability_feedback',
@@ -161,6 +241,61 @@ export function exportExperimentsToCsv(runs: ExperimentRun[]): string {
   const rows: string[] = [headers.join(',')];
 
   for (const run of runs) {
+    const runStatus = run.status || 'success';
+    const runScope = run.experimentScope || 'full-platform';
+    const rubricVer = run.rubricVersion || 'v1.0.0';
+    const briefId = run.briefId || '';
+    const briefVer = run.briefVersion || '';
+
+    if (run.concepts.length === 0) {
+      rows.push(
+        [
+          run.id,
+          run.createdAt,
+          runStatus,
+          run.durationMs ?? '',
+          runScope,
+          run.errorMessage || '',
+          run.ideationMode || 'ai-led',
+          run.technique,
+          run.modelIdentifier,
+          run.promptVersion,
+          rubricVer,
+          run.prototypeVersion,
+          briefId,
+          briefVer,
+          run.repeatGroupId || '',
+          run.repeatIndex ?? '',
+          run.repeatTotal ?? '',
+          run.groundedResearchEnabled,
+          run.briefSnapshot.primaryBrand,
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          0,
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          run.notes,
+          run.usabilityFeedback,
+          run.proposedImprovements,
+        ]
+          .map(escapeCsv)
+          .join(',')
+      );
+      continue;
+    }
+
     for (const concept of run.concepts) {
       const mode = run.ideationMode || inferConceptIdeationMode(concept);
       const contribCounts = countContributionsByActor(concept);
@@ -171,9 +306,17 @@ export function exportExperimentsToCsv(runs: ExperimentRun[]): string {
       const humanList = run.humanEvaluations[concept.id] || [];
       const humanAvgs = humanList
         .map((he) => {
-          const vals = Object.values(he.criterionRatings).filter(
-            (v): v is 0 | 1 | 2 | 3 | 4 => v !== null
-          );
+          const academicVals = he.academicRatings
+            ? Object.values(he.academicRatings).filter(
+                (v): v is 0 | 1 | 2 | 3 | 4 => v !== null
+              )
+            : [];
+          const vals =
+            academicVals.length > 0
+              ? academicVals
+              : Object.values(he.criterionRatings).filter(
+                  (v): v is 0 | 1 | 2 | 3 | 4 => v !== null
+                );
           return vals.length > 0
             ? vals.reduce<number>((a, b) => a + b, 0) / vals.length
             : null;
@@ -183,17 +326,31 @@ export function exportExperimentsToCsv(runs: ExperimentRun[]): string {
         humanAvgs.length > 0
           ? (humanAvgs.reduce((a, b) => a + b, 0) / humanAvgs.length).toFixed(2)
           : '';
+      const origAvg = avgNumeric(humanList.map((h) => h.academicRatings?.originality));
+      const pracAvg = avgNumeric(humanList.map((h) => h.academicRatings?.practicality));
+      const depthAvg = avgNumeric(humanList.map((h) => h.academicRatings?.integrativeDepth));
+      const relAvg = avgNumeric(humanList.map((h) => h.academicRatings?.briefRelevance));
       const outcomes = humanList.map((h) => h.outcomeAssessment).join('; ');
 
       rows.push(
         [
           run.id,
           run.createdAt,
+          runStatus,
+          run.durationMs ?? '',
+          runScope,
+          run.errorMessage || '',
           mode,
           run.technique,
           run.modelIdentifier,
           run.promptVersion,
+          rubricVer,
           run.prototypeVersion,
+          briefId,
+          briefVer,
+          run.repeatGroupId || '',
+          run.repeatIndex ?? '',
+          run.repeatTotal ?? '',
           run.groundedResearchEnabled,
           run.briefSnapshot.primaryBrand,
           concept.id,
@@ -210,6 +367,10 @@ export function exportExperimentsToCsv(runs: ExperimentRun[]): string {
           aiEval?.confidence.level || 'Not evaluated',
           humanList.length,
           humanAvgStr,
+          origAvg,
+          pracAvg,
+          depthAvg,
+          relAvg,
           outcomes,
           run.notes,
           run.usabilityFeedback,
@@ -222,4 +383,65 @@ export function exportExperimentsToCsv(runs: ExperimentRun[]): string {
   }
 
   return rows.join('\n');
+}
+
+export interface HumanRatingsExportBundle {
+  format: 'collabforgeai-human-ratings-v2';
+  exportedAt: string;
+  runId: string;
+  technique: string;
+  modelIdentifier: string;
+  humanEvaluations: Record<string, HumanBlindEvaluation[]>;
+}
+
+export function buildHumanRatingsBundle(run: ExperimentRun): HumanRatingsExportBundle {
+  return {
+    format: 'collabforgeai-human-ratings-v2',
+    exportedAt: new Date().toISOString(),
+    runId: run.id,
+    technique: run.technique,
+    modelIdentifier: run.modelIdentifier,
+    humanEvaluations: run.humanEvaluations || {},
+  };
+}
+
+export function mergeImportedHumanRatings(
+  run: ExperimentRun,
+  rawJsonText: string
+): { updatedRun: ExperimentRun; importedCount: number } {
+  const parsed = JSON.parse(rawJsonText) as Partial<HumanRatingsExportBundle>;
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    !parsed.humanEvaluations ||
+    typeof parsed.humanEvaluations !== 'object'
+  ) {
+    throw new Error('Selected file is not a valid CollabForgeAI Human Ratings export JSON.');
+  }
+  if (parsed.runId && parsed.runId !== run.id) {
+    throw new Error(
+      `Ratings file belongs to run "${parsed.runId}", which does not match selected run "${run.id}".`
+    );
+  }
+
+  const nextMap: Record<string, HumanBlindEvaluation[]> = { ...run.humanEvaluations };
+  let importedCount = 0;
+  for (const [conceptId, incomingList] of Object.entries(parsed.humanEvaluations)) {
+    if (!Array.isArray(incomingList)) continue;
+    const existing = nextMap[conceptId] || [];
+    const seenIds = new Set(existing.map((e) => e.id));
+    const additions = incomingList.filter((e) => e && typeof e.id === 'string' && !seenIds.has(e.id));
+    if (additions.length > 0) {
+      nextMap[conceptId] = [...existing, ...additions];
+      importedCount += additions.length;
+    }
+  }
+
+  return {
+    updatedRun: {
+      ...run,
+      humanEvaluations: nextMap,
+    },
+    importedCount,
+  };
 }

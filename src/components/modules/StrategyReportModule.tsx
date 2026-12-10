@@ -1,5 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  ChevronsDownUp,
+  ChevronsUpDown,
   Download,
   FileText,
   Printer,
@@ -21,14 +23,19 @@ import type {
   SessionState,
   UserEvidenceItem,
 } from '../../core/types';
+import { PLATFORM_LABEL } from '../../core/version';
 import {
   apiGenerateReportSummary,
   ApiClientError,
 } from '../../services/apiClient';
 import { downloadTextFile } from '../../utils/storage';
-import { AiLoadingPanel, ErrorBanner } from '../ErrorBanner';
+import { AiLoadingPanel, ApiEstimateNotice, ErrorBanner } from '../ErrorBanner';
 import { InlineSourceLinks, SourceCardList } from '../SourcePresentation';
-import { WorkflowFooterNav, WorkflowStageHeader } from '../WorkflowChrome';
+import {
+  ExpandablePanel,
+  WorkflowFooterNav,
+  WorkflowStageHeader,
+} from '../WorkflowChrome';
 
 interface StrategyReportModuleProps {
   session: SessionState;
@@ -36,7 +43,29 @@ interface StrategyReportModuleProps {
   onExportSessionJson: () => void;
   onGoToStudio?: () => void;
   onOpenExperimentLab?: () => void;
+  onLoadDemoSession?: () => void;
 }
+
+type DossierSectionKey =
+  | 'brief'
+  | 'brand'
+  | 'portfolio'
+  | 'evaluation'
+  | 'critique'
+  | 'versions'
+  | 'prototype'
+  | 'sources';
+
+const DEFAULT_SECTION_STATE: Record<DossierSectionKey, boolean> = {
+  brief: false,
+  brand: false,
+  portfolio: false,
+  evaluation: false,
+  critique: false,
+  versions: false,
+  prototype: false,
+  sources: false,
+};
 
 export function StrategyReportModule({
   session,
@@ -44,9 +73,55 @@ export function StrategyReportModule({
   onExportSessionJson,
   onGoToStudio,
   onOpenExperimentLab,
+  onLoadDemoSession,
 }: StrategyReportModuleProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<ApiClientError | Error | string | null>(null);
+  const [openSections, setOpenSections] = useState<Record<DossierSectionKey, boolean>>(
+    DEFAULT_SECTION_STATE
+  );
+  const [isPrinting, setIsPrinting] = useState(false);
+
+  useEffect(() => {
+    const onBeforePrint = () => setIsPrinting(true);
+    const onAfterPrint = () => setIsPrinting(false);
+    window.addEventListener('beforeprint', onBeforePrint);
+    window.addEventListener('afterprint', onAfterPrint);
+    return () => {
+      window.removeEventListener('beforeprint', onBeforePrint);
+      window.removeEventListener('afterprint', onAfterPrint);
+    };
+  }, []);
+
+  const allExpanded = useMemo(
+    () => Object.values(openSections).every(Boolean),
+    [openSections]
+  );
+
+  const toggleAllSections = () => {
+    const nextVal = !allExpanded;
+    setOpenSections({
+      brief: nextVal,
+      brand: nextVal,
+      portfolio: nextVal,
+      evaluation: nextVal,
+      critique: nextVal,
+      versions: nextVal,
+      prototype: nextVal,
+      sources: nextVal,
+    });
+  };
+
+  const setSectionOpen = (key: DossierSectionKey, next: boolean) => {
+    setOpenSections((prev) => ({ ...prev, [key]: next }));
+  };
+
+  const handlePrint = () => {
+    setIsPrinting(true);
+    window.setTimeout(() => {
+      window.print();
+    }, 60);
+  };
 
   const activeConcepts = session.concepts.filter((c) => !c.rejected);
   const selectedConcept =
@@ -72,30 +147,42 @@ export function StrategyReportModule({
     }
   }, [evaluation, session.criterionWeights]);
 
-  // Deduplicated independently researched bibliography preserving stage origin & source IDs
-  const allSources = useMemo(() => {
-    const map = new Map<
-      string,
-      GroundedSource & { stages: string[] }
-    >();
-    const addList = (list: GroundedSource[] | undefined, stage: string) => {
-      if (!list) return;
+  // Deduplicated sources preserving stage membership AND grouped view by stage
+  const { allSources, sourcesByStage } = useMemo(() => {
+    const globalMap = new Map<string, GroundedSource & { stages: string[] }>();
+    const groups: Array<{ stage: string; sources: GroundedSource[] }> = [];
+
+    const addStage = (stageName: string, list: GroundedSource[] | undefined) => {
+      if (!list || list.length === 0) return;
+      const stageDedupe = new Map<string, GroundedSource>();
       for (const s of list) {
         if (!s.url) continue;
-        const existing = map.get(s.url);
+        if (!stageDedupe.has(s.url)) {
+          stageDedupe.set(s.url, s);
+        }
+        const existing = globalMap.get(s.url);
         if (existing) {
-          if (!existing.stages.includes(stage)) existing.stages.push(stage);
+          if (!existing.stages.includes(stageName)) existing.stages.push(stageName);
           if (!existing.snippet && s.snippet) existing.snippet = s.snippet;
         } else {
-          map.set(s.url, { ...s, stages: [stage] });
+          globalMap.set(s.url, { ...s, stages: [stageName] });
         }
       }
+      if (stageDedupe.size > 0) {
+        groups.push({ stage: stageName, sources: Array.from(stageDedupe.values()) });
+      }
     };
-    addList(session.brandProfile?.sources, 'Discover');
-    session.concepts.forEach((c) => addList(c.sources, `Ideate (${c.partnerBrand})`));
-    addList(evaluation?.sources, 'Evaluate');
-    addList(evaluation?.devilsAdvocate?.sources, "Devil's Advocate");
-    return Array.from(map.values());
+
+    addStage('Discover', session.brandProfile?.sources);
+    const ideateCombined = session.concepts.flatMap((c) => c.sources || []);
+    addStage('Ideate', ideateCombined);
+    addStage('Evaluate', evaluation?.sources);
+    addStage("Devil's Advocate", evaluation?.devilsAdvocate?.sources);
+
+    return {
+      allSources: Array.from(globalMap.values()),
+      sourcesByStage: groups,
+    };
   }, [session.brandProfile, session.concepts, evaluation]);
 
   // Distinct user-provided research, source URLs & strategic insights
@@ -144,15 +231,18 @@ export function StrategyReportModule({
             .filter((s): s is GroundedSource => Boolean(s))
             .map((s) => {
               const d = formatSourceForDisplay(s);
-              return `[${d.id}: ${d.displayTitle}${d.publisherLabel ? ` · ${d.publisherLabel}` : ''}${d.publicationDate ? ` (${d.publicationDate})` : ''} — ${d.href}]`;
+              return `[${d.id}: ${d.displayTitle} [${d.sourceCategory}]${d.publisherLabel ? ` · ${d.publisherLabel}` : ''}${d.publicationDate ? ` (${d.publicationDate})` : ''} | ${d.href}]`;
             })
             .join(', ');
+          const eqLine = sub.evidenceQuality
+            ? `\n  Evidence Quality (${sub.evidenceQuality.overallStrength}${sub.evidenceQuality.highScoreCappedByEvidence ? ', high score capped' : ''}): ${sub.evidenceQuality.summary}`
+            : '';
           subcriterionLines.push(
-            `- **${sub.subcriterionLabel}** — Rating: ${
+            `- **${sub.subcriterionLabel}** | Rating: ${
               sub.rating === null ? 'N/A' : `${sub.rating}/4`
             } | Evidence: ${sub.evidenceClassification}\n  Reasoning: ${
               sub.explanation
-            }\n  Supporting Evidence: ${sub.supportingEvidence}${
+            }\n  Supporting Evidence: ${sub.supportingEvidence}${eqLine}${
               cited ? `\n  Citations: ${cited}` : ''
             }`
           );
@@ -179,17 +269,28 @@ export function StrategyReportModule({
         ...(da.sources.length > 0
           ? da.sources.map((s) => {
               const d = formatSourceForDisplay(s);
-              return `- [${d.id}] ${d.displayTitle}${d.publisherLabel ? ` (${d.publisherLabel})` : ''}${d.publicationDate ? ` · ${d.publicationDate}` : ''} — ${d.href}`;
+              return `- [${d.id} · ${d.sourceCategory}] ${d.displayTitle}${d.publisherLabel ? ` (${d.publisherLabel})` : ''}${d.publicationDate ? ` · ${d.publicationDate}` : ''} | ${d.href}`;
             })
           : ['None retrieved.']),
         ''
       );
     }
 
+    const originalityMd = selectedConcept?.originalityAssessment
+      ? `\n\nOriginality & Precedent Check (${selectedConcept.originalityAssessment.searchStatus}): ${
+          selectedConcept.originalityAssessment.searchStatus === 'no-precedent-found'
+            ? 'No comparable precedent found in the available search results (absence of retrieved precedent does not prove global novelty).'
+            : `${selectedConcept.originalityAssessment.closestComparable}. Differences: ${selectedConcept.originalityAssessment.meaningfulDifferences}. Uncertainty: ${selectedConcept.originalityAssessment.remainingUncertainty}`
+        }`
+      : '';
+
     const lines: string[] = [
-      `# CollabForgeAI — Strategic Collaboration Report`,
-      `Generated: ${new Date().toISOString()}`,
+      `# CollabForgeAI: Strategic Collaboration Report`,
+      `Platform: ${PLATFORM_LABEL} | Generated: ${new Date().toISOString()}`,
       `Focal Brand: ${session.brief.primaryBrand || 'Unspecified'}`,
+      ...(session.isDemoSession
+        ? [`> PROVENANCE NOTICE: Saved Demonstration Data (Not Live Web Research).`]
+        : []),
       '',
       `## Executive Synthesis`,
       session.reportSummary || 'Not yet generated.',
@@ -199,26 +300,31 @@ export function StrategyReportModule({
       `- Target Audience: ${session.brief.targetAudienceUnknown ? 'Unknown' : session.brief.targetAudience}`,
       `- Geographic Market: ${session.brief.geographicMarketUnknown ? 'Unknown' : session.brief.geographicMarket}`,
       `- Budget: ${session.brief.budgetRange || 'Unknown'} (${session.brief.budgetFlexibility})`,
+      `- Time Requirements: ${session.brief.timeRequirements || 'Unspecified'}`,
       `- Risk Tolerance: ${session.brief.riskTolerance}`,
       `- Constraints: ${session.brief.brandValuesAndConstraints}`,
       '',
       `## 2. Selected Collaboration Concept (Hypothetical)`,
       selectedConcept
-        ? `**${selectedConcept.conceptName}** (${session.brief.primaryBrand} × ${selectedConcept.partnerBrand}) — Origin: ${IDEATION_MODE_METADATA[inferConceptIdeationMode(selectedConcept)].shortLabel} | Human contributions: ${countContributionsByActor(selectedConcept).human} | AI contributions: ${countContributionsByActor(selectedConcept).ai}\n${selectedConcept.description}`
+        ? `**${selectedConcept.conceptName}** (${session.brief.primaryBrand} × ${selectedConcept.partnerBrand}) | Origin: ${IDEATION_MODE_METADATA[inferConceptIdeationMode(selectedConcept)].shortLabel} | Human contributions: ${countContributionsByActor(selectedConcept).human} | AI contributions: ${countContributionsByActor(selectedConcept).ai}\n${selectedConcept.description}${
+            selectedConcept.partnerReplacementCheck
+              ? `\n\nPartner Replacement Check: ${selectedConcept.partnerReplacementCheck.assessmentSummary}`
+              : ''
+          }${originalityMd}`
         : 'No concept selected.',
       '',
       `## 3. Evaluation Summary (${scoreSummary?.rubricVersion || 'v1.0.0'})`,
       scoreSummary
-        ? `- Assessment Status: ${
+        ? `- Model Audit: ${evaluation?.modelUsed || 'N/A'}\n- Assessment Status: ${
             scoreSummary.overallStatus === 'complete'
               ? 'Complete'
-              : 'Provisional — Incomplete Assessment'
+              : 'Provisional: Incomplete Assessment'
           }\n- ${
             scoreSummary.overallStatus === 'complete'
               ? `Overall Score: ${roundDisplayScore(scoreSummary.overallScore)} / 100`
               : `Provisional Weighted Index: ${
                   scoreSummary.provisionalWeightedIndex !== null
-                    ? `${roundDisplayScore(scoreSummary.provisionalWeightedIndex)} / 100 (partial — not a definitive overall score)`
+                    ? `${roundDisplayScore(scoreSummary.provisionalWeightedIndex)} / 100 (partial, not a definitive overall score)`
                     : 'Incomplete'
                 }`
           }\n- Subcriteria Assessed: ${scoreSummary.ratedSubcriteriaCount}/${scoreSummary.totalSubcriteriaCount}\n- Fully Assessed Criterion Weight: ${scoreSummary.completeWeightCoveragePct.toFixed(0)}%\n- Evidence Confidence: ${evaluation?.confidence.level}${
@@ -246,7 +352,7 @@ export function StrategyReportModule({
       ...(allSources.length > 0
         ? allSources.map((s, i) => {
             const d = formatSourceForDisplay(s);
-            return `${i + 1}. [${d.id} · ${s.stages.join(', ')}] ${d.displayTitle}${d.publisherLabel ? ` (${d.publisherLabel})` : ''}${d.publicationDate ? ` · ${d.publicationDate}` : ''} — ${d.href}${
+            return `${i + 1}. [${d.id} · ${s.stages.join(', ')} · ${d.sourceCategory}] ${d.displayTitle}${d.publisherLabel ? ` (${d.publisherLabel})` : ''}${d.publicationDate ? ` · ${d.publicationDate}` : ''} | ${d.href}${
               d.snippet ? `\n   Excerpt: ${d.snippet}` : ''
             }`;
           })
@@ -260,7 +366,7 @@ export function StrategyReportModule({
   };
 
   const jumpLinks = [
-    ...(session.reportSummary ? [{ href: '#exec-summary', label: 'Executive Summary' }] : []),
+    { href: '#exec-summary', label: 'Executive Summary' },
     { href: '#brief-section', label: '01 Brief' },
     ...(session.brandProfile ? [{ href: '#brand-section', label: '02 Brand Profile' }] : []),
     { href: '#portfolio-section', label: '03 Portfolio' },
@@ -268,9 +374,13 @@ export function StrategyReportModule({
       ? [{ href: '#eval-section', label: '04 Evaluation' }]
       : []),
     ...(evaluation?.devilsAdvocate ? [{ href: '#critique-section', label: '05 Critique' }] : []),
+    ...(versions.length > 1 ? [{ href: '#versions-section', label: '06 Versions' }] : []),
     ...(prototype ? [{ href: '#proto-section', label: '07 Prototype' }] : []),
     { href: '#sources-section', label: '08 Sources & Limits' },
   ];
+
+  const isSectionOpen = (key: DossierSectionKey) =>
+    isPrinting ? true : openSections[key];
 
   return (
     <div className="space-y-5">
@@ -278,11 +388,11 @@ export function StrategyReportModule({
         <WorkflowStageHeader
           stageLabel="Stage 06 · Report"
           title="Strategic Collaboration Report"
-          description="Compile brief intelligence, provenance-separated sources, scoring calculations, Devil’s Advocate critique, version history, and operational prototype into an exportable consulting dossier."
+          description="Executive synthesis upfront with expandable consulting dossier sections for brief constraints, 18-subcriterion scoring, Devil's Advocate critique, service blueprint roadmap, and stage-grouped citations."
           nextActionHint={
             session.reportSummary
-              ? 'Dossier is ready to print or export as Markdown / JSON.'
-              : 'Optional: generate an Executive Summary grounded in your verified session findings, or export directly.'
+              ? 'Review the Executive Summary below, expand any dossier section, or export Markdown / JSON / PDF.'
+              : 'Generate an Executive Summary anchored in verified session findings, or print/export directly.'
           }
           rightControls={
             <>
@@ -290,57 +400,76 @@ export function StrategyReportModule({
                 type="button"
                 onClick={handleGenerateSynthesis}
                 disabled={loading}
-                className="inline-flex items-center gap-2 bg-[#C6A66B] px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-[#101010] hover:bg-[#E4D4B5] disabled:opacity-50 whitespace-nowrap"
+                className="inline-flex items-center gap-2 bg-[var(--cf-gold)] px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)] disabled:opacity-50 whitespace-nowrap"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 {session.reportSummary ? 'Refresh Executive Summary' : 'Generate Executive Summary'}
               </button>
               <button
                 type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 border border-[#2C2A27] bg-[#1B1B1B] px-3.5 py-2.5 text-xs text-[#F3F0E9] hover:border-[#C6A66B] whitespace-nowrap"
+                onClick={toggleAllSections}
+                className="inline-flex items-center gap-1.5 border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3.5 py-2.5 text-xs text-[var(--cf-text)] hover:border-[var(--cf-gold)] whitespace-nowrap"
               >
-                <Printer className="h-3.5 w-3.5 text-[#C6A66B]" />
+                {allExpanded ? (
+                  <>
+                    <ChevronsDownUp className="h-3.5 w-3.5 text-[var(--cf-gold-text)]" />
+                    Collapse Dossier Sections
+                  </>
+                ) : (
+                  <>
+                    <ChevronsUpDown className="h-3.5 w-3.5 text-[var(--cf-gold-text)]" />
+                    Expand All Dossier Sections
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={handlePrint}
+                className="inline-flex items-center gap-1.5 border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3.5 py-2.5 text-xs text-[var(--cf-text)] hover:border-[var(--cf-gold)] whitespace-nowrap"
+              >
+                <Printer className="h-3.5 w-3.5 text-[var(--cf-gold-text)]" />
                 Print / PDF
               </button>
               <button
                 type="button"
                 onClick={handleExportMarkdown}
-                className="inline-flex items-center gap-1.5 border border-[#2C2A27] bg-[#1B1B1B] px-3.5 py-2.5 text-xs text-[#F3F0E9] hover:border-[#C6A66B] whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3.5 py-2.5 text-xs text-[var(--cf-text)] hover:border-[var(--cf-gold)] whitespace-nowrap"
               >
-                <FileText className="h-3.5 w-3.5 text-[#C6A66B]" />
+                <FileText className="h-3.5 w-3.5 text-[var(--cf-gold-text)]" />
                 Markdown
               </button>
               <button
                 type="button"
                 onClick={onExportSessionJson}
-                className="inline-flex items-center gap-1.5 border border-[#2C2A27] bg-[#1B1B1B] px-3.5 py-2.5 text-xs text-[#F3F0E9] hover:border-[#C6A66B] whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3.5 py-2.5 text-xs text-[var(--cf-text)] hover:border-[var(--cf-gold)] whitespace-nowrap"
               >
-                <Download className="h-3.5 w-3.5 text-[#C6A66B]" />
+                <Download className="h-3.5 w-3.5 text-[var(--cf-gold-text)]" />
                 JSON
               </button>
             </>
           }
         />
 
-        {/* Quick Section Navigation Strip (unboxed inline links) */}
-        <nav
-          aria-label="Report sections"
-          className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-[#2C2A27] pb-2.5 text-xs"
-        >
-          <span className="text-[11px] uppercase tracking-wider text-[#A09D96]">
-            Sections:
-          </span>
-          {jumpLinks.map((link) => (
-            <a
-              key={link.href}
-              href={link.href}
-              className="text-xs text-[#E4D4B5] hover:text-[#C6A66B] transition-colors whitespace-nowrap"
-            >
-              {link.label}
-            </a>
-          ))}
-        </nav>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--cf-border)] pb-2.5">
+          <nav
+            aria-label="Report sections"
+            className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs"
+          >
+            <span className="text-[11px] uppercase tracking-wider text-[var(--cf-text-muted)]">
+              Sections:
+            </span>
+            {jumpLinks.map((link) => (
+              <a
+                key={link.href}
+                href={link.href}
+                className="text-xs text-[var(--cf-gold-soft-text)] hover:text-[var(--cf-gold-text)] transition-colors whitespace-nowrap"
+              >
+                {link.label}
+              </a>
+            ))}
+          </nav>
+          <ApiEstimateNotice action="report-summary" compact />
+        </div>
       </div>
 
       {error && (
@@ -348,6 +477,7 @@ export function StrategyReportModule({
           <ErrorBanner
             error={error}
             onRetry={handleGenerateSynthesis}
+            onLoadDemoSession={onLoadDemoSession}
             onDismiss={() => setError(null)}
           />
         </div>
@@ -362,435 +492,810 @@ export function StrategyReportModule({
         </div>
       )}
 
-      {/* Printable Report Document (switches to clean light paper in @media print) */}
-      <article className="print-report border border-[#2C2A27] bg-[#1B1B1B] p-5 sm:p-8 space-y-8">
+      {/* Printable Report Document */}
+      <article className="print-report border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5 sm:p-8 space-y-6">
         {/* Document Masthead */}
-        <header className="border-b border-[#2C2A27] pb-6 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-4 text-xs text-[#C6A66B]">
-            <span className="uppercase tracking-[0.2em]">
+        <header className="border-b border-[var(--cf-border)] pb-5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-4 text-xs text-[var(--cf-gold-text)]">
+            <span className="uppercase tracking-[0.2em] font-semibold">
               CollabForgeAI · Strategic Collaboration Dossier
             </span>
-            <span className="font-mono text-[#A09D96]">
-              Generated {new Date().toLocaleDateString()}
+            <span className="font-mono text-[var(--cf-text-muted)]">
+              {PLATFORM_LABEL} · Generated {new Date().toLocaleDateString()}
             </span>
           </div>
-          <h2 className="font-serif text-3xl sm:text-4xl font-medium text-[#F3F0E9]">
-            {session.brief.primaryBrand || 'Untitled Brand'} — Strategic Partnership Evaluation
+          <h2 className="font-serif text-3xl sm:text-4xl font-medium text-[var(--cf-text)]">
+            {session.brief.primaryBrand || 'Untitled Brand'}: Strategic Partnership Evaluation
           </h2>
           {selectedConcept && (
-            <p className="text-sm text-[#E4D4B5]">
-              Featured Hypothetical Concept: {selectedConcept.conceptName} ({session.brief.primaryBrand} × {selectedConcept.partnerBrand} · v{selectedConcept.versionNumber} · {IDEATION_MODE_METADATA[inferConceptIdeationMode(selectedConcept)].shortLabel} · Human: {countContributionsByActor(selectedConcept).human} / AI: {countContributionsByActor(selectedConcept).ai})
+            <p className="text-sm text-[var(--cf-gold-soft-text)]">
+              Featured Hypothetical Concept: {selectedConcept.conceptName} (
+              {session.brief.primaryBrand} × {selectedConcept.partnerBrand} · v
+              {selectedConcept.versionNumber} ·{' '}
+              {IDEATION_MODE_METADATA[inferConceptIdeationMode(selectedConcept)].shortLabel}{' '}
+              · Human: {countContributionsByActor(selectedConcept).human} / AI:{' '}
+              {countContributionsByActor(selectedConcept).ai})
+            </p>
+          )}
+          {session.isDemoSession && (
+            <p className="text-xs border border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] px-3 py-1.5 text-[var(--cf-warn-text)] inline-block">
+              Saved Demonstration Data (Not Live Web Research)
             </p>
           )}
         </header>
 
-        {/* Executive Synthesis */}
-        {session.reportSummary && (
-          <section id="exec-summary" className="print-break-avoid space-y-3 scroll-mt-6">
-            <h3 className="font-serif text-2xl font-medium text-[#F3F0E9]">
-              Executive Synthesis
+        {/* Upfront Executive Summary Card */}
+        <section id="exec-summary" className="print-break-avoid space-y-4 scroll-mt-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-serif text-2xl font-medium text-[var(--cf-text)]">
+              Executive Summary
             </h3>
-            <div className="print-subtle-box border border-[#2C2A27] bg-[#101010] p-5 text-sm leading-relaxed text-[#F3F0E9] whitespace-pre-line">
-              {session.reportSummary}
-            </div>
-          </section>
-        )}
-
-        {/* 1. Business Brief */}
-        <section id="brief-section" className="print-break-avoid space-y-4 border-t border-[#2C2A27] pt-6 scroll-mt-6">
-          <h3 className="font-serif text-2xl font-medium text-[#F3F0E9]">
-            01. Confirmed Business Brief
-          </h3>
-          <dl className="grid gap-4 sm:grid-cols-2 text-xs">
-            <div className="print-subtle-box border border-[#2C2A27] bg-[#101010] p-4">
-              <dt className="text-[#C6A66B] font-medium mb-1">Business Objective</dt>
-              <dd className="text-[#F3F0E9] leading-relaxed">
-                {session.brief.businessObjective || 'Not specified'}
-              </dd>
-            </div>
-            <div className="print-subtle-box border border-[#2C2A27] bg-[#101010] p-4">
-              <dt className="text-[#C6A66B] font-medium mb-1">Target Audience & Market</dt>
-              <dd className="text-[#F3F0E9] leading-relaxed">
-                {session.brief.targetAudienceUnknown
-                  ? 'Audience marked Unknown'
-                  : session.brief.targetAudience || 'Not specified'}{' '}
-                ·{' '}
-                {session.brief.geographicMarketUnknown
-                  ? 'Market marked Unknown'
-                  : session.brief.geographicMarket || 'Not specified'}
-              </dd>
-            </div>
-            <div className="print-subtle-box border border-[#2C2A27] bg-[#101010] p-4">
-              <dt className="text-[#C6A66B] font-medium mb-1">Budget & Risk Posture</dt>
-              <dd className="text-[#F3F0E9]">
-                {session.brief.budgetRange || 'Unknown'} ({session.brief.budgetFlexibility}) · Risk: {session.brief.riskTolerance} · Format: {session.brief.collaborationType}
-              </dd>
-            </div>
-            <div className="print-subtle-box border border-[#2C2A27] bg-[#101010] p-4">
-              <dt className="text-[#C6A66B] font-medium mb-1">Brand Values & Non-Negotiables</dt>
-              <dd className="text-[#F3F0E9] leading-relaxed">
-                {session.brief.brandValuesAndConstraints || 'None specified'}
-              </dd>
-            </div>
-          </dl>
-        </section>
-
-        {/* 2. Brand Intelligence */}
-        {session.brandProfile && (
-          <section id="brand-section" className="print-break-avoid space-y-4 border-t border-[#2C2A27] pt-6 scroll-mt-6">
-            <h3 className="font-serif text-2xl font-medium text-[#F3F0E9]">
-              02. Brand Intelligence & Strategic Contradictions
-            </h3>
-            <p className="text-sm leading-relaxed text-[#F3F0E9]">
-              {session.brandProfile.brandIdentity}
-            </p>
-            {session.brandProfile.strategicContradictions.length > 0 && (
-              <div className="grid gap-3 md:grid-cols-2">
-                {session.brandProfile.strategicContradictions.map((t) => (
-                  <div
-                    key={t.id}
-                    className="print-subtle-box border border-[#2C2A27] bg-[#101010] p-4 text-xs space-y-1"
-                  >
-                    <div className="font-medium text-[#E4D4B5]">{t.tensionTitle}</div>
-                    <div className="text-[#A09D96]">
-                      {t.poleA} vs {t.poleB}
-                    </div>
-                    <div className="text-[#F3F0E9] pt-1">
-                      Opportunity: {t.creativeOpportunity}
-                    </div>
-                  </div>
-                ))}
-              </div>
+            {scoreSummary && (
+              <span
+                className={`border px-2.5 py-1 text-[11px] font-semibold ${
+                  scoreSummary.overallStatus === 'complete'
+                    ? 'border-[var(--cf-ok-border)] bg-[var(--cf-ok-bg)] text-[var(--cf-ok-text)]'
+                    : 'border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] text-[var(--cf-warn-text)]'
+                }`}
+              >
+                {scoreSummary.overallStatus === 'complete'
+                  ? 'Complete Assessment'
+                  : 'Provisional: Incomplete Assessment'}
+              </span>
             )}
-          </section>
-        )}
+          </div>
 
-        {/* 3. Ideation Methodology & Portfolio */}
-        <section id="portfolio-section" className="print-break-avoid space-y-4 border-t border-[#2C2A27] pt-6 scroll-mt-6">
-          <h3 className="font-serif text-2xl font-medium text-[#F3F0E9]">
-            03. Ideation Methodology & Portfolio ({session.concepts.length})
-          </h3>
-          <p className="text-xs text-[#A09D96]">
-            Methodologies applied:{' '}
-            {session.selectedTechniques
-              .map((t) => TECHNIQUE_METADATA[t]?.label || t)
-              .join(', ')}
-            . {session.techniqueRationale}
-          </p>
-          {session.concepts.length === 0 ? (
-            <p className="text-xs text-[#A09D96]">
-              No concepts recorded in this session yet.
-            </p>
-          ) : (
-            <div className="divide-y divide-[#2C2A27] border border-[#2C2A27]">
-              {session.concepts.map((c) => {
-                const mode = inferConceptIdeationMode(c);
-                const contribs = countContributionsByActor(c);
-                return (
-                  <div key={c.id} className="p-4 text-xs space-y-1">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-medium text-[#F3F0E9]">
-                        {c.conceptName} ({c.partnerBrand})
-                      </span>
-                      <span className="text-[#C6A66B]">
-                        {IDEATION_MODE_METADATA[mode].shortLabel} · Human:{' '}
-                        {contribs.human} / AI: {contribs.ai} · {c.riskTier} ·{' '}
-                        {c.collaborationType} ·{' '}
-                        {c.rejected ? 'Rejected' : c.id === selectedConcept?.id ? 'Featured' : 'Active'}
-                      </span>
-                    </div>
-                    <p className="text-[#A09D96]">{c.description}</p>
-                    {c.rejected && c.rejectionReason && (
-                      <p className="text-[#E07A7A]">Rejection note: {c.rejectionReason}</p>
+          {/* Key Quantitative & Provenance Metrics */}
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
+            <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4">
+              <div className="text-[var(--cf-text-muted)]">
+                {scoreSummary?.overallStatus === 'complete'
+                  ? 'Overall Score'
+                  : 'Provisional Weighted Index'}
+              </div>
+              <div className="font-mono text-2xl font-medium text-[var(--cf-gold-text)] mt-1 tabular-nums">
+                {scoreSummary
+                  ? scoreSummary.overallStatus === 'complete'
+                    ? `${roundDisplayScore(scoreSummary.overallScore)}/100`
+                    : scoreSummary.provisionalWeightedIndex !== null
+                      ? `${roundDisplayScore(scoreSummary.provisionalWeightedIndex)}/100`
+                      : 'Incomplete'
+                  : 'Not Scored'}
+              </div>
+              {scoreSummary && (
+                <div className="text-[11px] text-[var(--cf-text-muted)] mt-0.5">
+                  {scoreSummary.ratedSubcriteriaCount}/{scoreSummary.totalSubcriteriaCount}{' '}
+                  subcriteria assessed
+                </div>
+              )}
+            </div>
+
+            <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4">
+              <div className="text-[var(--cf-text-muted)]">Evidence Confidence</div>
+              <div className="font-serif text-xl font-medium text-[var(--cf-text)] mt-1">
+                {evaluation?.confidence.level || 'Unassessed'}
+              </div>
+              <div className="text-[11px] text-[var(--cf-text-muted)] mt-0.5">
+                {allSources.length} unique grounding sources
+              </div>
+            </div>
+
+            <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4">
+              <div className="text-[var(--cf-text-muted)]">Portfolio & Versions</div>
+              <div className="font-mono text-xl font-medium text-[var(--cf-text)] mt-1 tabular-nums">
+                {activeConcepts.length} active
+              </div>
+              <div className="text-[11px] text-[var(--cf-text-muted)] mt-0.5">
+                {versions.length} concept version{versions.length === 1 ? '' : 's'}
+              </div>
+            </div>
+
+            <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4">
+              <div className="text-[var(--cf-text-muted)]">Prototype & Roadmap</div>
+              <div className="font-serif text-lg font-medium text-[var(--cf-text)] mt-1">
+                {prototype ? `${prototype.implementationRoadmap.length} Launch Phases` : 'Pending Studio'}
+              </div>
+              <div className="text-[11px] text-[var(--cf-text-muted)] mt-0.5">
+                {prototype ? `${prototype.customerJourney.length}-stage service blueprint` : 'Build in Prototype tab'}
+              </div>
+            </div>
+          </div>
+
+          {/* Synthesized Prose Overview */}
+          <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-5 text-sm leading-relaxed text-[var(--cf-text)] whitespace-pre-line">
+            {session.reportSummary ||
+              'Executive narrative synthesis has not been generated yet. Click "Generate Executive Summary" above to synthesize verified session findings, or inspect the structured dossier highlights below.'}
+          </div>
+
+          {/* Upfront Top 3 Strengths, Top 3 Weaknesses & Conditional Feasibility Highlights */}
+          {(evaluation || prototype) && (
+            <div className="grid gap-4 md:grid-cols-3 text-xs">
+              <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-2">
+                <div className="text-[11px] uppercase tracking-wider font-semibold text-[var(--cf-gold-text)]">
+                  Top Strategic Strengths
+                </div>
+                {evaluation && evaluation.strategicStrengths.length > 0 ? (
+                  <ul className="space-y-1.5 text-[var(--cf-text-secondary)]">
+                    {evaluation.strategicStrengths.slice(0, 3).map((s, i) => (
+                      <li key={i}>· {s}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-[var(--cf-text-muted)]">Evaluate concept to summarize strengths.</p>
+                )}
+              </div>
+
+              <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-2">
+                <div className="text-[11px] uppercase tracking-wider font-semibold text-[var(--cf-danger-text)]">
+                  Major Risks & Weaknesses
+                </div>
+                {evaluation && evaluation.strategicWeaknesses.length > 0 ? (
+                  <ul className="space-y-1.5 text-[var(--cf-text-secondary)]">
+                    {evaluation.strategicWeaknesses.slice(0, 3).map((w, i) => (
+                      <li key={i}>· {w}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-[var(--cf-text-muted)]">Evaluate concept to summarize risks.</p>
+                )}
+              </div>
+
+              <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-2">
+                <div className="text-[11px] uppercase tracking-wider font-semibold text-[var(--cf-gold-soft-text)]">
+                  Feasibility & Validation Focus
+                </div>
+                {evaluation?.conditionalFeasibility ? (
+                  <div className="space-y-1.5 text-[var(--cf-text-secondary)]">
+                    <p>{evaluation.conditionalFeasibility.budgetFitNote}</p>
+                    {evaluation.strategicValidationPlan?.lowCostValidationTests[0] && (
+                      <p className="text-[var(--cf-text)]">
+                        <span className="font-semibold">First Low-Cost Test:</span>{' '}
+                        {evaluation.strategicValidationPlan.lowCostValidationTests[0].testMethod}
+                      </p>
                     )}
                   </div>
-                );
-              })}
+                ) : prototype ? (
+                  <p className="text-[var(--cf-text-secondary)]">
+                    Roadmap starts with {prototype.implementationRoadmap[0]?.phase} ({prototype.implementationRoadmap[0]?.timeframe}).
+                  </p>
+                ) : (
+                  <p className="text-[var(--cf-text-muted)]">
+                    Run evaluation or build prototype for validation tests.
+                  </p>
+                )}
+              </div>
             </div>
           )}
         </section>
 
-        {/* 4. Evaluation Methodology & Scores */}
-        {selectedConcept && evaluation && scoreSummary && (
-          <section id="eval-section" className="space-y-4 border-t border-[#2C2A27] pt-6 scroll-mt-6">
-            <h3 className="font-serif text-2xl font-medium text-[#F3F0E9]">
-              04. Evidence-Based Evaluation & Scoring Methodology
+        {/* Collapsible Supporting Dossier */}
+        <div className="space-y-3 border-t border-[var(--cf-border)] pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-serif text-xl font-medium text-[var(--cf-text)]">
+              Detailed Consulting Dossier
             </h3>
-            {evaluation.needsReassessment && (
-              <div className="border border-[#C6A66B] bg-[#1D1912] p-3 text-xs text-[#E4D4B5]">
-                Reassessment Required: Concept specification or user evidence was manually revised after this v{evaluation.versionNumber} evaluation was recorded.
-              </div>
-            )}
-            <div className="print-subtle-box border border-[#2C2A27] bg-[#101010] p-4 text-xs space-y-2">
-              <div className="flex flex-wrap justify-between gap-4">
-                <span>
-                  Rubric {scoreSummary.rubricVersion} · {scoreSummary.ratedSubcriteriaCount}/
-                  {scoreSummary.totalSubcriteriaCount} subcriteria assessed ·{' '}
-                  {scoreSummary.completeWeightCoveragePct.toFixed(0)}% fully assessed weight
-                </span>
-                <span className="font-mono font-semibold text-[#C6A66B]">
-                  {scoreSummary.overallStatus === 'complete'
-                    ? `Overall Score: ${roundDisplayScore(scoreSummary.overallScore)} / 100`
-                    : `Provisional — Incomplete Assessment (${
-                        scoreSummary.provisionalWeightedIndex !== null
-                          ? `Provisional Index ${roundDisplayScore(scoreSummary.provisionalWeightedIndex)}/100`
-                          : 'N/A'
-                      })`}
-                </span>
-              </div>
-              <p className="text-[#A09D96]">
-                Evidence Confidence: <strong className="text-[#F3F0E9]">{evaluation.confidence.level}</strong> — {evaluation.confidence.explanation}
-              </p>
-            </div>
+            <span className="no-print text-[11px] text-[var(--cf-text-muted)]">
+              Expand individual sections below or click “Expand All Dossier Sections” for full review. All sections auto-expand when printing.
+            </span>
+          </div>
 
-            <table className="w-full text-left text-xs border-collapse">
-              <thead>
-                <tr className="border-b border-[#2C2A27] text-[#A09D96]">
-                  <th className="py-2 pr-4">Criterion</th>
-                  <th className="py-2 px-3 text-right">Weight</th>
-                  <th className="py-2 px-3 text-right">Rated</th>
-                  <th className="py-2 pl-3 text-right">Score</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#2C2A27]">
-                {scoreSummary.criterionResults.map((cr) => (
-                  <tr key={cr.criterionId}>
-                    <td className="py-2.5 pr-4 font-medium text-[#F3F0E9]">
-                      {cr.criterionLabel}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#A09D96]">
-                      {cr.normalizedWeight.toFixed(1)}%
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#A09D96]">
-                      {cr.ratedCount}/3
-                    </td>
-                    <td className="py-2.5 pl-3 text-right font-mono tabular-nums text-[#C6A66B]">
-                      {cr.status === 'complete'
-                        ? roundDisplayScore(cr.completeScore)
-                        : cr.status === 'provisional'
-                          ? `Provisional ${roundDisplayScore(cr.provisionalScore)}`
-                          : 'N/A'}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          {/* 01. Business Brief */}
+          <div id="brief-section" className="scroll-mt-6">
+            <ExpandablePanel
+              title="01. Confirmed Business Brief & Constraints"
+              subtitle={`${session.brief.primaryBrand || 'Brand'} · ${session.brief.riskTolerance} risk · ${session.brief.budgetRange || 'Budget open'}${session.brief.timeRequirements ? ` · Timeline: ${session.brief.timeRequirements}` : ''}`}
+              open={isSectionOpen('brief')}
+              onOpenChange={(next) => setSectionOpen('brief', next)}
+            >
+              <dl className="grid gap-4 sm:grid-cols-2 text-xs">
+                <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4">
+                  <dt className="text-[var(--cf-gold-text)] font-medium mb-1">Business Objective</dt>
+                  <dd className="text-[var(--cf-text)] leading-relaxed">
+                    {session.brief.businessObjective || 'Not specified'}
+                  </dd>
+                </div>
+                <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4">
+                  <dt className="text-[var(--cf-gold-text)] font-medium mb-1">Target Audience & Market</dt>
+                  <dd className="text-[var(--cf-text)] leading-relaxed">
+                    {session.brief.targetAudienceUnknown
+                      ? 'Audience marked Unknown'
+                      : session.brief.targetAudience || 'Not specified'}{' '}
+                    ·{' '}
+                    {session.brief.geographicMarketUnknown
+                      ? 'Market marked Unknown'
+                      : session.brief.geographicMarket || 'Not specified'}
+                  </dd>
+                </div>
+                <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4">
+                  <dt className="text-[var(--cf-gold-text)] font-medium mb-1">
+                    Budget, Timeline & Risk Posture
+                  </dt>
+                  <dd className="text-[var(--cf-text)] leading-relaxed">
+                    {session.brief.budgetRange || 'Unknown'} ({session.brief.budgetFlexibility}) · Risk:{' '}
+                    {session.brief.riskTolerance} · Format: {session.brief.collaborationType}
+                    {session.brief.timeRequirements
+                      ? ` · Timeline: ${session.brief.timeRequirements}`
+                      : ''}
+                  </dd>
+                </div>
+                <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4">
+                  <dt className="text-[var(--cf-gold-text)] font-medium mb-1">
+                    Brand Values & Non-Negotiables
+                  </dt>
+                  <dd className="text-[var(--cf-text)] leading-relaxed">
+                    {session.brief.brandValuesAndConstraints || 'None specified'}
+                  </dd>
+                </div>
+              </dl>
+            </ExpandablePanel>
+          </div>
 
-            {evaluation.researchLimitedDisclosure && (
-              <div className="border border-[#8A6D3B] bg-[#1D1912] p-3 text-xs text-[#E4D4B5]">
-                {evaluation.researchLimitedDisclosure}
-              </div>
-            )}
-
-            {/* Subcriterion justifications with claim-level source citations */}
-            <div className="space-y-3 pt-2">
-              {EVALUATION_RUBRIC.map((def) => {
-                const crit = evaluation.criteria.find(
-                  (c) => c.criterionId === def.id
-                );
-                if (!crit) return null;
-                return (
-                  <div
-                    key={def.id}
-                    className="print-break-avoid border border-[#2C2A27] p-4 space-y-2.5 text-xs"
-                  >
-                    <div className="font-medium text-[#E4D4B5]">{def.label}</div>
-                    {crit.subcriteria.map((sub) => {
-                      const citedSources = sub.sourceIds
-                        .map((sid) => evaluation.sources.find((s) => s.id === sid))
-                        .filter((s): s is GroundedSource => Boolean(s));
-                      return (
-                        <div key={sub.subcriterionId} className="pt-1.5 space-y-1 border-t border-[#2C2A27]/50 first:border-t-0">
-                          <div>
-                            <span className="font-medium text-[#F3F0E9]">
-                              {sub.subcriterionLabel} ({sub.rating === null ? 'N/A' : `${sub.rating}/4`} · {sub.evidenceClassification}):{' '}
-                            </span>
-                            <span className="text-[#A09D96]">{sub.explanation}</span>
+          {/* 02. Brand Intelligence */}
+          {session.brandProfile && (
+            <div id="brand-section" className="scroll-mt-6">
+              <ExpandablePanel
+                title="02. Brand Intelligence & Strategic Contradictions"
+                subtitle={`${session.brandProfile.strategicContradictions.length} strategic tensions · Model: ${session.brandProfile.modelUsed}`}
+                open={isSectionOpen('brand')}
+                onOpenChange={(next) => setSectionOpen('brand', next)}
+              >
+                <div className="space-y-4">
+                  <p className="text-sm leading-relaxed text-[var(--cf-text)]">
+                    {session.brandProfile.brandIdentity}
+                  </p>
+                  {session.brandProfile.strategicContradictions.length > 0 && (
+                    <div className="grid gap-3 md:grid-cols-2">
+                      {session.brandProfile.strategicContradictions.map((t) => (
+                        <div
+                          key={t.id}
+                          className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 text-xs space-y-1"
+                        >
+                          <div className="font-medium text-[var(--cf-gold-soft-text)]">
+                            {t.tensionTitle}
                           </div>
-                          {sub.supportingEvidence && (
-                            <div className="text-[11px] text-[#A09D96]">
-                              <span className="text-[#E4D4B5]">Evidence:</span> {sub.supportingEvidence}
-                            </div>
+                          <div className="text-[var(--cf-text-muted)]">
+                            {t.poleA} vs {t.poleB}
+                          </div>
+                          <div className="text-[var(--cf-text)] pt-1">
+                            Opportunity: {t.creativeOpportunity}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </ExpandablePanel>
+            </div>
+          )}
+
+          {/* 03. Ideation Methodology & Portfolio */}
+          <div id="portfolio-section" className="scroll-mt-6">
+            <ExpandablePanel
+              title={`03. Ideation Methodology & Portfolio (${session.concepts.length})`}
+              subtitle={session.selectedTechniques
+                .map((t) => TECHNIQUE_METADATA[t]?.shortLabel || t)
+                .join(' + ')}
+              open={isSectionOpen('portfolio')}
+              onOpenChange={(next) => setSectionOpen('portfolio', next)}
+            >
+              <div className="space-y-4">
+                <p className="text-xs text-[var(--cf-text-secondary)]">
+                  Methodologies applied:{' '}
+                  {session.selectedTechniques
+                    .map((t) => TECHNIQUE_METADATA[t]?.label || t)
+                    .join(', ')}
+                  . {session.techniqueRationale}
+                </p>
+                {session.concepts.length === 0 ? (
+                  <p className="text-xs text-[var(--cf-text-muted)]">
+                    No concepts recorded in this session yet.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[var(--cf-border)] border border-[var(--cf-border)]">
+                    {session.concepts.map((c) => {
+                      const mode = inferConceptIdeationMode(c);
+                      const contribs = countContributionsByActor(c);
+                      return (
+                        <div key={c.id} className="p-4 text-xs space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-medium text-[var(--cf-text)]">
+                              {c.conceptName} ({c.partnerBrand})
+                            </span>
+                            <span className="text-[var(--cf-gold-text)] font-mono">
+                              {IDEATION_MODE_METADATA[mode].shortLabel} · H:{contribs.human}/AI:
+                              {contribs.ai} · {c.riskTier} · {c.collaborationType} ·{' '}
+                              {c.rejected
+                                ? 'Rejected'
+                                : c.id === selectedConcept?.id
+                                  ? 'Featured'
+                                  : 'Active'}
+                            </span>
+                          </div>
+                          <p className="text-[var(--cf-text-secondary)]">{c.description}</p>
+                          {c.creativeMechanismTag && (
+                            <p className="text-[11px] text-[var(--cf-gold-soft-text)]">
+                              Creative Mechanism: {c.creativeMechanismTag}
+                            </p>
                           )}
-                          {citedSources.length > 0 && (
-                            <InlineSourceLinks
-                              sourceIds={sub.sourceIds}
-                              sources={evaluation.sources}
-                            />
+                          {c.partnerReplacementCheck && (
+                            <p className="text-[11px] text-[var(--cf-text-muted)]">
+                              Partner Replacement Check: {c.partnerReplacementCheck.assessmentSummary}
+                            </p>
+                          )}
+                          {c.originalityAssessment && (
+                            <p className="text-[11px] text-[var(--cf-text-muted)]">
+                              Originality &amp; Precedent Check:{' '}
+                              {c.originalityAssessment.searchStatus === 'no-precedent-found'
+                                ? 'No comparable precedent found in the available search results.'
+                                : c.originalityAssessment.searchStatus === 'search-unavailable'
+                                  ? 'Search unavailable; precedent status unverified.'
+                                  : `${c.originalityAssessment.closestComparable} (Differences: ${c.originalityAssessment.meaningfulDifferences})`}
+                            </p>
+                          )}
+                          {c.rejected && c.rejectionReason && (
+                            <p className="text-[var(--cf-danger-text)]">
+                              Rejection note: {c.rejectionReason}
+                            </p>
                           )}
                         </div>
                       );
                     })}
                   </div>
-                );
-              })}
-            </div>
-          </section>
-        )}
+                )}
+              </div>
+            </ExpandablePanel>
+          </div>
 
-        {/* 5. Devil's Advocate & Refinement History */}
-        {evaluation?.devilsAdvocate && (
-          <section id="critique-section" className="print-break-avoid space-y-4 border-t border-[#2C2A27] pt-6 scroll-mt-6">
-            <h3 className="font-serif text-2xl font-medium text-[#F3F0E9]">
-              05. Strategic Devil’s Advocate Critique
-            </h3>
-            <p className="text-xs text-[#A09D96]">
-              {evaluation.devilsAdvocate.disclaimer}
-            </p>
-            {evaluation.devilsAdvocate.researchDisclosure && (
-              <div className="border border-[#8A6D3B] bg-[#1D1912] p-3 text-xs text-[#E4D4B5]">
-                {evaluation.devilsAdvocate.researchDisclosure}
-              </div>
-            )}
-            <div className="grid gap-4 md:grid-cols-2 text-xs">
-              <div className="print-subtle-box border border-[#2C2A27] bg-[#101010] p-4 space-y-1.5">
-                <div className="font-medium text-[#C6A66B]">Case FOR Proceeding</div>
-                {evaluation.devilsAdvocate.strongestArgumentsFor.map((a, i) => (
-                  <p key={i} className="text-[#F3F0E9]">· {a}</p>
-                ))}
-              </div>
-              <div className="print-subtle-box border border-[#2C2A27] bg-[#101010] p-4 space-y-1.5">
-                <div className="font-medium text-[#E07A7A]">Case AGAINST Proceeding</div>
-                {evaluation.devilsAdvocate.strongestArgumentsAgainst.map((a, i) => (
-                  <p key={i} className="text-[#F3F0E9]">· {a}</p>
-                ))}
-              </div>
-            </div>
-            {evaluation.devilsAdvocate.sources.length > 0 && (
-              <div className="space-y-1.5 text-xs">
-                <div className="text-[#C6A66B] font-medium">
-                  Adversarial Research Sources ({evaluation.devilsAdvocate.sources.length})
-                </div>
-                <InlineSourceLinks sources={evaluation.devilsAdvocate.sources} />
-              </div>
-            )}
-          </section>
-        )}
-
-        {versions.length > 1 && (
-          <section className="print-break-avoid space-y-3 border-t border-[#2C2A27] pt-6">
-            <h3 className="font-serif text-2xl font-medium text-[#F3F0E9]">
-              06. Refinement Version History
-            </h3>
-            <div className="space-y-2 text-xs">
-              {versions.map((v) => (
-                <div
-                  key={v.versionNumber}
-                  className="print-subtle-box border border-[#2C2A27] bg-[#101010] p-3.5 space-y-1"
-                >
-                  <div className="font-medium text-[#C6A66B]">
-                    v{v.versionNumber} · {v.concept.conceptName}
-                  </div>
-                  {v.changeSummary && (
-                    <p className="text-[#F3F0E9]">{v.changeSummary}</p>
+          {/* 04. Full Evaluation Rubric, Conditional Feasibility, Validation Plan & Funnel */}
+          {selectedConcept && evaluation && scoreSummary && (
+            <div id="eval-section" className="scroll-mt-6">
+              <ExpandablePanel
+                title="04. Evidence-Based Evaluation & 18-Subcriterion Rubric Dossier"
+                subtitle={`Rubric ${scoreSummary.rubricVersion} · Model: ${evaluation.modelUsed} · ${scoreSummary.ratedSubcriteriaCount}/${scoreSummary.totalSubcriteriaCount} assessed`}
+                open={isSectionOpen('evaluation')}
+                onOpenChange={(next) => setSectionOpen('evaluation', next)}
+              >
+                <div className="space-y-5">
+                  {evaluation.needsReassessment && (
+                    <div className="border border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] p-3 text-xs text-[var(--cf-warn-text)]">
+                      Reassessment Required: Concept specification or user evidence was manually revised after this v{evaluation.versionNumber} evaluation was recorded.
+                    </div>
                   )}
-                  {v.strategicTradeOffs && v.strategicTradeOffs.length > 0 && (
-                    <p className="text-[#A09D96]">
-                      Trade-offs: {v.strategicTradeOffs.join(' · ')}
+
+                  <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 text-xs space-y-2">
+                    <div className="flex flex-wrap justify-between gap-4">
+                      <span className="text-[var(--cf-text-secondary)]">
+                        Rubric {scoreSummary.rubricVersion} · Audit Model:{' '}
+                        <span className="font-mono text-[var(--cf-text)]">
+                          {evaluation.modelUsed}
+                        </span>{' '}
+                        · {scoreSummary.completeWeightCoveragePct.toFixed(0)}% complete weight
+                      </span>
+                      <span className="font-mono font-semibold text-[var(--cf-gold-text)]">
+                        {scoreSummary.overallStatus === 'complete'
+                          ? `Overall Score: ${roundDisplayScore(scoreSummary.overallScore)} / 100`
+                          : `Provisional: Incomplete Assessment (${
+                              scoreSummary.provisionalWeightedIndex !== null
+                                ? `Provisional Index ${roundDisplayScore(scoreSummary.provisionalWeightedIndex)}/100`
+                                : 'N/A'
+                            })`}
+                      </span>
+                    </div>
+                    <p className="text-[var(--cf-text-secondary)]">
+                      Evidence Confidence:{' '}
+                      <strong className="text-[var(--cf-text)]">
+                        {evaluation.confidence.level}
+                      </strong>
+                      : {evaluation.confidence.explanation}
                     </p>
+                  </div>
+
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-[var(--cf-border)] text-[var(--cf-text-muted)]">
+                        <th className="py-2 pr-4">Criterion</th>
+                        <th className="py-2 px-3 text-right">Weight</th>
+                        <th className="py-2 px-3 text-right">Rated</th>
+                        <th className="py-2 pl-3 text-right">Score</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--cf-border)]">
+                      {scoreSummary.criterionResults.map((cr) => (
+                        <tr key={cr.criterionId}>
+                          <td className="py-2.5 pr-4 font-medium text-[var(--cf-text)]">
+                            {cr.criterionLabel}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[var(--cf-text-muted)]">
+                            {cr.normalizedWeight.toFixed(1)}%
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[var(--cf-text-muted)]">
+                            {cr.ratedCount}/3
+                          </td>
+                          <td className="py-2.5 pl-3 text-right font-mono tabular-nums text-[var(--cf-gold-text)]">
+                            {cr.status === 'complete'
+                              ? roundDisplayScore(cr.completeScore)
+                              : cr.status === 'provisional'
+                                ? `Provisional ${roundDisplayScore(cr.provisionalScore)}`
+                                : 'N/A'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+
+                  {evaluation.researchLimitedDisclosure && (
+                    <div className="border border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] p-3 text-xs text-[var(--cf-warn-text)]">
+                      {evaluation.researchLimitedDisclosure}
+                    </div>
+                  )}
+
+                  {evaluation.conditionalFeasibility && (
+                    <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-2 text-xs">
+                      <div className="font-semibold text-[var(--cf-gold-text)]">
+                        Conditional Feasibility Assessment
+                      </div>
+                      <p className="text-[var(--cf-text)]">
+                        {evaluation.conditionalFeasibility.verifiedVsProposedCapabilities}
+                      </p>
+                      <p className="text-[var(--cf-text-secondary)]">
+                        {evaluation.conditionalFeasibility.budgetFitNote}
+                      </p>
+                    </div>
+                  )}
+
+                  {evaluation.strategicValidationPlan && (
+                    <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-2 text-xs">
+                      <div className="font-semibold text-[var(--cf-gold-text)]">
+                        Strategic Validation Plan & Success Thresholds
+                      </div>
+                      <ul className="space-y-1.5 text-[var(--cf-text-secondary)]">
+                        {evaluation.strategicValidationPlan.lowCostValidationTests.map(
+                          (t, idx) => (
+                            <li key={idx}>
+                              <strong className="text-[var(--cf-text)]">{t.assumption}:</strong>{' '}
+                              {t.testMethod} (Signal: {t.expectedSignal})
+                            </li>
+                          )
+                        )}
+                      </ul>
+                      <p className="text-[11px] text-[var(--cf-text-muted)]">
+                        {evaluation.strategicValidationPlan.successThresholdNote}
+                      </p>
+                    </div>
+                  )}
+
+                  {evaluation.businessOutcomeFramework && (
+                    <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-2 text-xs">
+                      <div className="font-semibold text-[var(--cf-gold-text)]">
+                        7-Stage Engagement & Business Outcome Framework
+                      </div>
+                      <p className="text-[11px] text-[var(--cf-text-muted)]">
+                        {evaluation.businessOutcomeFramework.funnelDisciplineNote}
+                      </p>
+                      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 text-[11px]">
+                        <div>
+                          <strong className="text-[var(--cf-text)]">1. Awareness:</strong>{' '}
+                          {evaluation.businessOutcomeFramework.awarenessMetrics.join('; ')}
+                        </div>
+                        <div>
+                          <strong className="text-[var(--cf-text)]">2. Participation:</strong>{' '}
+                          {evaluation.businessOutcomeFramework.participationMetrics.join('; ')}
+                        </div>
+                        <div>
+                          <strong className="text-[var(--cf-text)]">3. Product Trial:</strong>{' '}
+                          {evaluation.businessOutcomeFramework.productTrialMetrics.join('; ')}
+                        </div>
+                        <div>
+                          <strong className="text-[var(--cf-text)]">4. Engagement:</strong>{' '}
+                          {evaluation.businessOutcomeFramework.engagementMetrics.join('; ')}
+                        </div>
+                        <div>
+                          <strong className="text-[var(--cf-text)]">5. Store Visits:</strong>{' '}
+                          {evaluation.businessOutcomeFramework.storeVisitMetrics.join('; ')}
+                        </div>
+                        <div>
+                          <strong className="text-[var(--cf-text)]">6. Purchase Conversion:</strong>{' '}
+                          {evaluation.businessOutcomeFramework.purchaseConversionMetrics.join('; ')}
+                        </div>
+                        <div>
+                          <strong className="text-[var(--cf-text)]">7. Repeat Purchase:</strong>{' '}
+                          {evaluation.businessOutcomeFramework.repeatPurchaseMetrics.join('; ')}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Full 18-Subcriterion Rubric Breakdown */}
+                  <div className="space-y-3 pt-1">
+                    {EVALUATION_RUBRIC.map((def) => {
+                      const crit = evaluation.criteria.find(
+                        (c) => c.criterionId === def.id
+                      );
+                      if (!crit) return null;
+                      return (
+                        <div
+                          key={def.id}
+                          className="print-break-avoid border border-[var(--cf-border)] p-4 space-y-2.5 text-xs"
+                        >
+                          <div className="font-medium text-[var(--cf-gold-soft-text)]">
+                            {def.label}
+                          </div>
+                          {crit.subcriteria.map((sub) => {
+                            const citedSources = sub.sourceIds
+                              .map((sid) => evaluation.sources.find((s) => s.id === sid))
+                              .filter((s): s is GroundedSource => Boolean(s));
+                            return (
+                              <div
+                                key={sub.subcriterionId}
+                                className="pt-1.5 space-y-1 border-t border-[var(--cf-border)]/60 first:border-t-0"
+                              >
+                                <div>
+                                  <span className="font-medium text-[var(--cf-text)]">
+                                    {sub.subcriterionLabel} (
+                                    {sub.rating === null ? 'N/A' : `${sub.rating}/4`} ·{' '}
+                                    {sub.evidenceClassification}):{' '}
+                                  </span>
+                                  <span className="text-[var(--cf-text-secondary)]">
+                                    {sub.explanation}
+                                  </span>
+                                </div>
+                                {sub.supportingEvidence && (
+                                  <div className="text-[11px] text-[var(--cf-text-muted)]">
+                                    <span className="text-[var(--cf-gold-soft-text)]">
+                                      Evidence:
+                                    </span>{' '}
+                                    {sub.supportingEvidence}
+                                  </div>
+                                )}
+                                {sub.evidenceQuality && (
+                                  <div className="text-[11px] text-[var(--cf-text-muted)]">
+                                    <span className="text-[var(--cf-gold-text)] font-medium">
+                                      Evidence Quality ({sub.evidenceQuality.overallStrength}
+                                      {sub.evidenceQuality.highScoreCappedByEvidence
+                                        ? ', high score capped'
+                                        : ''}
+                                      ):
+                                    </span>{' '}
+                                    {sub.evidenceQuality.summary}
+                                  </div>
+                                )}
+                                {citedSources.length > 0 && (
+                                  <InlineSourceLinks
+                                    sourceIds={sub.sourceIds}
+                                    sources={evaluation.sources}
+                                  />
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </ExpandablePanel>
+            </div>
+          )}
+
+          {/* 05. Devil's Advocate */}
+          {evaluation?.devilsAdvocate && (
+            <div id="critique-section" className="scroll-mt-6">
+              <ExpandablePanel
+                title="05. Strategic Devil's Advocate Critique"
+                subtitle={`Model: ${evaluation.devilsAdvocate.modelUsed} · ${evaluation.devilsAdvocate.sources.length} adversarial sources`}
+                open={isSectionOpen('critique')}
+                onOpenChange={(next) => setSectionOpen('critique', next)}
+              >
+                <div className="space-y-4">
+                  <p className="text-xs text-[var(--cf-text-secondary)]">
+                    {evaluation.devilsAdvocate.disclaimer}
+                  </p>
+                  {evaluation.devilsAdvocate.researchDisclosure && (
+                    <div className="border border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] p-3 text-xs text-[var(--cf-warn-text)]">
+                      {evaluation.devilsAdvocate.researchDisclosure}
+                    </div>
+                  )}
+                  <div className="grid gap-4 md:grid-cols-2 text-xs">
+                    <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-1.5">
+                      <div className="font-semibold text-[var(--cf-gold-text)]">
+                        Case FOR Proceeding
+                      </div>
+                      {evaluation.devilsAdvocate.strongestArgumentsFor.map((a, i) => (
+                        <p key={i} className="text-[var(--cf-text)]">
+                          · {a}
+                        </p>
+                      ))}
+                    </div>
+                    <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-1.5">
+                      <div className="font-semibold text-[var(--cf-danger-text)]">
+                        Case AGAINST Proceeding
+                      </div>
+                      {evaluation.devilsAdvocate.strongestArgumentsAgainst.map((a, i) => (
+                        <p key={i} className="text-[var(--cf-text)]">
+                          · {a}
+                        </p>
+                      ))}
+                    </div>
+                  </div>
+                  {evaluation.devilsAdvocate.sources.length > 0 && (
+                    <div className="space-y-1.5 text-xs">
+                      <div className="text-[var(--cf-gold-text)] font-medium">
+                        Adversarial Research Sources ({evaluation.devilsAdvocate.sources.length})
+                      </div>
+                      <InlineSourceLinks sources={evaluation.devilsAdvocate.sources} />
+                    </div>
                   )}
                 </div>
-              ))}
+              </ExpandablePanel>
             </div>
-          </section>
-        )}
+          )}
 
-        {/* 7. Partial Prototype & GEO */}
-        {prototype && (
-          <section id="proto-section" className="print-break-avoid space-y-4 border-t border-[#2C2A27] pt-6 scroll-mt-6">
-            <h3 className="font-serif text-2xl font-medium text-[#F3F0E9]">
-              07. Partial Prototype & Hypothetical GEO Plan
-            </h3>
-            <p className="text-sm text-[#E4D4B5]">{prototype.valueProposition}</p>
-            <p className="text-xs leading-relaxed text-[#A09D96]">
-              {prototype.offeringDescription}
-            </p>
-            <div className="grid gap-3 sm:grid-cols-2 text-xs">
-              <div className="print-subtle-box border border-[#2C2A27] bg-[#101010] p-4 space-y-1">
-                <div className="font-medium text-[#C6A66B]">
-                  Hypothetical GEO Discovery Queries
+          {/* 06. Refinement Version History */}
+          {versions.length > 1 && (
+            <div id="versions-section" className="scroll-mt-6">
+              <ExpandablePanel
+                title={`06. Refinement Version History & Audit Metadata (${versions.length} versions)`}
+                subtitle={`Latest v${versions[versions.length - 1]?.versionNumber} · Scope & trade-off audit`}
+                open={isSectionOpen('versions')}
+                onOpenChange={(next) => setSectionOpen('versions', next)}
+              >
+                <div className="space-y-2.5 text-xs">
+                  {versions.map((v) => (
+                    <div
+                      key={v.versionNumber}
+                      className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-3.5 space-y-1"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-medium text-[var(--cf-gold-text)]">
+                          v{v.versionNumber} · {v.concept.conceptName}
+                        </span>
+                        <span className="font-mono text-[11px] text-[var(--cf-text-muted)]">
+                          {v.refinementMethod ? `${v.refinementMethod}` : v.editType || 'snapshot'}
+                          {v.refinementScope ? ` · ${v.refinementScope}` : ''} ·{' '}
+                          {new Date(v.timestamp).toLocaleString()}
+                        </span>
+                      </div>
+                      {v.changeSummary && (
+                        <p className="text-[var(--cf-text)]">{v.changeSummary}</p>
+                      )}
+                      {v.strategicTradeOffs && v.strategicTradeOffs.length > 0 && (
+                        <p className="text-[var(--cf-text-secondary)]">
+                          Trade-offs: {v.strategicTradeOffs.join(' · ')}
+                        </p>
+                      )}
+                    </div>
+                  ))}
                 </div>
-                {prototype.geoOpportunities.consumerDiscoveryQueries.map((q, i) => (
-                  <p key={i} className="text-[#F3F0E9]">“{q}”</p>
-                ))}
-              </div>
-              <div className="print-subtle-box border border-[#2C2A27] bg-[#101010] p-4 space-y-1">
-                <div className="font-medium text-[#C6A66B]">
-                  Recommended Validation Methods
-                </div>
-                {prototype.recommendedValidationMethods.map((m, i) => (
-                  <p key={i} className="text-[#A09D96]">· {m}</p>
-                ))}
-              </div>
+              </ExpandablePanel>
             </div>
-            <p className="text-[11px] text-[#A09D96]">
-              {prototype.geoOpportunities.disclaimer}
-            </p>
-          </section>
-        )}
+          )}
 
-        {/* 8. Sources Bibliography & Limitations (Separated Provenance) */}
-        <section id="sources-section" className="print-break-avoid space-y-5 border-t border-[#2C2A27] pt-6 scroll-mt-6">
-          <h3 className="font-serif text-2xl font-medium text-[#F3F0E9]">
-            08. Provenance-Separated Sources & Methodology Limitations
-          </h3>
+          {/* 07. Partial Prototype & GEO */}
+          {prototype && (
+            <div id="proto-section" className="scroll-mt-6">
+              <ExpandablePanel
+                title="07. Service Blueprint, Implementation Roadmap & Hypothetical GEO Plan"
+                subtitle={`Model: ${prototype.modelUsed} · ${prototype.implementationRoadmap.length} roadmap phases`}
+                open={isSectionOpen('prototype')}
+                onOpenChange={(next) => setSectionOpen('prototype', next)}
+              >
+                <div className="space-y-4">
+                  <p className="text-sm font-medium text-[var(--cf-gold-soft-text)]">
+                    {prototype.valueProposition}
+                  </p>
+                  <p className="text-xs leading-relaxed text-[var(--cf-text-secondary)]">
+                    {prototype.offeringDescription}
+                  </p>
+                  <div className="grid gap-3 sm:grid-cols-2 text-xs">
+                    <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-1">
+                      <div className="font-medium text-[var(--cf-gold-text)]">
+                        Hypothetical GEO Discovery Queries
+                      </div>
+                      {prototype.geoOpportunities.consumerDiscoveryQueries.map((q, i) => (
+                        <p key={i} className="text-[var(--cf-text)]">
+                          “{q}”
+                        </p>
+                      ))}
+                    </div>
+                    <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-1">
+                      <div className="font-medium text-[var(--cf-gold-text)]">
+                        Recommended Validation Methods
+                      </div>
+                      {prototype.recommendedValidationMethods.map((m, i) => (
+                        <p key={i} className="text-[var(--cf-text-secondary)]">
+                          · {m}
+                        </p>
+                      ))}
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-[var(--cf-text-muted)]">
+                    {prototype.geoOpportunities.disclaimer}
+                  </p>
+                </div>
+              </ExpandablePanel>
+            </div>
+          )}
 
-          <div className="space-y-2">
-            <h4 className="text-xs uppercase tracking-wider text-[#E4D4B5]">
-              A. User-Provided Research, Source URLs & Strategic Insights ({allUserEvidence.length})
-            </h4>
-            {allUserEvidence.length === 0 ? (
-              <p className="text-xs text-[#A09D96]">
-                No user-supplied research or source URLs attached.
-              </p>
-            ) : (
-              <ol className="space-y-1.5 text-xs">
-                {allUserEvidence.map((entry, i) => (
-                  <li key={entry.item.id} className="text-[#A09D96]">
-                    <span className="font-mono text-[#E4D4B5] mr-1.5">{i + 1}.</span>
-                    <span className="text-[#F3F0E9] font-medium">
-                      [{entry.scope} · {entry.item.insightType}] {entry.item.title}:
-                    </span>{' '}
-                    {entry.item.summary}
-                    {entry.item.url && (
-                      <a
-                        href={entry.item.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="ml-1.5 text-[#C6A66B] underline underline-offset-2"
-                      >
-                        {entry.item.url}
-                      </a>
-                    )}
-                  </li>
-                ))}
-              </ol>
-            )}
-          </div>
+          {/* 08. Stage-Grouped Sources Bibliography & Limitations */}
+          <div id="sources-section" className="scroll-mt-6">
+            <ExpandablePanel
+              title={`08. Provenance-Separated Sources by Stage (${allSources.length}) & Methodology Limitations`}
+              subtitle={`${sourcesByStage.length} research stages · ${allUserEvidence.length} user-supplied evidence items`}
+              open={isSectionOpen('sources')}
+              onOpenChange={(next) => setSectionOpen('sources', next)}
+            >
+              <div className="space-y-5">
+                <div className="space-y-2">
+                  <h4 className="text-xs uppercase tracking-wider text-[var(--cf-gold-soft-text)] font-semibold">
+                    A. User-Provided Research, Source URLs & Strategic Insights ({allUserEvidence.length})
+                  </h4>
+                  {allUserEvidence.length === 0 ? (
+                    <p className="text-xs text-[var(--cf-text-muted)]">
+                      No user-supplied research or source URLs attached.
+                    </p>
+                  ) : (
+                    <ol className="space-y-1.5 text-xs">
+                      {allUserEvidence.map((entry, i) => (
+                        <li key={entry.item.id} className="text-[var(--cf-text-secondary)]">
+                          <span className="font-mono text-[var(--cf-gold-soft-text)] mr-1.5">
+                            {i + 1}.
+                          </span>
+                          <span className="text-[var(--cf-text)] font-medium">
+                            [{entry.scope} · {entry.item.insightType}] {entry.item.title}:
+                          </span>{' '}
+                          {entry.item.summary}
+                          {entry.item.url && (
+                            <a
+                              href={entry.item.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="ml-1.5 text-[var(--cf-gold-text)] underline underline-offset-2"
+                            >
+                              {entry.item.url}
+                            </a>
+                          )}
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </div>
 
-          <div className="space-y-2">
-            <h4 className="text-xs uppercase tracking-wider text-[#C6A66B]">
-              B. Independently Researched Grounding Sources — Google Search ({allSources.length})
-            </h4>
-            {allSources.length === 0 ? (
-              <p className="text-xs text-[#A09D96]">
-                No external web grounding URLs recorded in this session.
-              </p>
-            ) : (
-              <SourceCardList sources={allSources} />
-            )}
+                <div className="space-y-4">
+                  <h4 className="text-xs uppercase tracking-wider text-[var(--cf-gold-text)] font-semibold">
+                    B. Independently Researched Grounding Sources by Stage ({allSources.length} unique)
+                  </h4>
+                  {sourcesByStage.length === 0 ? (
+                    <p className="text-xs text-[var(--cf-text-muted)]">
+                      No external web grounding URLs recorded in this session.
+                    </p>
+                  ) : (
+                    <div className="space-y-4">
+                      {sourcesByStage.map((group) => (
+                        <div key={group.stage} className="space-y-2">
+                          <div className="text-xs font-semibold text-[var(--cf-text)] border-b border-[var(--cf-border)] pb-1">
+                            {group.stage} Stage ({group.sources.length})
+                          </div>
+                          <SourceCardList sources={group.sources} />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 text-xs text-[var(--cf-text-secondary)] space-y-1">
+                  <p>
+                    <strong className="text-[var(--cf-text)]">Methodology Limitations:</strong>{' '}
+                    All collaboration concepts in this dossier are hypothetical strategic
+                    proposals generated or assisted by AI. Criterion weights (25/20/20/15/10/10
+                    default) are configurable design parameters, not empirically calibrated
+                    predictors of market return. GEO opportunities are unmeasured hypotheses
+                    requiring post-launch generative search auditing.
+                  </p>
+                </div>
+              </div>
+            </ExpandablePanel>
           </div>
-          <div className="print-subtle-box border border-[#2C2A27] bg-[#101010] p-4 text-xs text-[#A09D96] space-y-1">
-            <p>
-              <strong className="text-[#F3F0E9]">Methodology Limitations:</strong>{' '}
-              All collaboration concepts in this dossier are hypothetical strategic
-              proposals generated or assisted by AI. Criterion weights (25/20/20/15/10/10
-              default) are configurable design parameters, not empirically calibrated
-              predictors of market return. GEO opportunities are unmeasured hypotheses
-              requiring post-launch generative search auditing.
-            </p>
-          </div>
-        </section>
+        </div>
       </article>
 
       <div className="no-print">
@@ -802,7 +1307,7 @@ export function StrategyReportModule({
               ? { label: 'Open Experiment Lab', onClick: onOpenExperimentLab }
               : undefined
           }
-          helperText="Dossier exports preserve provenance between user-provided evidence and Google Search grounding."
+          helperText="Dossier exports preserve provenance between user-provided evidence and stage-grouped Google Search grounding."
         />
       </div>
     </div>

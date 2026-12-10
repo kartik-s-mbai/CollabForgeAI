@@ -56,28 +56,30 @@ export function WorkflowStageHeader({
   rightControls,
 }: WorkflowStageHeaderProps) {
   return (
-    <header className="flex flex-wrap items-end justify-between gap-4 border-b border-[#2C2A27] pb-4">
-      <div className="space-y-1.5 max-w-2xl">
-        <span className="text-[11px] uppercase tracking-[0.18em] text-[#C6A66B]">
+    <header className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--cf-border)] pb-4">
+      <div className="space-y-1.5 max-w-2xl min-w-0">
+        <span className="text-[11px] uppercase tracking-[0.18em] text-[var(--cf-gold-text)] font-medium">
           {stageLabel}
         </span>
         <h1
           style={{ textWrap: 'balance' }}
-          className="font-serif text-3xl sm:text-4xl font-medium leading-tight text-[#F3F0E9]"
+          className="font-serif text-3xl sm:text-4xl font-medium leading-tight text-[var(--cf-text)]"
         >
           {title}
         </h1>
-        <p className="text-xs sm:text-sm leading-relaxed text-[#A09D96]">{description}</p>
+        <p className="text-xs sm:text-sm leading-relaxed text-[var(--cf-text-secondary)]">
+          {description}
+        </p>
         {nextActionHint && (
-          <p className="text-xs text-[#E4D4B5]">
-            <span className="text-[#C6A66B] font-medium">Next:</span>{' '}
+          <p className="text-xs text-[var(--cf-text)]">
+            <span className="text-[var(--cf-gold-text)] font-semibold">Next:</span>{' '}
             {nextActionHint}
           </p>
         )}
       </div>
 
       {rightControls && (
-        <div className="flex flex-wrap items-center gap-2 shrink-0">{rightControls}</div>
+        <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">{rightControls}</div>
       )}
     </header>
   );
@@ -94,42 +96,91 @@ export function BriefContextStrip({
   onEditBrief,
   extraRight,
 }: BriefContextStripProps) {
+  const [showSnapshot, setShowSnapshot] = useState(false);
+
   if (!brief.primaryBrand && !brief.businessObjective) return null;
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2C2A27]/70 pb-3 text-xs text-[#A09D96]">
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
-        <span className="text-[#C6A66B] font-medium whitespace-nowrap">
-          {brief.primaryBrand || 'Unspecified Brand'}
-        </span>
-        {brief.businessObjective && (
-          <>
-            <span aria-hidden="true" className="text-[#2C2A27]">
-              ·
-            </span>
-            <span className="truncate max-w-2xl">{brief.businessObjective}</span>
-          </>
-        )}
-        <span aria-hidden="true" className="text-[#2C2A27]">
-          ·
-        </span>
-        <span className="text-[#E4D4B5] capitalize whitespace-nowrap">
-          {brief.riskTolerance} risk
-        </span>
-      </div>
+    <div className="border-b border-[var(--cf-border)] pb-3 space-y-2.5 text-xs text-[var(--cf-text-secondary)]">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
+          <span className="text-[var(--cf-gold-text)] font-semibold whitespace-nowrap">
+            {brief.primaryBrand || 'Unspecified Brand'}
+          </span>
+          {brief.businessObjective && (
+            <>
+              <span aria-hidden="true" className="text-[var(--cf-border)]">
+                ·
+              </span>
+              <span className="truncate max-w-xl text-[var(--cf-text)]">
+                {brief.businessObjective}
+              </span>
+            </>
+          )}
+          <span aria-hidden="true" className="text-[var(--cf-border)]">
+            ·
+          </span>
+          <span className="text-[var(--cf-gold-soft-text)] capitalize whitespace-nowrap">
+            {brief.riskTolerance} risk
+          </span>
+          {brief.timeRequirements && (
+            <>
+              <span aria-hidden="true" className="text-[var(--cf-border)] hidden sm:inline">
+                ·
+              </span>
+              <span className="text-[var(--cf-text-muted)] hidden sm:inline whitespace-nowrap">
+                Timeline: {brief.timeRequirements}
+              </span>
+            </>
+          )}
+        </div>
 
-      <div className="flex items-center gap-3 shrink-0">
-        {extraRight}
-        {onEditBrief && (
+        <div className="flex items-center gap-3 shrink-0">
+          {extraRight}
           <button
             type="button"
-            onClick={onEditBrief}
-            className="text-xs text-[#A09D96] hover:text-[#E4D4B5] underline underline-offset-4 transition-colors whitespace-nowrap"
+            onClick={() => setShowSnapshot((v) => !v)}
+            aria-expanded={showSnapshot}
+            className="text-xs text-[var(--cf-text-secondary)] hover:text-[var(--cf-gold-text)] underline underline-offset-4 transition-colors whitespace-nowrap"
           >
-            Edit Brief
+            {showSnapshot ? 'Hide Brief Snapshot' : 'Brief Snapshot'}
           </button>
-        )}
+          {onEditBrief && (
+            <button
+              type="button"
+              onClick={onEditBrief}
+              className="text-xs text-[var(--cf-text-secondary)] hover:text-[var(--cf-gold-text)] underline underline-offset-4 transition-colors whitespace-nowrap"
+            >
+              Edit Brief
+            </button>
+          )}
+        </div>
       </div>
+
+      {showSnapshot && (
+        <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-3.5 grid gap-3 sm:grid-cols-3 text-[11px]">
+          <div>
+            <span className="text-[var(--cf-text-muted)] block">Target Audience</span>
+            <span className="text-[var(--cf-text)]">
+              {brief.targetAudienceUnknown ? 'Unknown (researching)' : brief.targetAudience || 'Not specified'}
+            </span>
+          </div>
+          <div>
+            <span className="text-[var(--cf-text-muted)] block">Market & Budget</span>
+            <span className="text-[var(--cf-text)]">
+              {brief.geographicMarketUnknown ? 'Open geography' : brief.geographicMarket || 'Not specified'} ·{' '}
+              {brief.budgetRange || 'Budget unknown'} ({brief.budgetFlexibility})
+            </span>
+          </div>
+          <div>
+            <span className="text-[var(--cf-text-muted)] block">Timeline & Constraints</span>
+            <span className="text-[var(--cf-text)]">
+              {brief.timeRequirements || 'Flexible timeline'}
+              {brief.brandValuesAndConstraints ? ` · ${brief.brandValuesAndConstraints}` : ''}
+            </span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -159,21 +210,21 @@ export function WorkflowFooterNav({
   return (
     <nav
       aria-label="Stage navigation"
-      className="no-print border-t border-[#2C2A27] pt-5 flex flex-wrap items-center justify-between gap-4"
+      className="no-print border-t border-[var(--cf-border)] pt-5 flex flex-wrap items-center justify-between gap-4"
     >
       <div className="flex items-center gap-3">
         {onBack && backLabel && (
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-2 border border-[#2C2A27] bg-[#141414] px-3.5 py-2 text-xs text-[#E4D4B5] hover:border-[#C6A66B] transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-2 border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3.5 py-2 text-xs text-[var(--cf-text)] hover:border-[var(--cf-gold)] transition-colors whitespace-nowrap"
           >
-            <ArrowLeft className="h-3.5 w-3.5 text-[#A09D96]" />
+            <ArrowLeft className="h-3.5 w-3.5 text-[var(--cf-text-muted)]" />
             {backLabel}
           </button>
         )}
         {helperText && (
-          <span className="hidden md:inline text-xs text-[#A09D96]">
+          <span className="hidden md:inline text-xs text-[var(--cf-text-muted)]">
             {helperText}
           </span>
         )}
@@ -184,7 +235,7 @@ export function WorkflowFooterNav({
           <button
             type="button"
             onClick={secondaryAction.onClick}
-            className="border border-[#2C2A27] bg-[#141414] px-3.5 py-2 text-xs text-[#E4D4B5] hover:border-[#C6A66B] transition-colors whitespace-nowrap"
+            className="border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3.5 py-2 text-xs text-[var(--cf-text)] hover:border-[var(--cf-gold)] transition-colors whitespace-nowrap"
           >
             {secondaryAction.label}
           </button>
@@ -194,7 +245,7 @@ export function WorkflowFooterNav({
             type="button"
             onClick={onContinue}
             disabled={continueDisabled}
-            className="inline-flex items-center gap-2 bg-[#C6A66B] px-5 py-2 text-xs font-semibold uppercase tracking-wider text-[#101010] hover:bg-[#E4D4B5] disabled:opacity-40 transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-2 bg-[var(--cf-gold)] px-5 py-2 text-xs font-semibold uppercase tracking-wider text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)] disabled:opacity-40 transition-colors whitespace-nowrap"
           >
             {continueLabel}
             <ArrowRight className="h-3.5 w-3.5" />
@@ -237,30 +288,38 @@ export function ExpandablePanel({
   };
 
   return (
-    <div className="border border-[#2C2A27] bg-[#161616]">
+    <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)]">
       <button
         type="button"
         aria-expanded={open}
         onClick={handleToggle}
-        className="w-full px-4 py-3 flex items-center justify-between gap-4 text-left hover:bg-[#1E1D1B] transition-colors"
+        className="w-full px-4 py-3 flex flex-wrap sm:flex-nowrap items-start sm:items-center justify-between gap-x-4 gap-y-1.5 text-left hover:bg-[var(--cf-surface-subtle)] transition-colors"
       >
-        <div className="min-w-0">
-          <div className="text-xs font-medium text-[#E4D4B5]">{title}</div>
+        <div className="min-w-0 flex-1">
+          <div className="text-xs font-semibold text-[var(--cf-text)] leading-snug">
+            {title}
+          </div>
           {subtitle && (
-            <div className="text-[11px] text-[#A09D96] mt-0.5 truncate">{subtitle}</div>
+            <div className="text-[11px] text-[var(--cf-text-muted)] mt-0.5 leading-snug break-words">
+              {subtitle}
+            </div>
           )}
         </div>
-        <div className="flex items-center gap-3 shrink-0">
-          {rightSummary}
+        <div className="flex items-center justify-end gap-2.5 shrink-0 sm:max-w-[48%] ml-auto">
+          {rightSummary && (
+            <div className="flex flex-wrap items-center justify-end gap-1.5 text-right">
+              {rightSummary}
+            </div>
+          )}
           {open ? (
-            <ChevronUp className="h-4 w-4 text-[#A09D96]" />
+            <ChevronUp className="h-4 w-4 shrink-0 text-[var(--cf-text-muted)]" />
           ) : (
-            <ChevronDown className="h-4 w-4 text-[#A09D96]" />
+            <ChevronDown className="h-4 w-4 shrink-0 text-[var(--cf-text-muted)]" />
           )}
         </div>
       </button>
       {open && (
-        <div className="border-t border-[#2C2A27] p-4 sm:p-5">{children}</div>
+        <div className="border-t border-[var(--cf-border)] p-4 sm:p-5">{children}</div>
       )}
     </div>
   );
@@ -274,7 +333,11 @@ interface ContextualHintProps {
 export function ContextualHint({ label, detail }: ContextualHintProps) {
   const [open, setOpen] = useState(false);
   return (
-    <span className="relative inline-flex items-center">
+    <span
+      className="relative inline-flex items-center"
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+    >
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
@@ -282,14 +345,14 @@ export function ContextualHint({ label, detail }: ContextualHintProps) {
         aria-label={label}
         aria-expanded={open}
         title={detail}
-        className="inline-flex items-center justify-center p-0.5 text-[#A09D96] hover:text-[#C6A66B] transition-colors"
+        className="inline-flex items-center justify-center p-0.5 text-[var(--cf-text-muted)] hover:text-[var(--cf-gold-text)] transition-colors"
       >
         <HelpCircle className="h-3.5 w-3.5" />
       </button>
       {open && (
         <span
           role="tooltip"
-          className="absolute left-0 top-full z-30 mt-1.5 w-64 border border-[#C6A66B]/60 bg-[#101010] p-3 text-[11px] leading-relaxed text-[#E4D4B5] shadow-lg"
+          className="absolute left-0 top-full z-40 mt-1.5 w-72 border border-[var(--cf-gold)]/70 bg-[var(--cf-surface)] p-3 text-[11px] leading-relaxed text-[var(--cf-text)] shadow-lg"
         >
           {detail}
         </span>

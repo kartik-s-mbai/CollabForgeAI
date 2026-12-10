@@ -9,9 +9,11 @@ import {
   FlaskConical,
   GitBranch,
   Home,
+  Info,
   Layers,
   Lock,
   Menu,
+  PlayCircle,
   RotateCcw,
   Scale,
   Sparkles,
@@ -19,7 +21,9 @@ import {
   X,
 } from 'lucide-react';
 import type { ModuleId, SessionState } from '../core/types';
+import { PLATFORM_VERSION } from '../core/version';
 import { BrandLogo } from './BrandLogo';
+import { ThemeToggle } from './ThemeToggle';
 
 export interface ModuleNavItem {
   id: ModuleId;
@@ -37,6 +41,8 @@ interface WorkspaceShellProps {
   onSelectModule: (id: ModuleId) => void;
   onGoHome: () => void;
   onLoadSampleBrief: () => void;
+  onLoadDemoSession: () => void;
+  onExitDemoKeepBrief: () => void;
   onExportSessionJson: () => void;
   onImportSessionJson: (raw: string) => void;
   onResetSession: () => void;
@@ -51,6 +57,8 @@ export function WorkspaceShell({
   onSelectModule,
   onGoHome,
   onLoadSampleBrief,
+  onLoadDemoSession,
+  onExitDemoKeepBrief,
   onExportSessionJson,
   onImportSessionJson,
   onResetSession,
@@ -223,27 +231,27 @@ export function WorkspaceShell({
         aria-label={item.fullTitle}
         className={`w-full flex items-center justify-between gap-2 px-3 py-2 min-h-[38px] text-left text-sm transition-colors duration-150 ${
           isActive
-            ? 'bg-[#1D1C19] text-[#F3F0E9] border border-[#C6A66B]/60'
-            : 'text-[#A09D96] hover:bg-[#1B1B1B]/70 hover:text-[#F3F0E9] border border-transparent'
+            ? 'bg-[var(--cf-surface)] text-[var(--cf-text)] border border-[var(--cf-gold)] shadow-xs font-medium'
+            : 'text-[var(--cf-text-secondary)] hover:bg-[var(--cf-surface)]/70 hover:text-[var(--cf-text)] border border-transparent'
         }`}
       >
         <span className="flex items-center gap-2.5 min-w-0">
           <Icon
             className={`h-4 w-4 shrink-0 ${
-              isActive ? 'text-[#C6A66B]' : 'text-[#A09D96]'
+              isActive ? 'text-[var(--cf-gold-text)]' : 'text-[var(--cf-text-muted)]'
             }`}
           />
-          <span className="truncate font-medium">{item.label}</span>
+          <span className="truncate">{item.label}</span>
         </span>
         <span className="flex items-center gap-1.5 shrink-0">
           {item.countBadge && (
-            <span className="font-mono text-[11px] tabular-nums text-[#E4D4B5]">
+            <span className="font-mono text-[11px] tabular-nums text-[var(--cf-gold-soft-text)]">
               {item.countBadge}
             </span>
           )}
           {item.complete && (
             <Check
-              className="h-3.5 w-3.5 text-[#C6A66B]"
+              className="h-3.5 w-3.5 text-[var(--cf-gold-text)]"
               aria-label="Stage completed"
             />
           )}
@@ -253,9 +261,9 @@ export function WorkspaceShell({
   };
 
   return (
-    <div className="min-h-screen bg-[#101010] text-[#F3F0E9] flex flex-col lg:flex-row">
+    <div className="min-h-screen bg-[var(--cf-bg)] text-[var(--cf-text)] flex flex-col lg:flex-row">
       {/* Compact Responsive Mobile Header */}
-      <header className="no-print lg:hidden border-b border-[#2C2A27] bg-[#101010] px-4 py-2.5 flex items-center justify-between gap-3">
+      <header className="no-print lg:hidden border-b border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-4 py-2.5 flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={onGoHome}
@@ -263,59 +271,65 @@ export function WorkspaceShell({
           aria-label="CollabForgeAI Home"
         >
           <BrandLogo size={22} />
-          <span className="font-serif text-xl font-semibold text-[#F3F0E9] whitespace-nowrap">
+          <span className="font-serif text-xl font-semibold text-[var(--cf-text)] whitespace-nowrap">
             CollabForgeAI
           </span>
         </button>
-        <div className="flex items-center gap-2.5">
-          <span className="text-xs text-[#C6A66B] truncate max-w-[130px]">
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-[var(--cf-gold-text)] font-medium truncate max-w-[100px]">
             {currentItem.label}
           </span>
+          <ThemeToggle compact />
           <button
             type="button"
             onClick={() => setMobileMenuOpen((v) => !v)}
             aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
             aria-expanded={mobileMenuOpen}
-            className="border border-[#2C2A27] p-2 min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-[#F3F0E9] hover:border-[#C6A66B]"
+            className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-2 min-h-[40px] min-w-[40px] inline-flex items-center justify-center text-[var(--cf-text)] hover:border-[var(--cf-gold)]"
           >
             {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
         </div>
       </header>
 
-      {/* Persistent Left-Hand Workspace Sidebar (Always visible on desktop, collapsible on mobile) */}
+      {/* Persistent Left-Hand Workspace Sidebar */}
       <aside
         aria-label="Workspace navigation"
         className={`no-print ${
           mobileMenuOpen ? 'flex' : 'hidden'
-        } lg:flex w-full lg:w-[244px] lg:sticky lg:top-0 lg:h-screen shrink-0 flex-col justify-between border-b lg:border-b-0 lg:border-r border-[#2C2A27] bg-[#141414] overflow-y-auto`}
+        } lg:flex w-full lg:w-[252px] lg:sticky lg:top-0 lg:h-screen shrink-0 flex-col justify-between border-b lg:border-b-0 lg:border-r border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] overflow-y-auto`}
       >
         <div>
           {/* Desktop Brand Mark */}
-          <div className="hidden lg:flex items-center justify-between px-4 py-4 border-b border-[#2C2A27]">
+          <div className="hidden lg:flex items-center justify-between px-4 py-3.5 border-b border-[var(--cf-border)]">
             <button
               type="button"
               onClick={onGoHome}
               className="flex items-center gap-2.5 text-left group min-w-0"
             >
               <BrandLogo size={24} />
-              <span className="font-serif text-xl font-semibold tracking-tight text-[#F3F0E9] group-hover:text-[#E4D4B5] transition-colors whitespace-nowrap">
+              <span className="font-serif text-xl font-semibold tracking-tight text-[var(--cf-text)] group-hover:text-[var(--cf-gold-text)] transition-colors whitespace-nowrap">
                 CollabForgeAI
               </span>
             </button>
+            <span className="font-mono text-[10px] text-[var(--cf-text-muted)]">
+              v{PLATFORM_VERSION}
+            </span>
           </div>
 
           {/* Compact Progress Summary */}
-          <div className="border-b border-[#2C2A27] px-4 py-3 space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] text-[#A09D96]">
-              <span>{session.brief.primaryBrand || 'New Session'}</span>
-              <span className="font-mono tabular-nums text-[#E4D4B5]">
+          <div className="border-b border-[var(--cf-border)] px-4 py-3 space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] text-[var(--cf-text-secondary)]">
+              <span className="truncate font-medium">
+                {session.brief.primaryBrand || 'New Session'}
+              </span>
+              <span className="font-mono tabular-nums text-[var(--cf-gold-soft-text)] shrink-0">
                 {completedStages}/6 Stages
               </span>
             </div>
-            <div className="h-1 w-full bg-[#2C2A27] overflow-hidden">
+            <div className="h-1.5 w-full bg-[var(--cf-border)] overflow-hidden">
               <div
-                className="h-full bg-[#C6A66B] transition-all duration-200"
+                className="h-full bg-[var(--cf-gold)] transition-all duration-200"
                 style={{ width: `${Math.round((completedStages / 6) * 100)}%` }}
               />
             </div>
@@ -330,13 +344,13 @@ export function WorkspaceShell({
                 onGoHome();
               }}
               aria-label="Home"
-              className="w-full flex items-center gap-2.5 px-3 py-2 min-h-[38px] text-left text-sm text-[#A09D96] hover:bg-[#1B1B1B]/70 hover:text-[#F3F0E9] border border-transparent transition-colors"
+              className="w-full flex items-center gap-2.5 px-3 py-2 min-h-[38px] text-left text-sm text-[var(--cf-text-secondary)] hover:bg-[var(--cf-surface)]/70 hover:text-[var(--cf-text)] border border-transparent transition-colors"
             >
-              <Home className="h-4 w-4 shrink-0 text-[#A09D96]" />
+              <Home className="h-4 w-4 shrink-0 text-[var(--cf-text-muted)]" />
               <span>Home</span>
             </button>
 
-            <div className="px-3 pt-2.5 pb-1 text-[10px] uppercase tracking-[0.16em] text-[#A09D96]/80">
+            <div className="px-3 pt-2.5 pb-1 text-[10px] uppercase tracking-[0.16em] text-[var(--cf-text-muted)] font-medium">
               Workflow
             </div>
             {workflowItems.map((item) => renderNavButton(item))}
@@ -345,17 +359,17 @@ export function WorkspaceShell({
           {/* Resources Section */}
           <nav
             aria-label="Workspace resources"
-            className="border-t border-[#2C2A27] p-2.5 space-y-0.5"
+            className="border-t border-[var(--cf-border)] p-2.5 space-y-0.5"
           >
-            <div className="px-3 pt-1 pb-1 text-[10px] uppercase tracking-[0.16em] text-[#A09D96]/80">
+            <div className="px-3 pt-1 pb-1 text-[10px] uppercase tracking-[0.16em] text-[var(--cf-text-muted)] font-medium">
               Resources
             </div>
             {resourceItems.map((item) => renderNavButton(item))}
           </nav>
         </div>
 
-        {/* Compact Session Actions Footer */}
-        <div className="border-t border-[#2C2A27] p-3 space-y-2">
+        {/* Compact Session Actions & Theme Toggle Footer */}
+        <div className="border-t border-[var(--cf-border)] p-3 space-y-2">
           <input
             ref={fileInputRef}
             type="file"
@@ -365,33 +379,50 @@ export function WorkspaceShell({
             aria-label="Import session JSON file"
           />
 
-          <button
-            type="button"
-            onClick={() => {
-              onLoadSampleBrief();
-              setMobileMenuOpen(false);
-            }}
-            className="w-full inline-flex items-center justify-center gap-1.5 border border-[#2C2A27] bg-[#1B1B1B] px-3 py-2 text-xs text-[#E4D4B5] hover:border-[#C6A66B] transition-colors whitespace-nowrap"
-          >
-            <BookOpen className="h-3.5 w-3.5 text-[#C6A66B]" />
-            Load Sample (Aesop)
-          </button>
+          <ThemeToggle className="w-full" />
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                onLoadSampleBrief();
+                setMobileMenuOpen(false);
+              }}
+              className="inline-flex items-center justify-center gap-1 border border-[var(--cf-border)] bg-[var(--cf-surface)] px-2 py-1.5 text-[11px] text-[var(--cf-text)] hover:border-[var(--cf-gold)] transition-colors whitespace-nowrap"
+              title="Load Aesop sample brief into live workflow"
+            >
+              <BookOpen className="h-3 w-3 text-[var(--cf-gold-text)]" />
+              Sample Brief
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onLoadDemoSession();
+                setMobileMenuOpen(false);
+              }}
+              className="inline-flex items-center justify-center gap-1 border border-[var(--cf-gold)]/60 bg-[var(--cf-gold-soft-bg)] px-2 py-1.5 text-[11px] font-medium text-[var(--cf-gold-soft-text)] hover:border-[var(--cf-gold)] transition-colors whitespace-nowrap"
+              title="Load illustrative preloaded demo session"
+            >
+              <PlayCircle className="h-3 w-3 text-[var(--cf-gold-text)]" />
+              Demo Mode
+            </button>
+          </div>
 
           <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
               onClick={onExportSessionJson}
-              className="inline-flex items-center justify-center gap-1 border border-[#2C2A27] bg-[#1B1B1B] px-2 py-1.5 text-[11px] text-[#A09D96] hover:text-[#F3F0E9] hover:border-[#C6A66B] transition-colors whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1 border border-[var(--cf-border)] bg-[var(--cf-surface)] px-2 py-1.5 text-[11px] text-[var(--cf-text-secondary)] hover:text-[var(--cf-text)] hover:border-[var(--cf-gold)] transition-colors whitespace-nowrap"
             >
-              <Download className="h-3 w-3 text-[#C6A66B]" />
+              <Download className="h-3 w-3 text-[var(--cf-gold-text)]" />
               Export
             </button>
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center justify-center gap-1 border border-[#2C2A27] bg-[#1B1B1B] px-2 py-1.5 text-[11px] text-[#A09D96] hover:text-[#F3F0E9] hover:border-[#C6A66B] transition-colors whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1 border border-[var(--cf-border)] bg-[var(--cf-surface)] px-2 py-1.5 text-[11px] text-[var(--cf-text-secondary)] hover:text-[var(--cf-text)] hover:border-[var(--cf-gold)] transition-colors whitespace-nowrap"
             >
-              <Upload className="h-3 w-3 text-[#C6A66B]" />
+              <Upload className="h-3 w-3 text-[var(--cf-gold-text)]" />
               Import
             </button>
           </div>
@@ -400,14 +431,14 @@ export function WorkspaceShell({
             <button
               type="button"
               onClick={() => setConfirmReset(true)}
-              className="w-full inline-flex items-center justify-center gap-1.5 py-1 text-[11px] text-[#A09D96] hover:text-[#F3F0E9] transition-colors whitespace-nowrap"
+              className="w-full inline-flex items-center justify-center gap-1.5 py-1 text-[11px] text-[var(--cf-text-muted)] hover:text-[var(--cf-text)] transition-colors whitespace-nowrap"
             >
               <RotateCcw className="h-3 w-3" />
               Reset Session
             </button>
           ) : (
-            <div className="border border-[#8B3A3A] bg-[#1F1515] p-2 space-y-1.5">
-              <p className="text-[11px] text-[#F3F0E9]">Clear all session data?</p>
+            <div className="border border-[var(--cf-danger-border)] bg-[var(--cf-danger-bg)] p-2 space-y-1.5">
+              <p className="text-[11px] text-[var(--cf-text)]">Clear all session data?</p>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
@@ -416,14 +447,14 @@ export function WorkspaceShell({
                     setConfirmReset(false);
                     setMobileMenuOpen(false);
                   }}
-                  className="flex-1 bg-[#8B3A3A] px-2 py-1 text-[11px] font-medium text-[#F3F0E9]"
+                  className="flex-1 bg-[var(--cf-danger-border)] px-2 py-1 text-[11px] font-medium text-white"
                 >
                   Confirm
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmReset(false)}
-                  className="flex-1 border border-[#2C2A27] px-2 py-1 text-[11px] text-[#A09D96]"
+                  className="flex-1 border border-[var(--cf-border)] bg-[var(--cf-surface)] px-2 py-1 text-[11px] text-[var(--cf-text-secondary)]"
                 >
                   Cancel
                 </button>
@@ -435,24 +466,24 @@ export function WorkspaceShell({
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Minimal Contextual Bar (Zero duplicate navigation buttons) */}
-        <div className="no-print border-b border-[#2C2A27] bg-[#101010] px-6 py-3 flex items-center justify-between gap-4">
+        {/* Minimal Contextual Bar */}
+        <div className="no-print border-b border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-6 py-2.5 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 text-xs min-w-0">
-            <span className="text-[#A09D96] whitespace-nowrap">
+            <span className="text-[var(--cf-text-muted)] whitespace-nowrap">
               {currentItem.section === 'resources' ? 'Resources' : 'Workspace'}
             </span>
-            <span aria-hidden="true" className="text-[#2C2A27]">
+            <span aria-hidden="true" className="text-[var(--cf-border)]">
               /
             </span>
-            <span className="text-[#F3F0E9] font-medium truncate">
+            <span className="text-[var(--cf-text)] font-medium truncate">
               {currentItem.label}
             </span>
             {session.brief.primaryBrand && (
               <>
-                <span aria-hidden="true" className="text-[#2C2A27] hidden sm:inline">
+                <span aria-hidden="true" className="text-[var(--cf-border)] hidden sm:inline">
                   ·
                 </span>
-                <span className="text-[#C6A66B] hidden sm:inline truncate">
+                <span className="text-[var(--cf-gold-text)] font-medium hidden sm:inline truncate">
                   {session.brief.primaryBrand}
                 </span>
               </>
@@ -462,10 +493,10 @@ export function WorkspaceShell({
           <span
             aria-live="polite"
             className={`inline-flex items-center gap-1.5 text-xs whitespace-nowrap transition-colors duration-200 ${
-              justSaved ? 'text-[#E4D4B5]' : 'text-[#A09D96]'
+              justSaved ? 'text-[var(--cf-gold-soft-text)] font-medium' : 'text-[var(--cf-text-muted)]'
             }`}
           >
-            {justSaved && <Check className="h-3.5 w-3.5 text-[#C6A66B]" />}
+            {justSaved && <Check className="h-3.5 w-3.5 text-[var(--cf-gold-text)]" />}
             {justSaved
               ? 'Changes saved'
               : session.lastUpdated
@@ -477,16 +508,53 @@ export function WorkspaceShell({
           </span>
         </div>
 
+        {/* Explicit Saved Demonstration Mode Banner */}
+        {session.isDemoSession && (
+          <div
+            role="status"
+            className="no-print border-b border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] px-6 py-2.5"
+          >
+            <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2 text-[var(--cf-warn-text)]">
+                <Info className="h-4 w-4 shrink-0 text-[var(--cf-gold-text)]" />
+                <span>
+                  <strong className="font-semibold">
+                    {session.demoLabel || 'Saved Demonstration Data: Not Live Web Research'}
+                  </strong>
+                  {' · '}
+                  Preloaded illustrative walkthrough with zero fabricated search URLs or experimental results.
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={onExitDemoKeepBrief}
+                  className="border border-[var(--cf-gold)] bg-[var(--cf-surface)] px-3 py-1 text-[11px] font-medium text-[var(--cf-text)] hover:bg-[var(--cf-gold-soft-bg)] transition-colors whitespace-nowrap"
+                >
+                  Switch to Live AI Mode
+                </button>
+                <button
+                  type="button"
+                  onClick={onResetSession}
+                  className="border border-[var(--cf-border)] bg-[var(--cf-surface)] px-2.5 py-1 text-[11px] text-[var(--cf-text-secondary)] hover:text-[var(--cf-text)] transition-colors whitespace-nowrap"
+                >
+                  Start Blank
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Optional Server-Side Team Access Gate */}
         {teamProtectionEnabled && !teamAuthenticated && (
-          <div className="no-print border-b border-[#C6A66B]/50 bg-[#1B1B1B] px-6 py-3">
+          <div className="no-print border-b border-[var(--cf-gold)]/50 bg-[var(--cf-surface)] px-6 py-3">
             <form
               onSubmit={handleUnlockSubmit}
               className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3"
             >
               <div className="flex items-center gap-2.5">
-                <Lock className="h-4 w-4 text-[#C6A66B] shrink-0" />
-                <p className="text-xs text-[#E4D4B5]">
+                <Lock className="h-4 w-4 text-[var(--cf-gold-text)] shrink-0" />
+                <p className="text-xs text-[var(--cf-text)]">
                   Team passcode required to run live Gemini AI workflows.
                 </p>
               </div>
@@ -497,24 +565,24 @@ export function WorkspaceShell({
                   onChange={(e) => setPasscodeInput(e.target.value)}
                   placeholder="Team passcode"
                   aria-label="Team access passcode"
-                  className="border border-[#2C2A27] bg-[#101010] px-3 py-1.5 text-xs text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
+                  className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-1.5 text-xs text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
                 />
                 <button
                   type="submit"
                   disabled={unlocking || !passcodeInput}
-                  className="bg-[#C6A66B] px-3.5 py-1.5 text-xs font-semibold text-[#101010] disabled:opacity-50 whitespace-nowrap"
+                  className="bg-[var(--cf-gold)] px-3.5 py-1.5 text-xs font-semibold text-[var(--cf-gold-on-bg)] disabled:opacity-50 whitespace-nowrap"
                 >
                   {unlocking ? 'Verifying...' : 'Unlock'}
                 </button>
               </div>
               {passcodeError && (
-                <p className="w-full text-xs text-[#E07A7A]">{passcodeError}</p>
+                <p className="w-full text-xs text-[var(--cf-danger-text)]">{passcodeError}</p>
               )}
             </form>
           </div>
         )}
 
-        <main className="flex-1 px-6 py-6 max-w-6xl w-full mx-auto">
+        <main className="flex-1 px-4 sm:px-6 py-6 max-w-6xl w-full mx-auto min-w-0">
           {children}
         </main>
       </div>

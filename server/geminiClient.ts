@@ -1,6 +1,7 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import type { GroundedSource, ApiErrorPayload } from '../src/core/types.ts';
 import {
+  classifySourceType,
   formatSourceForDisplay,
   isGoogleGroundingRedirectUrl,
   looksLikeHostname,
@@ -403,6 +404,12 @@ export function extractGroundingFromResponse(
         domain: resolvedDomain,
         ...(explicitPublisher ? { publisher: explicitPublisher } : {}),
         ...(publicationDate ? { publicationDate } : {}),
+        sourceCategory: classifySourceType({
+          title: safeTitle,
+          url: sanitized.url,
+          domain: resolvedDomain,
+          publisher: explicitPublisher,
+        }),
       };
       if (typeof retrieved?.text === 'string' && retrieved.text.trim()) {
         sourceSnippets.set(src.id, [retrieved.text.trim().slice(0, 240)]);
@@ -736,12 +743,13 @@ export function wrapUntrustedResearch(
           .map((s) => {
             const display = formatSourceForDisplay(s);
             const metaParts = [
+              display.sourceCategory,
               display.publisherLabel,
               display.publicationDate,
             ].filter(Boolean);
             return `[${s.id}] ${display.displayTitle}${
               metaParts.length > 0 ? ` (${metaParts.join(' · ')})` : ''
-            } — ${s.url}${s.snippet ? `\n    Verified Excerpt: ${s.snippet}` : ''}`;
+            } | ${s.url}${s.snippet ? `\n    Verified Excerpt: ${s.snippet}` : ''}`;
           })
           .join('\n')
       : 'No verified external source URLs were retrieved.';

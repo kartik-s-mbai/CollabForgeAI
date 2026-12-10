@@ -1,12 +1,18 @@
 import { useEffect, useState } from 'react';
 import { SAMPLE_BUSINESS_BRIEF } from './core/sampleBrief';
+import { createSavedDemoSession } from './core/demoSession';
 import { applyManualConceptEdit, normalizeConceptProvenance } from './core/conceptLifecycle';
+import { createBranchedConceptFromPivot } from './core/refinementRules';
+import { RUBRIC_VERSION } from './core/rubric';
 import type {
   CollaborationConcept,
   ConceptEvaluation,
   ConceptVersion,
   ModuleId,
+  RefinementMethod,
+  RefinementScope,
   SessionState,
+  StandardizedExperimentalBrief,
   UserEvidenceItem,
 } from './core/types';
 import {
@@ -34,6 +40,13 @@ import { ExperimentLabModule } from './components/modules/ExperimentLabModule';
 import { MethodologyResourceView } from './components/modules/MethodologyResourceView';
 import { ScoringRubricResourceView } from './components/modules/ScoringRubricResourceView';
 
+interface DeletedConceptSnapshot {
+  concept: CollaborationConcept;
+  evaluation?: ConceptEvaluation;
+  history?: ConceptVersion[];
+  prototype?: SessionState['prototypes'][string];
+}
+
 export default function App() {
   const [session, setSession] = useState<SessionState>(() => {
     const saved = loadSessionFromStorage();
@@ -54,11 +67,17 @@ export default function App() {
   const [teamProtectionEnabled, setTeamProtectionEnabled] = useState(false);
   const [teamAuthenticated, setTeamAuthenticated] = useState(true);
   const [importNotice, setImportNotice] = useState<string | null>(null);
+  const [deletedSnapshot, setDeletedSnapshot] =
+    useState<DeletedConceptSnapshot | null>(null);
 
   useEffect(() => {
     saveSessionToStorage(session);
     setHasSavedSession(
-      Boolean(session.brief.primaryBrand || session.concepts.length > 0 || session.experimentRuns.length > 0)
+      Boolean(
+        session.brief.primaryBrand ||
+          session.concepts.length > 0 ||
+          session.experimentRuns.length > 0
+      )
     );
   }, [session]);
 
@@ -81,14 +100,35 @@ export default function App() {
   };
 
   const handleLoadSampleBrief = () => {
+    setDeletedSnapshot(null);
     updateSession((prev) => ({
       ...prev,
       activeModule: 'brand-intelligence',
       brief: { ...SAMPLE_BUSINESS_BRIEF },
+      activeStandardizedBrief: undefined,
       discoveryQuestions: [],
       brandProfile: null,
+      isDemoSession: false,
+      demoLabel: undefined,
+      demoGeneratedAt: undefined,
     }));
     setInWorkspace(true);
+  };
+
+  const handleLoadDemoSession = () => {
+    setDeletedSnapshot(null);
+    const demo = createSavedDemoSession();
+    setSession(demo);
+    setInWorkspace(true);
+  };
+
+  const handleExitDemoKeepBrief = () => {
+    updateSession((prev) => ({
+      ...prev,
+      isDemoSession: false,
+      demoLabel: undefined,
+      demoGeneratedAt: undefined,
+    }));
   };
 
   const handleExportSessionJson = () => {
@@ -105,6 +145,7 @@ export default function App() {
   const handleImportSessionJson = (rawText: string) => {
     try {
       const imported = validateImportedSession(rawText);
+      setDeletedSnapshot(null);
       setSession(imported);
       setInWorkspace(true);
       setImportNotice('Session imported successfully.');
@@ -117,6 +158,7 @@ export default function App() {
   };
 
   const handleResetSession = () => {
+    setDeletedSnapshot(null);
     clearSessionStorage();
     setSession(createInitialSessionState());
     setHasSavedSession(false);
@@ -207,6 +249,15 @@ export default function App() {
   };
 
   const handleDeleteConcept = (conceptId: string) => {
+    const target = session.concepts.find((c) => c.id === conceptId);
+    if (target) {
+      setDeletedSnapshot({
+        concept: target,
+        evaluation: session.evaluations[conceptId],
+        history: session.versionHistory[conceptId],
+        prototype: session.prototypes[conceptId],
+      });
+    }
     updateSession((prev) => {
       const remaining = prev.concepts.filter((c) => c.id !== conceptId);
       const nextActive =
@@ -217,6 +268,29 @@ export default function App() {
         ...prev,
         concepts: remaining,
         activeConceptId: nextActive,
+      };
+    });
+  };
+
+  const handleRestoreDeletedConcept = () => {
+    if (!deletedSnapshot) return;
+    const snap = deletedSnapshot;
+    setDeletedSnapshot(null);
+    updateSession((prev) => {
+      const alreadyExists = prev.concepts.some((c) => c.id === snap.concept.id);
+      return {
+        ...prev,
+        concepts: alreadyExists ? prev.concepts : [snap.concept, ...prev.concepts],
+        evaluations: snap.evaluation
+          ? { ...prev.evaluations, [snap.concept.id]: snap.evaluation }
+          : prev.evaluations,
+        versionHistory: snap.history
+          ? { ...prev.versionHistory, [snap.concept.id]: snap.history }
+          : prev.versionHistory,
+        prototypes: snap.prototype
+          ? { ...prev.prototypes, [snap.concept.id]: snap.prototype }
+          : prev.prototypes,
+        activeConceptId: prev.activeConceptId || snap.concept.id,
       };
     });
   };
@@ -276,6 +350,8 @@ export default function App() {
     evidenceVsConceptChanges: string;
     actor?: 'human' | 'ai';
     editType?: ConceptVersion['editType'];
+    refinementMethod?: RefinementMethod;
+    refinementScope?: RefinementScope;
   }) => {
     updateSession((prev) => {
       const originalConcept = prev.concepts.find((c) => c.id === params.conceptId);
@@ -321,6 +397,8 @@ export default function App() {
         timestamp: now,
         actor,
         editType,
+        refinementMethod: params.refinementMethod,
+        refinementScope: params.refinementScope,
         feedbackApplied: params.feedbackApplied,
         changeSummary: params.changeSummary,
         whyChanged: params.whyChanged,
@@ -347,6 +425,61 @@ export default function App() {
     });
   };
 
+  const handleBranchPivotConcept = (params: {
+    originalConceptId: string;
+    pivotedConcept: CollaborationConcept;
+    newEvaluation: ConceptEvaluation;
+    feedbackApplied: string;
+    changeSummary: string;
+    whyChanged: string;
+    strategicTradeOffs: string[];
+    evidenceVsConceptChanges: string;
+  }) => {
+    updateSession((prev) => {
+      const original = prev.concepts.find((c) => c.id === params.originalConceptId);
+      if (!original) return prev;
+      const branched = createBranchedConceptFromPivot({
+        originalConcept: original,
+        pivotedConcept: params.pivotedConcept,
+        rationaleSummary: params.changeSummary,
+      });
+      const branchedEval: ConceptEvaluation = {
+        ...params.newEvaluation,
+        conceptId: branched.id,
+        versionNumber: branched.versionNumber,
+      };
+      const initialEntry: ConceptVersion = {
+        versionNumber: 1,
+        timestamp: branched.createdAt,
+        actor: 'ai',
+        editType: 'ai-refinement',
+        refinementMethod: 'guided',
+        refinementScope: 'strategic-pivot',
+        feedbackApplied: params.feedbackApplied,
+        changeSummary: params.changeSummary,
+        whyChanged: params.whyChanged,
+        strategicTradeOffs: params.strategicTradeOffs,
+        evidenceVsConceptChanges: params.evidenceVsConceptChanges,
+        concept: branched,
+        evaluation: branchedEval,
+      };
+
+      return {
+        ...prev,
+        concepts: [branched, ...prev.concepts],
+        evaluations: {
+          ...prev.evaluations,
+          [branched.id]: branchedEval,
+        },
+        versionHistory: {
+          ...prev.versionHistory,
+          [branched.id]: [initialEntry],
+        },
+        activeConceptId: branched.id,
+      };
+    });
+  };
+
   if (!inWorkspace) {
     return (
       <LandingView
@@ -360,6 +493,8 @@ export default function App() {
         }}
         onResumeSession={() => setInWorkspace(true)}
         onLoadSampleBrief={handleLoadSampleBrief}
+        onLoadDemoSession={handleLoadDemoSession}
+        onImportSessionJson={handleImportSessionJson}
         onOpenExperimentLab={() => {
           updateSession((prev) => ({
             ...prev,
@@ -377,6 +512,8 @@ export default function App() {
       onSelectModule={handleSelectModule}
       onGoHome={() => setInWorkspace(false)}
       onLoadSampleBrief={handleLoadSampleBrief}
+      onLoadDemoSession={handleLoadDemoSession}
+      onExitDemoKeepBrief={handleExitDemoKeepBrief}
       onExportSessionJson={handleExportSessionJson}
       onImportSessionJson={handleImportSessionJson}
       onResetSession={handleResetSession}
@@ -385,7 +522,7 @@ export default function App() {
       onUnlockTeamAccess={handleUnlockTeamAccess}
     >
       {importNotice && (
-        <div className="mb-6 border border-[#C6A66B] bg-[#1B1B1B] px-4 py-3 text-xs text-[#E4D4B5]">
+        <div className="mb-6 border border-[var(--cf-gold)] bg-[var(--cf-surface)] px-4 py-3 text-xs text-[var(--cf-text)]">
           {importNotice}
         </div>
       )}
@@ -407,6 +544,7 @@ export default function App() {
           onProceedToIdeation={() => handleSelectModule('collaboration-engine')}
           onGoHome={() => setInWorkspace(false)}
           onLoadSampleBrief={handleLoadSampleBrief}
+          onLoadDemoSession={handleLoadDemoSession}
         />
       )}
 
@@ -420,6 +558,9 @@ export default function App() {
           concepts={session.concepts}
           evaluations={session.evaluations}
           evaluatedIds={new Set(Object.keys(session.evaluations))}
+          deletedConceptName={deletedSnapshot?.concept.conceptName}
+          onRestoreDeletedConcept={handleRestoreDeletedConcept}
+          onDismissDeletedConcept={() => setDeletedSnapshot(null)}
           onUpdateTechniqueState={(
             selectedTechniques,
             techniqueRationale,
@@ -481,6 +622,7 @@ export default function App() {
               };
             });
           }}
+          onLoadDemoSession={handleLoadDemoSession}
         />
       )}
 
@@ -518,7 +660,7 @@ export default function App() {
                     versionNumber: concept?.versionNumber || 1,
                     evaluatedAt: new Date().toISOString(),
                     modelUsed: critique.modelUsed,
-                    rubricVersion: 'v1.0.0',
+                    rubricVersion: RUBRIC_VERSION,
                     criteria: [],
                     confidence: {
                       level: 'Insufficient Evidence',
@@ -543,6 +685,7 @@ export default function App() {
           onGoToRefinement={() => handleSelectModule('intelligent-refinement')}
           onGoToStudio={() => handleSelectModule('concept-studio')}
           onGoToIdeation={() => handleSelectModule('collaboration-engine')}
+          onLoadDemoSession={handleLoadDemoSession}
         />
       )}
 
@@ -559,10 +702,12 @@ export default function App() {
             updateSession((prev) => ({ ...prev, activeConceptId }))
           }
           onApplyRefinement={handleApplyRefinement}
+          onBranchPivotConcept={handleBranchPivotConcept}
           onManualEditConcept={handleManualEditConcept}
           onGoToEvaluation={() => handleSelectModule('strategic-evaluation')}
           onGoToStudio={() => handleSelectModule('concept-studio')}
           onGoToIdeation={() => handleSelectModule('collaboration-engine')}
+          onLoadDemoSession={handleLoadDemoSession}
         />
       )}
 
@@ -586,6 +731,7 @@ export default function App() {
           onGoToRefinement={() => handleSelectModule('intelligent-refinement')}
           onGoToReport={() => handleSelectModule('strategy-report')}
           onGoToIdeation={() => handleSelectModule('collaboration-engine')}
+          onLoadDemoSession={handleLoadDemoSession}
         />
       )}
 
@@ -598,16 +744,40 @@ export default function App() {
           onExportSessionJson={handleExportSessionJson}
           onGoToStudio={() => handleSelectModule('concept-studio')}
           onOpenExperimentLab={() => handleSelectModule('experiment-lab')}
+          onLoadDemoSession={handleLoadDemoSession}
         />
       )}
 
       {session.activeModule === 'experiment-lab' && (
         <ExperimentLabModule
           brief={session.brief}
+          activeStandardizedBrief={session.activeStandardizedBrief}
           brandProfile={session.brandProfile}
           experimentRuns={session.experimentRuns}
           workspaceConcepts={session.concepts}
           workspaceEvaluations={session.evaluations}
+          onApplyStandardizedBrief={(stdBrief: StandardizedExperimentalBrief) =>
+            updateSession((prev) => ({
+              ...prev,
+              brief: { ...stdBrief.brief },
+              activeStandardizedBrief: {
+                briefId: stdBrief.briefId,
+                version: stdBrief.version,
+                title: stdBrief.title,
+              },
+              discoveryQuestions: [],
+              brandProfile: null,
+              isDemoSession: false,
+              demoLabel: undefined,
+              demoGeneratedAt: undefined,
+            }))
+          }
+          onClearStandardizedBrief={() =>
+            updateSession((prev) => ({
+              ...prev,
+              activeStandardizedBrief: undefined,
+            }))
+          }
           onAddExperimentRun={(run) =>
             updateSession((prev) => ({
               ...prev,
@@ -622,8 +792,12 @@ export default function App() {
               ),
             }))
           }
+          onReplaceExperimentRuns={(experimentRuns) =>
+            updateSession((prev) => ({ ...prev, experimentRuns }))
+          }
           onGoToIdeation={() => handleSelectModule('collaboration-engine')}
           onGoToReport={() => handleSelectModule('strategy-report')}
+          onLoadDemoSession={handleLoadDemoSession}
         />
       )}
 

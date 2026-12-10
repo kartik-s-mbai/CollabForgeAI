@@ -8,13 +8,19 @@ import {
   GitBranch,
   History,
   Layers,
+  Lock,
   Sparkles,
+  Unlock,
   X,
 } from 'lucide-react';
 import {
   countContributionsByActor,
   inferConceptIdeationMode,
 } from '../../core/conceptLifecycle';
+import {
+  checkEvaluationComparability,
+  validateRefinementRequestInput,
+} from '../../core/refinementRules';
 import { IDEATION_MODE_METADATA } from '../../core/rubric';
 import { computeRefinementDelta, roundDisplayScore } from '../../core/scoring';
 import type {
@@ -25,13 +31,16 @@ import type {
   ConceptEvaluation,
   ConceptVersion,
   CriterionWeights,
+  RefinementMethod,
+  RefinementScope,
   RiskTier,
 } from '../../core/types';
 import { apiRefineConcept, ApiClientError } from '../../services/apiClient';
-import { AiLoadingPanel, ErrorBanner } from '../ErrorBanner';
+import { AiLoadingPanel, ApiEstimateNotice, ErrorBanner } from '../ErrorBanner';
 import {
   AutoGrowTextarea,
   BriefContextStrip,
+  ContextualHint,
   ExpandablePanel,
   WorkflowFooterNav,
   WorkflowStageHeader,
@@ -57,6 +66,18 @@ interface IntelligentRefinementModuleProps {
     evidenceVsConceptChanges: string;
     actor?: 'human' | 'ai';
     editType?: ConceptVersion['editType'];
+    refinementMethod?: RefinementMethod;
+    refinementScope?: RefinementScope;
+  }) => void;
+  onBranchPivotConcept: (params: {
+    originalConceptId: string;
+    pivotedConcept: CollaborationConcept;
+    newEvaluation: ConceptEvaluation;
+    feedbackApplied: string;
+    changeSummary: string;
+    whyChanged: string;
+    strategicTradeOffs: string[];
+    evidenceVsConceptChanges: string;
   }) => void;
   onManualEditConcept: (
     conceptId: string,
@@ -66,7 +87,37 @@ interface IntelligentRefinementModuleProps {
   onGoToEvaluation: () => void;
   onGoToStudio: () => void;
   onGoToIdeation: () => void;
+  onLoadDemoSession?: () => void;
 }
+
+const SCOPE_OPTIONS: Array<{
+  id: RefinementScope;
+  label: string;
+  lockLabel: string;
+  description: string;
+}> = [
+  {
+    id: 'optimize',
+    label: 'Optimize',
+    lockLabel: 'Partners locked',
+    description:
+      'Default: strengthen feasibility, commercial realism, evidence clarity, or GEO documentation while keeping both partners and core thesis intact.',
+  },
+  {
+    id: 'reimagine',
+    label: 'Reimagine',
+    lockLabel: 'Partners locked',
+    description:
+      'Redesign format, touchpoints, or value exchange to unlock stronger appeal while still preserving the exact same two brand partners.',
+  },
+  {
+    id: 'strategic-pivot',
+    label: 'Strategic Pivot',
+    lockLabel: 'Partner swap allowed',
+    description:
+      'Permit swapping to a better-fit partner brand if justified. Any partner pivot requires your approval and saves as a linked branch concept.',
+  },
+];
 
 export function IntelligentRefinementModule({
   brief,
@@ -78,14 +129,18 @@ export function IntelligentRefinementModule({
   versionHistory,
   onSelectActiveConcept,
   onApplyRefinement,
+  onBranchPivotConcept,
   onManualEditConcept,
   onGoToEvaluation,
   onGoToStudio,
   onGoToIdeation,
+  onLoadDemoSession,
 }: IntelligentRefinementModuleProps) {
-  const [refineTab, setRefineTab] = useState<'ai' | 'manual'>('ai');
+  const [refineMethod, setRefineMethod] = useState<RefinementMethod>('guided');
+  const [refineScope, setRefineScope] = useState<RefinementScope>('optimize');
   const [feedback, setFeedback] = useState('');
   const [updatedConstraints, setUpdatedConstraints] = useState('');
+  const [selectedWeaknesses, setSelectedWeaknesses] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<ApiClientError | Error | string | null>(null);
   const [inspectVersionNum, setInspectVersionNum] = useState<number | null>(null);
@@ -100,6 +155,9 @@ export function IntelligentRefinementModule({
     whyChanged: string;
     strategicTradeOffs: string[];
     evidenceVsConceptChanges: string;
+    partnerChanged: boolean;
+    scopeApplied: RefinementScope;
+    methodApplied: RefinementMethod;
   } | null>(null);
 
   const activeConcepts = concepts.filter((c) => !c.rejected);
@@ -125,7 +183,8 @@ export function IntelligentRefinementModule({
   } | null>(null);
 
   const openManualTab = () => {
-    setRefineTab('manual');
+    setRefineMethod('manual');
+    setError(null);
     if (selectedConcept) {
       setManualDraft({
         conceptId: selectedConcept.id,
@@ -172,6 +231,72 @@ export function IntelligentRefinementModule({
           }
         : null;
 
+  const autoTargetSummary = useMemo(() => {
+    if (!currentEval) return [];
+    const targets: string[] = [...currentEval.strategicWeaknesses.slice(0, 3)];
+    const missingSubs = currentEval.criteria
+      .flatMap((c) => c.subcriteria)
+      .filter((s) => s.rating === null || s.rating <= 1)
+      .slice(0, 3)
+      .map(
+        (s) =>
+          `${s.subcriterionLabel} (${s.rating === null ? 'N/A' : `${s.rating}/4`})`
+      );
+    if (missingSubs.length > 0) {
+      targets.push(`Address low/unrated subcriteria: ${missingSubs.join(', ')}`);
+    }
+    if (currentEval.devilsAdvocate?.commercialWeaknesses[0]) {
+      targets.push(
+        `Adversarial risk: ${currentEval.devilsAdvocate.commercialWeaknesses[0]}`
+      );
+    }
+    return targets;
+  }, [currentEval]);
+
+  const guidedChips = useMemo(() => {
+    const chips: Array<{ label: string; value: string; category: string }> = [];
+    if (currentEval) {
+      currentEval.strategicWeaknesses.slice(0, 3).forEach((w) => {
+        chips.push({
+          label: w.length > 82 ? `${w.slice(0, 82)}...` : w,
+          value: `Address weakness: ${w}`,
+          category: 'Weakness',
+        });
+      });
+      currentEval.criteria
+        .flatMap((c) => c.subcriteria)
+        .filter((s) => s.rating === null)
+        .slice(0, 2)
+        .forEach((s) => {
+          chips.push({
+            label: `Resolve N/A: ${s.subcriterionLabel}`,
+            value: `Clarify operational evidence for ${s.subcriterionLabel}`,
+            category: 'Evidence Gap',
+          });
+        });
+      currentEval.devilsAdvocate?.brandDilutionRisks.slice(0, 1).forEach((r) => {
+        chips.push({
+          label: r.length > 82 ? `${r.slice(0, 82)}...` : r,
+          value: `Mitigate Devil's Advocate risk: ${r}`,
+          category: 'Adversarial Risk',
+        });
+      });
+    }
+    return chips;
+  }, [currentEval]);
+
+  const requestValidation = useMemo(
+    () =>
+      validateRefinementRequestInput({
+        method: refineMethod,
+        hasEvaluation: Boolean(currentEval && currentEval.criteria.length > 0),
+        feedback,
+        selectedWeaknesses,
+        updatedConstraints,
+      }),
+    [refineMethod, currentEval, feedback, selectedWeaknesses, updatedConstraints]
+  );
+
   const versions: ConceptVersion[] = useMemo(() => {
     if (!selectedConcept) return [];
     const existing = versionHistory[selectedConcept.id];
@@ -202,6 +327,15 @@ export function IntelligentRefinementModule({
     );
   }, [previousVersion, latestVersion, weights]);
 
+  const savedComparability = useMemo(() => {
+    if (!previousVersion?.evaluation || !latestVersion?.evaluation) return null;
+    return checkEvaluationComparability(
+      previousVersion.evaluation,
+      latestVersion.evaluation,
+      weights
+    );
+  }, [previousVersion, latestVersion, weights]);
+
   const stagedDeltaComparison = useMemo(() => {
     if (!stagedAiRevision || !currentEval) return null;
     return computeRefinementDelta(
@@ -211,21 +345,43 @@ export function IntelligentRefinementModule({
     );
   }, [stagedAiRevision, currentEval, weights]);
 
+  const stagedComparability = useMemo(() => {
+    if (!stagedAiRevision) return null;
+    return checkEvaluationComparability(
+      currentEval,
+      stagedAiRevision.newEvaluation,
+      weights
+    );
+  }, [stagedAiRevision, currentEval, weights]);
+
+  const toggleWeaknessChip = (value: string) => {
+    setSelectedWeaknesses((prev) =>
+      prev.includes(value) ? prev.filter((item) => item !== value) : [...prev, value]
+    );
+  };
+
   const handleRunRefinement = async () => {
     if (!selectedConcept) return;
+    if (!requestValidation.valid) return;
     setError(null);
-    if (!feedback.trim() && !updatedConstraints.trim()) {
-      setError('Describe what should be refined, or supply updated constraints.');
-      return;
-    }
     setLoading(true);
     try {
+      const effectiveFeedback =
+        refineMethod === 'auto'
+          ? feedback.trim() ||
+            `Auto-Refine (${refineScope}): address top evaluation weaknesses, close evidence gaps, and sharpen commercial feasibility.`
+          : feedback.trim();
+
       const res = await apiRefineConcept({
         brief,
         brandProfile,
         concept: selectedConcept,
         previousEvaluation: currentEval,
-        feedback,
+        method: refineMethod,
+        scope: refineScope,
+        selectedWeaknesses:
+          refineMethod === 'auto' ? autoTargetSummary : selectedWeaknesses,
+        feedback: effectiveFeedback,
         updatedConstraints,
       });
 
@@ -233,11 +389,18 @@ export function IntelligentRefinementModule({
         conceptId: selectedConcept.id,
         refinedConcept: res.refinedConcept,
         newEvaluation: res.newEvaluation,
-        feedbackApplied: feedback.trim() || updatedConstraints.trim(),
+        feedbackApplied:
+          effectiveFeedback ||
+          selectedWeaknesses.join(' · ') ||
+          updatedConstraints.trim() ||
+          `${refineMethod} (${refineScope})`,
         changeSummary: res.changeSummary,
         whyChanged: res.whyChanged,
         strategicTradeOffs: res.strategicTradeOffs,
         evidenceVsConceptChanges: res.evidenceVsConceptChanges,
+        partnerChanged: Boolean(res.partnerChanged),
+        scopeApplied: res.scopeApplied || refineScope,
+        methodApplied: res.methodApplied || refineMethod,
       });
     } catch (err) {
       setError(err instanceof Error ? err : String(err));
@@ -247,16 +410,45 @@ export function IntelligentRefinementModule({
   };
 
   const handleAcceptStagedRevision = () => {
-    if (!stagedAiRevision) return;
-    onApplyRefinement({
-      ...stagedAiRevision,
-      actor: 'ai',
-      editType: 'ai-refinement',
-    });
-    setInspectVersionNum(stagedAiRevision.refinedConcept.versionNumber);
+    if (!stagedAiRevision || !selectedConcept) return;
+
+    if (
+      stagedAiRevision.scopeApplied === 'strategic-pivot' &&
+      stagedAiRevision.partnerChanged
+    ) {
+      onBranchPivotConcept({
+        originalConceptId: selectedConcept.id,
+        pivotedConcept: stagedAiRevision.refinedConcept,
+        newEvaluation: stagedAiRevision.newEvaluation,
+        feedbackApplied: stagedAiRevision.feedbackApplied,
+        changeSummary: stagedAiRevision.changeSummary,
+        whyChanged: stagedAiRevision.whyChanged,
+        strategicTradeOffs: stagedAiRevision.strategicTradeOffs,
+        evidenceVsConceptChanges: stagedAiRevision.evidenceVsConceptChanges,
+      });
+      setInspectVersionNum(1);
+    } else {
+      onApplyRefinement({
+        conceptId: stagedAiRevision.conceptId,
+        refinedConcept: stagedAiRevision.refinedConcept,
+        newEvaluation: stagedAiRevision.newEvaluation,
+        feedbackApplied: stagedAiRevision.feedbackApplied,
+        changeSummary: stagedAiRevision.changeSummary,
+        whyChanged: stagedAiRevision.whyChanged,
+        strategicTradeOffs: stagedAiRevision.strategicTradeOffs,
+        evidenceVsConceptChanges: stagedAiRevision.evidenceVsConceptChanges,
+        actor: 'ai',
+        editType: 'ai-refinement',
+        refinementMethod: stagedAiRevision.methodApplied,
+        refinementScope: stagedAiRevision.scopeApplied,
+      });
+      setInspectVersionNum(stagedAiRevision.refinedConcept.versionNumber);
+    }
+
     setStagedAiRevision(null);
     setFeedback('');
     setUpdatedConstraints('');
+    setSelectedWeaknesses([]);
   };
 
   const handleRejectStagedRevision = () => {
@@ -312,20 +504,20 @@ export function IntelligentRefinementModule({
         <WorkflowStageHeader
           stageLabel="Stage 04 · Refine"
           title="Intelligent Refinement & Trade-Off Ledger"
-          description="Iterate concepts via AI-assisted refinement or direct manual revisions while preserving version history."
+          description="Iterate concepts via Auto-Refine, Guided Refinement, or Direct Manual Revision while preserving version history and partner scope."
         />
-        <div className="border border-[#2C2A27] bg-[#1B1B1B] p-12 text-center space-y-4">
-          <h2 className="font-serif text-2xl font-medium text-[#F3F0E9]">
+        <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-12 text-center space-y-4">
+          <h2 className="font-serif text-2xl font-medium text-[var(--cf-text)]">
             No Concept Selected for Refinement
           </h2>
-          <p className="mx-auto max-w-lg text-sm text-[#A09D96]">
+          <p className="mx-auto max-w-lg text-sm text-[var(--cf-text-muted)]">
             Generate or author a collaboration concept first to iterate and track
             versioned score trade-offs.
           </p>
           <button
             type="button"
             onClick={onGoToIdeation}
-            className="inline-flex items-center gap-2 bg-[#C6A66B] px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-[#101010]"
+            className="inline-flex items-center gap-2 bg-[var(--cf-gold)] px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)]"
           >
             Go to Ideate
             <ArrowRight className="h-3.5 w-3.5" />
@@ -343,8 +535,8 @@ export function IntelligentRefinementModule({
       <WorkflowStageHeader
         stageLabel="Stage 04 · Refine"
         title="Intelligent Refinement & Trade-Off Ledger"
-        description="Strengthen concepts via AI-assisted refinement (reviewed before saving) or direct manual revisions. Prior snapshots remain preserved."
-        nextActionHint="Propose an AI revision, apply manual edits, or continue to Prototype in Concept Studio."
+        description="Use Auto-Refine, Guided Refinement, or Manual Revision with explicit Optimize, Reimagine, or Strategic Pivot scope. Prior snapshots remain preserved."
+        nextActionHint="Choose a refinement method and scope below, stage changes for Before-and-After audit, or continue to Prototype."
         rightControls={
           <>
             <select
@@ -355,8 +547,9 @@ export function IntelligentRefinementModule({
                 setInspectVersionNum(null);
                 setStagedAiRevision(null);
                 setManualDraft(null);
+                setSelectedWeaknesses([]);
               }}
-              className="border border-[#2C2A27] bg-[#1B1B1B] px-3.5 py-2.5 text-xs text-[#F3F0E9] max-w-[280px]"
+              className="border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3.5 py-2.5 text-xs text-[var(--cf-text)] max-w-[280px] focus:border-[var(--cf-gold)] focus:outline-none"
             >
               {activeConcepts.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -368,7 +561,7 @@ export function IntelligentRefinementModule({
             <button
               type="button"
               onClick={onGoToStudio}
-              className="inline-flex items-center gap-2 border border-[#C6A66B] bg-[#C6A66B]/10 px-4 py-2.5 text-xs font-medium text-[#E4D4B5] hover:bg-[#C6A66B]/20 whitespace-nowrap"
+              className="inline-flex items-center gap-2 border border-[var(--cf-gold)] bg-[var(--cf-gold)]/10 px-4 py-2.5 text-xs font-medium text-[var(--cf-gold-text)] hover:bg-[var(--cf-gold)]/20 whitespace-nowrap"
             >
               <Layers className="h-3.5 w-3.5" />
               Open in Concept Studio
@@ -380,13 +573,13 @@ export function IntelligentRefinementModule({
       <BriefContextStrip brief={brief} onEditBrief={onGoToIdeation} />
 
       {currentEval?.needsReassessment && (
-        <div className="border border-[#C6A66B] bg-[#1D1912] px-5 py-4 flex flex-wrap items-center justify-between gap-4 text-xs">
+        <div className="border border-[var(--cf-gold)] bg-[var(--cf-warn-bg)] px-5 py-4 flex flex-wrap items-center justify-between gap-4 text-xs">
           <div className="space-y-1">
-            <div className="font-medium text-[#C6A66B] flex items-center gap-1.5">
+            <div className="font-medium text-[var(--cf-gold-text)] flex items-center gap-1.5">
               <AlertTriangle className="h-4 w-4" />
               Existing Evaluation Requires Reassessment
             </div>
-            <p className="text-[#A09D96]">
+            <p className="text-[var(--cf-text-muted)]">
               {currentEval.reassessmentReason ||
                 'Manual edits have been made since the last formal rubric audit.'}
             </p>
@@ -394,7 +587,7 @@ export function IntelligentRefinementModule({
           <button
             type="button"
             onClick={onGoToEvaluation}
-            className="inline-flex items-center gap-1.5 bg-[#C6A66B] px-4 py-2 font-semibold text-[#101010] whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 bg-[var(--cf-gold)] px-4 py-2 font-semibold text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)] whitespace-nowrap"
           >
             <BarChart3 className="h-3.5 w-3.5" />
             Re-Run Evaluation
@@ -405,7 +598,8 @@ export function IntelligentRefinementModule({
       {error && (
         <ErrorBanner
           error={error}
-          onRetry={refineTab === 'ai' ? handleRunRefinement : undefined}
+          onRetry={refineMethod !== 'manual' ? handleRunRefinement : undefined}
+          onLoadDemoSession={onLoadDemoSession}
           onDismiss={() => setError(null)}
         />
       )}
@@ -413,184 +607,375 @@ export function IntelligentRefinementModule({
       {loading && (
         <AiLoadingPanel
           title="Preparing Proposed AI Revision & Grounded Re-Score"
-          stageDescription="Revising the concept while preserving its core proposition, documenting strategic trade-offs, and scoring the proposed revision for your review."
+          stageDescription={`Applying ${refineMethod === 'auto' ? 'Auto-Refine' : 'Guided Refinement'} (${refineScope}) while tracking trade-offs and re-scoring under identical rubric anchors.`}
           substeps={[
-            'Integrating strategist feedback & revised constraints',
+            'Enforcing partner brand scope rules',
             'Documenting what changed, why, and resulting trade-offs',
-            'Scoring proposed revision under identical rubric anchors',
+            'Re-scoring proposed revision under identical 18-subcriterion anchors',
           ]}
         />
       )}
 
       {/* Refinement Input Workspace */}
       {selectedConcept && !loading && (
-        <section className="border border-[#2C2A27] bg-[#1B1B1B] p-5 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#2C2A27] pb-3.5">
+        <section className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--cf-border)] pb-3.5">
             <div>
-              <span className="text-xs text-[#C6A66B]">
-                Current Version v{selectedConcept.versionNumber} ·{' '}
-                {selectedConcept.partnerBrand} ·{' '}
-                {IDEATION_MODE_METADATA[inferConceptIdeationMode(selectedConcept)].shortLabel}{' '}
-                · H:{countContributionsByActor(selectedConcept).human} / AI:
-                {countContributionsByActor(selectedConcept).ai}
-              </span>
-              <h2 className="font-serif text-2xl font-medium text-[#F3F0E9]">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--cf-gold-text)]">
+                <span>
+                  Current Version v{selectedConcept.versionNumber} ·{' '}
+                  {selectedConcept.partnerBrand} ·{' '}
+                  {IDEATION_MODE_METADATA[inferConceptIdeationMode(selectedConcept)].shortLabel}{' '}
+                  · H:{countContributionsByActor(selectedConcept).human} / AI:
+                  {countContributionsByActor(selectedConcept).ai}
+                </span>
+                {selectedConcept.branchedFromConceptId && (
+                  <span className="border border-[var(--cf-gold)]/50 bg-[var(--cf-gold)]/10 px-2 py-0.5 text-[10px] font-medium">
+                    Linked Pivot Branch
+                  </span>
+                )}
+              </div>
+              <h2 className="font-serif text-2xl font-medium text-[var(--cf-text)] mt-0.5">
                 {selectedConcept.conceptName}
               </h2>
             </div>
 
-            <div className="flex items-center gap-1 bg-[#101010] p-1 border border-[#2C2A27]">
-              <button
-                type="button"
-                onClick={() => setRefineTab('ai')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs transition-colors whitespace-nowrap ${
-                  refineTab === 'ai'
-                    ? 'bg-[#C6A66B] text-[#101010] font-semibold'
-                    : 'text-[#A09D96] hover:text-[#F3F0E9]'
-                }`}
-              >
-                <Sparkles className="h-3 w-3" />
-                AI-Assisted Refinement
-              </button>
-              <button
-                type="button"
-                onClick={openManualTab}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs transition-colors whitespace-nowrap ${
-                  refineTab === 'manual'
-                    ? 'bg-[#C6A66B] text-[#101010] font-semibold'
-                    : 'text-[#A09D96] hover:text-[#F3F0E9]'
-                }`}
-              >
-                <Edit3 className="h-3 w-3" />
-                Direct Manual Revision
-              </button>
+            {/* 3 Refinement Methods */}
+            <div
+              role="tablist"
+              aria-label="Refinement method"
+              className="flex flex-wrap items-center gap-1 bg-[var(--cf-surface-subtle)] p-1 border border-[var(--cf-border)]"
+            >
+              {(
+                [
+                  { id: 'auto', label: 'Auto-Refine', icon: Sparkles },
+                  { id: 'guided', label: 'Guided Refinement', icon: GitBranch },
+                  { id: 'manual', label: 'Manual Revision', icon: Edit3 },
+                ] as const
+              ).map((tab) => {
+                const Icon = tab.icon;
+                const active = refineMethod === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => {
+                      if (tab.id === 'manual') {
+                        openManualTab();
+                      } else {
+                        setRefineMethod(tab.id);
+                        setError(null);
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-[var(--cf-gold)] text-[var(--cf-gold-on-bg)] font-semibold'
+                        : 'text-[var(--cf-text-muted)] hover:text-[var(--cf-text)]'
+                    }`}
+                  >
+                    <Icon className="h-3 w-3" />
+                    {tab.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {refineTab === 'ai' ? (
-            <div className="space-y-4">
-              {currentEval && currentEval.strategicWeaknesses.length > 0 && (
-                <div className="space-y-1.5">
-                  <div className="text-xs text-[#A09D96]">
-                    Address identified evaluation weaknesses (click to insert):
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {currentEval.strategicWeaknesses.slice(0, 3).map((w, i) => (
+          {refineMethod !== 'manual' ? (
+            <div className="space-y-5">
+              {/* 3 Scope Options */}
+              <div className="space-y-2">
+                <div className="flex items-center gap-2 text-xs font-medium text-[var(--cf-text)]">
+                  <span>Refinement Scope</span>
+                  <ContextualHint
+                    label="Partner preservation rules"
+                    detail="Optimize and Reimagine strictly lock both original partner brands. Strategic Pivot permits swapping the partner brand, requiring your approval and branching into a linked concept."
+                  />
+                </div>
+                <div className="grid gap-3 md:grid-cols-3">
+                  {SCOPE_OPTIONS.map((opt) => {
+                    const active = refineScope === opt.id;
+                    const locksPartner = opt.id !== 'strategic-pivot';
+                    return (
                       <button
-                        key={i}
+                        key={opt.id}
                         type="button"
-                        onClick={() =>
-                          setFeedback((prev) =>
-                            prev
-                              ? `${prev}\nAddress weakness: ${w}`
-                              : `Address weakness: ${w}`
-                          )
-                        }
-                        className="border border-[#2C2A27] bg-[#101010] px-3 py-1.5 text-left text-xs text-[#E4D4B5] hover:border-[#C6A66B] transition-colors"
+                        aria-pressed={active}
+                        onClick={() => setRefineScope(opt.id)}
+                        className={`border p-3.5 text-left transition-colors space-y-1.5 ${
+                          active
+                            ? 'border-[var(--cf-gold)] bg-[var(--cf-gold)]/10'
+                            : 'border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] hover:border-[var(--cf-gold)]/60'
+                        }`}
                       >
-                        + {w.length > 90 ? `${w.slice(0, 90)}...` : w}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-[var(--cf-text)]">
+                            {opt.label}
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-[10px] font-mono text-[var(--cf-gold-text)]">
+                            {locksPartner ? (
+                              <Lock className="h-3 w-3" />
+                            ) : (
+                              <Unlock className="h-3 w-3" />
+                            )}
+                            {opt.lockLabel}
+                          </span>
+                        </div>
+                        <p className="text-[11px] leading-relaxed text-[var(--cf-text-muted)]">
+                          {opt.description}
+                        </p>
                       </button>
-                    ))}
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Method-specific body */}
+              {refineMethod === 'auto' ? (
+                <div className="space-y-4">
+                  {!currentEval || currentEval.criteria.length === 0 ? (
+                    <div
+                      data-testid="auto-refine-guidance"
+                      className="border border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] p-4 flex flex-wrap items-center justify-between gap-3 text-xs"
+                    >
+                      <p className="text-[var(--cf-warn-text)] max-w-2xl">
+                        {requestValidation.message}
+                      </p>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={onGoToEvaluation}
+                          className="bg-[var(--cf-gold)] px-3.5 py-2 font-semibold text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)]"
+                        >
+                          Run Evaluation First
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRefineMethod('guided')}
+                          className="border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3.5 py-2 text-[var(--cf-text)]"
+                        >
+                          Switch to Guided
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-2.5 text-xs">
+                      <div className="font-medium text-[var(--cf-gold-text)]">
+                        Auto-Refine Targets (Derived from Strategic Evaluation &amp; Devil&apos;s Advocate)
+                      </div>
+                      <ul className="space-y-1 text-[var(--cf-text-secondary)]">
+                        {autoTargetSummary.length > 0 ? (
+                          autoTargetSummary.map((t, i) => <li key={i}>· {t}</li>)
+                        ) : (
+                          <li>
+                            · Strengthen overall execution realism, commercial clarity, and verifiable GEO documentation.
+                          </li>
+                        )}
+                      </ul>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="refine-constraints"
+                      className="block text-xs font-medium text-[var(--cf-text)]"
+                    >
+                      Optional Additional Guardrails for Auto-Refine
+                    </label>
+                    <AutoGrowTextarea
+                      id="refine-constraints"
+                      minRows={1}
+                      value={updatedConstraints}
+                      onChange={(e) => setUpdatedConstraints(e.target.value)}
+                      placeholder="e.g., Keep capital outlay under $350k and focus on a 90-day pilot."
+                      className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-3 text-sm text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {guidedChips.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-xs text-[var(--cf-text-muted)]">
+                        Target evaluation weaknesses, N/A gaps, or adversarial risks (click to toggle):
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {guidedChips.map((chip, i) => {
+                          const isSelected = selectedWeaknesses.includes(chip.value);
+                          return (
+                            <button
+                              key={i}
+                              type="button"
+                              aria-pressed={isSelected}
+                              onClick={() => toggleWeaknessChip(chip.value)}
+                              className={`border px-3 py-1.5 text-left text-xs transition-colors ${
+                                isSelected
+                                  ? 'border-[var(--cf-gold)] bg-[var(--cf-gold)]/15 text-[var(--cf-text)] font-medium'
+                                  : 'border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] text-[var(--cf-text-secondary)] hover:border-[var(--cf-gold)]'
+                              }`}
+                            >
+                              {isSelected ? '✓ ' : '+ '}
+                              <span className="font-mono text-[10px] text-[var(--cf-gold-text)] mr-1">
+                                [{chip.category}]
+                              </span>
+                              {chip.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="refine-feedback"
+                        className="block text-xs font-medium text-[var(--cf-text)]"
+                      >
+                        Refinement Direction
+                      </label>
+                      <AutoGrowTextarea
+                        id="refine-feedback"
+                        minRows={2}
+                        value={feedback}
+                        onChange={(e) => setFeedback(e.target.value)}
+                        placeholder="e.g., Reduce fixed hardware capex by licensing an existing chassis, strengthen verifiable GEO documentation..."
+                        className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-3 text-sm text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="refine-constraints"
+                        className="block text-xs font-medium text-[var(--cf-text)]"
+                      >
+                        Updated Guardrails (Optional)
+                      </label>
+                      <AutoGrowTextarea
+                        id="refine-constraints"
+                        minRows={2}
+                        value={updatedConstraints}
+                        onChange={(e) => setUpdatedConstraints(e.target.value)}
+                        placeholder="e.g., Launch as a 90-day pilot under $350k in Tokyo and London flagships first."
+                        className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-3 text-sm text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
+                      />
+                    </div>
                   </div>
                 </div>
               )}
 
-              <div className="grid gap-4 md:grid-cols-2">
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="refine-feedback"
-                    className="block text-xs font-medium text-[#E4D4B5]"
-                  >
-                    Refinement Direction
-                  </label>
-                  <AutoGrowTextarea
-                    id="refine-feedback"
-                    minRows={2}
-                    value={feedback}
-                    onChange={(e) => setFeedback(e.target.value)}
-                    placeholder="e.g., Reduce fixed hardware capex by licensing an existing chassis, strengthen verifiable GEO documentation..."
-                    className="w-full border border-[#2C2A27] bg-[#101010] p-3 text-sm text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
-                  />
+              {/* Neutral inline validation guidance when input missing (never red error banner) */}
+              {!requestValidation.valid && requestValidation.message && (
+                <div
+                  data-testid="refinement-validation-guidance"
+                  className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-4 py-2.5 text-xs text-[var(--cf-text-muted)]"
+                >
+                  {requestValidation.message}
                 </div>
+              )}
 
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="refine-constraints"
-                    className="block text-xs font-medium text-[#E4D4B5]"
-                  >
-                    Updated Guardrails (Optional)
-                  </label>
-                  <AutoGrowTextarea
-                    id="refine-constraints"
-                    minRows={2}
-                    value={updatedConstraints}
-                    onChange={(e) => setUpdatedConstraints(e.target.value)}
-                    placeholder="e.g., Launch as a 90-day pilot under $350k in Tokyo and London flagships first."
-                    className="w-full border border-[#2C2A27] bg-[#101010] p-3 text-sm text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="flex justify-end">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <ApiEstimateNotice action="refine-concept" compact />
                 <button
                   type="button"
+                  disabled={!requestValidation.valid || loading}
                   onClick={handleRunRefinement}
-                  className="inline-flex items-center gap-2 bg-[#C6A66B] px-6 py-2.5 text-xs font-semibold uppercase tracking-wider text-[#101010] hover:bg-[#E4D4B5]"
+                  data-testid="propose-refinement-button"
+                  className="inline-flex items-center gap-2 bg-[var(--cf-gold)] px-6 py-2.5 text-xs font-semibold uppercase tracking-wider text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)] disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  Propose AI Revision (v{selectedConcept.versionNumber + 1})
+                  {refineMethod === 'auto'
+                    ? `Run Auto-Refine (${refineScope === 'strategic-pivot' ? 'Pivot' : refineScope})`
+                    : `Propose Guided Revision (v${selectedConcept.versionNumber + 1})`}
                 </button>
               </div>
 
+              {/* Staged Side-by-Side Before-and-After Comparison */}
               {stagedAiRevision &&
                 stagedAiRevision.conceptId === selectedConcept.id && (
-                  <div className="border border-[#C6A66B] bg-[#101010] p-6 space-y-5">
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2C2A27] pb-3">
+                  <div className="border border-[var(--cf-gold)] bg-[var(--cf-surface-subtle)] p-6 space-y-5">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--cf-border)] pb-3">
                       <div>
-                        <span className="text-xs uppercase tracking-wider text-[#C6A66B]">
-                          Staged AI Proposal · v{stagedAiRevision.refinedConcept.versionNumber}{' '}
-                          (Your v{selectedConcept.versionNumber} remains untouched until accepted)
+                        <span className="text-xs uppercase tracking-wider text-[var(--cf-gold-text)]">
+                          Staged Proposal · {stagedAiRevision.methodApplied} ({stagedAiRevision.scopeApplied}) · Your v{selectedConcept.versionNumber} remains untouched until approved
                         </span>
-                        <h3 className="font-serif text-xl text-[#F3F0E9]">
+                        <h3 className="font-serif text-xl text-[var(--cf-text)] mt-0.5">
                           {stagedAiRevision.refinedConcept.conceptName}
                         </h3>
                       </div>
-                      {stagedDeltaComparison && (
-                        <span className="font-mono text-xs text-[#E4D4B5]">
-                          Proposed Score:{' '}
-                          {roundDisplayScore(
-                            stagedDeltaComparison.afterSummary.overallScore
+                      {stagedComparability && (
+                        <div className="text-right font-mono text-xs">
+                          {stagedComparability.comparable &&
+                          stagedComparability.netDelta !== null ? (
+                            <span className="text-[var(--cf-gold-text)]">
+                              {stagedComparability.beforeLabel} →{' '}
+                              {stagedComparability.afterLabel} (
+                              {stagedComparability.netDelta > 0 ? '+' : ''}
+                              {stagedComparability.netDelta.toFixed(1)})
+                            </span>
+                          ) : (
+                            <span className="text-[var(--cf-warn-text)]">
+                              {stagedComparability.afterLabel} (Net delta suppressed)
+                            </span>
                           )}
-                          /100 (
-                          {stagedDeltaComparison.overallDelta === null
-                            ? 'Incomplete'
-                            : `${stagedDeltaComparison.overallDelta > 0 ? '+' : ''}${stagedDeltaComparison.overallDelta.toFixed(1)}`}
-                          )
-                        </span>
+                        </div>
                       )}
                     </div>
 
-                    <p className="text-sm text-[#F3F0E9] leading-relaxed">
-                      {stagedAiRevision.refinedConcept.description}
-                    </p>
+                    {stagedAiRevision.partnerChanged && (
+                      <div className="border border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] px-4 py-3 text-xs text-[var(--cf-warn-text)]">
+                        <strong className="font-medium">Partner Swap Proposed:</strong>{' '}
+                        {selectedConcept.partnerBrand} →{' '}
+                        {stagedAiRevision.refinedConcept.partnerBrand}. Approving this
+                        Strategic Pivot creates a new linked branch concept so your
+                        original collaboration stays preserved.
+                      </div>
+                    )}
 
+                    {/* Before vs After Concept Text */}
                     <div className="grid gap-4 md:grid-cols-2 text-xs">
-                      <div className="border border-[#2C2A27] bg-[#1B1B1B] p-4 space-y-1">
-                        <div className="text-[#C6A66B] font-medium">
-                          Summary of Proposed Changes
+                      <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-4 space-y-1.5">
+                        <div className="text-[11px] uppercase tracking-wider text-[var(--cf-text-muted)]">
+                          Before · v{selectedConcept.versionNumber} ({selectedConcept.partnerBrand})
                         </div>
-                        <p className="text-[#F3F0E9]">
-                          {stagedAiRevision.changeSummary}
-                        </p>
-                        <p className="text-[#A09D96]">
-                          {stagedAiRevision.whyChanged}
+                        <p className="text-[var(--cf-text-muted)] leading-relaxed">
+                          {selectedConcept.description}
                         </p>
                       </div>
-                      <div className="border border-[#2C2A27] bg-[#1B1B1B] p-4 space-y-1">
-                        <div className="text-[#E4D4B5] font-medium">
+                      <div className="border border-[var(--cf-gold)]/70 bg-[var(--cf-surface)] p-4 space-y-1.5">
+                        <div className="text-[11px] uppercase tracking-wider text-[var(--cf-gold-text)]">
+                          Proposed · ({stagedAiRevision.refinedConcept.partnerBrand})
+                        </div>
+                        <p className="text-[var(--cf-text)] leading-relaxed">
+                          {stagedAiRevision.refinedConcept.description}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid gap-4 md:grid-cols-2 text-xs">
+                      <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-4 space-y-1.5">
+                        <div className="text-[var(--cf-gold-text)] font-medium">
+                          What Changed &amp; Why
+                        </div>
+                        <p className="text-[var(--cf-text)]">
+                          {stagedAiRevision.changeSummary}
+                        </p>
+                        <p className="text-[var(--cf-text-muted)]">
+                          {stagedAiRevision.whyChanged}
+                        </p>
+                        {stagedAiRevision.evidenceVsConceptChanges && (
+                          <p className="text-[var(--cf-text-muted)] border-t border-[var(--cf-border)] pt-1.5">
+                            {stagedAiRevision.evidenceVsConceptChanges}
+                          </p>
+                        )}
+                      </div>
+                      <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-4 space-y-1.5">
+                        <div className="text-[var(--cf-text)] font-medium">
                           Surfaced Strategic Trade-Offs
                         </div>
-                        <ul className="space-y-1 text-[#A09D96]">
+                        <ul className="space-y-1 text-[var(--cf-text-muted)]">
                           {stagedAiRevision.strategicTradeOffs.map((t, i) => (
                             <li key={i}>· {t}</li>
                           ))}
@@ -598,11 +983,67 @@ export function IntelligentRefinementModule({
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap justify-end gap-3 border-t border-[#2C2A27] pt-4">
+                    {stagedComparability && (
+                      <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] px-4 py-3 text-xs text-[var(--cf-text-muted)]">
+                        <strong className="text-[var(--cf-text)]">Comparability Check: </strong>
+                        {stagedComparability.note}
+                      </div>
+                    )}
+
+                    {stagedDeltaComparison && (
+                      <div className="overflow-x-auto border border-[var(--cf-border)] bg-[var(--cf-surface)] p-3">
+                        <table className="w-full text-left text-xs border-collapse">
+                          <thead>
+                            <tr className="border-b border-[var(--cf-border)] text-[var(--cf-text-muted)]">
+                              <th className="py-2 pr-3 font-medium">Criterion</th>
+                              <th className="py-2 px-3 font-medium text-right">Before</th>
+                              <th className="py-2 px-3 font-medium text-right">Proposed</th>
+                              <th className="py-2 pl-3 font-medium text-right">Shift</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[var(--cf-border)]">
+                            {stagedDeltaComparison.criterionDeltas.map((cd) => {
+                              const b = cd.beforeCompleteScore ?? cd.beforeProvisionalScore;
+                              const a = cd.afterCompleteScore ?? cd.afterProvisionalScore;
+                              return (
+                                <tr key={cd.criterionId}>
+                                  <td className="py-2 pr-3 text-[var(--cf-text)]">
+                                    {cd.criterionLabel}
+                                  </td>
+                                  <td className="py-2 px-3 text-right font-mono tabular-nums text-[var(--cf-text-muted)]">
+                                    {roundDisplayScore(b)}
+                                  </td>
+                                  <td className="py-2 px-3 text-right font-mono tabular-nums text-[var(--cf-text)]">
+                                    {roundDisplayScore(a)}
+                                  </td>
+                                  <td
+                                    className={`py-2 pl-3 text-right font-mono tabular-nums ${
+                                      cd.scoreDelta === null
+                                        ? 'text-[var(--cf-text-muted)]'
+                                        : cd.scoreDelta > 0
+                                          ? 'text-[var(--cf-gold-text)]'
+                                          : cd.scoreDelta < 0
+                                            ? 'text-[var(--cf-danger-text)]'
+                                            : 'text-[var(--cf-text-muted)]'
+                                    }`}
+                                  >
+                                    {cd.scoreDelta === null
+                                      ? '-'
+                                      : `${cd.scoreDelta > 0 ? '+' : ''}${cd.scoreDelta.toFixed(1)}`}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap justify-end gap-3 border-t border-[var(--cf-border)] pt-4">
                       <button
                         type="button"
                         onClick={handleRejectStagedRevision}
-                        className="inline-flex items-center gap-1.5 border border-[#8B3A3A] bg-[#1F1515] px-4 py-2 text-xs font-medium text-[#E07A7A] hover:bg-[#2A1B1B]"
+                        className="inline-flex items-center gap-1.5 border border-[var(--cf-danger-border)] bg-[var(--cf-danger-bg)] px-4 py-2 text-xs font-medium text-[var(--cf-danger-text)] hover:bg-[var(--cf-danger-hover)]"
                       >
                         <X className="h-3.5 w-3.5" />
                         Reject AI Suggestion (Keep v{selectedConcept.versionNumber})
@@ -610,10 +1051,13 @@ export function IntelligentRefinementModule({
                       <button
                         type="button"
                         onClick={handleAcceptStagedRevision}
-                        className="inline-flex items-center gap-1.5 bg-[#C6A66B] px-5 py-2 text-xs font-semibold text-[#101010] hover:bg-[#E4D4B5]"
+                        className="inline-flex items-center gap-1.5 bg-[var(--cf-gold)] px-5 py-2 text-xs font-semibold text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)]"
                       >
                         <Check className="h-3.5 w-3.5" />
-                        Accept & Save v{stagedAiRevision.refinedConcept.versionNumber}
+                        {stagedAiRevision.scopeApplied === 'strategic-pivot' &&
+                        stagedAiRevision.partnerChanged
+                          ? 'Approve Partner Pivot & Create Linked Branch'
+                          : `Accept & Save v${stagedAiRevision.refinedConcept.versionNumber}`}
                       </button>
                     </div>
                   </div>
@@ -622,7 +1066,7 @@ export function IntelligentRefinementModule({
           ) : (
             activeManualDraft && (
               <div className="space-y-4">
-                <p className="text-xs text-[#A09D96]">
+                <p className="text-xs text-[var(--cf-text-muted)]">
                   Directly revise any aspect of this collaboration. Saving preserves
                   v{selectedConcept.versionNumber} in Version History and marks any
                   existing evaluation as requiring reassessment.
@@ -630,7 +1074,7 @@ export function IntelligentRefinementModule({
 
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 text-xs">
                   <div className="space-y-1">
-                    <label className="text-[#E4D4B5]">Concept Name *</label>
+                    <label className="text-[var(--cf-text)] font-medium">Concept Name *</label>
                     <input
                       type="text"
                       value={activeManualDraft.conceptName}
@@ -640,11 +1084,11 @@ export function IntelligentRefinementModule({
                           conceptName: e.target.value,
                         })
                       }
-                      className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-[#F3F0E9]"
+                      className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-[var(--cf-text)]"
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[#E4D4B5]">Partner Brand *</label>
+                    <label className="text-[var(--cf-text)] font-medium">Partner Brand *</label>
                     <input
                       type="text"
                       value={activeManualDraft.partnerBrand}
@@ -654,11 +1098,11 @@ export function IntelligentRefinementModule({
                           partnerBrand: e.target.value,
                         })
                       }
-                      className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-[#F3F0E9]"
+                      className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-[var(--cf-text)]"
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[#E4D4B5]">Collaboration Type</label>
+                    <label className="text-[var(--cf-text)] font-medium">Collaboration Type</label>
                     <select
                       value={activeManualDraft.collaborationType}
                       onChange={(e) =>
@@ -670,7 +1114,7 @@ export function IntelligentRefinementModule({
                           >,
                         })
                       }
-                      className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-[#F3F0E9]"
+                      className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-[var(--cf-text)]"
                     >
                       <option value="product">Product</option>
                       <option value="service">Service</option>
@@ -679,7 +1123,7 @@ export function IntelligentRefinementModule({
                     </select>
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[#E4D4B5]">Risk Tier</label>
+                    <label className="text-[var(--cf-text)] font-medium">Risk Tier</label>
                     <select
                       value={activeManualDraft.riskTier}
                       onChange={(e) =>
@@ -688,7 +1132,7 @@ export function IntelligentRefinementModule({
                           riskTier: e.target.value as RiskTier,
                         })
                       }
-                      className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-[#F3F0E9]"
+                      className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-[var(--cf-text)]"
                     >
                       <option value="Safe">Safe</option>
                       <option value="Balanced">Balanced</option>
@@ -698,9 +1142,9 @@ export function IntelligentRefinementModule({
                 </div>
 
                 <div className="space-y-1 text-xs">
-                  <label className="text-[#E4D4B5]">Concept Description *</label>
+                  <label className="text-[var(--cf-text)] font-medium">Concept Description *</label>
                   <AutoGrowTextarea
-                    minRows={1}
+                    minRows={2}
                     value={activeManualDraft.description}
                     onChange={(e) =>
                       setManualDraft({
@@ -708,14 +1152,14 @@ export function IntelligentRefinementModule({
                         description: e.target.value,
                       })
                     }
-                    className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-[#F3F0E9]"
+                    className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-[var(--cf-text)]"
                   />
                 </div>
 
                 <ExpandablePanel title="Edit Brand Contributions, Rationale, Audience & Risks">
                   <div className="grid gap-4 md:grid-cols-2 text-xs">
                     <div className="space-y-1">
-                      <label className="text-[#E4D4B5]">
+                      <label className="text-[var(--cf-text)]">
                         {brief.primaryBrand || 'Focal Brand'} Contribution
                       </label>
                       <input
@@ -727,11 +1171,11 @@ export function IntelligentRefinementModule({
                             primaryBrandContribution: e.target.value,
                           })
                         }
-                        className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-[#F3F0E9]"
+                        className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-[var(--cf-text)]"
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-[#E4D4B5]">Partner Contribution</label>
+                      <label className="text-[var(--cf-text)]">Partner Contribution</label>
                       <input
                         type="text"
                         value={activeManualDraft.partnerBrandContribution}
@@ -741,11 +1185,11 @@ export function IntelligentRefinementModule({
                             partnerBrandContribution: e.target.value,
                           })
                         }
-                        className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-[#F3F0E9]"
+                        className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-[var(--cf-text)]"
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-[#E4D4B5]">Business Objectives</label>
+                      <label className="text-[var(--cf-text)]">Business Objectives</label>
                       <AutoGrowTextarea
                         minRows={1}
                         value={activeManualDraft.businessObjectiveAddressed}
@@ -755,11 +1199,11 @@ export function IntelligentRefinementModule({
                             businessObjectiveAddressed: e.target.value,
                           })
                         }
-                        className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-[#F3F0E9]"
+                        className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-[var(--cf-text)]"
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-[#E4D4B5]">Target Audience</label>
+                      <label className="text-[var(--cf-text)]">Target Audience</label>
                       <AutoGrowTextarea
                         minRows={1}
                         value={activeManualDraft.targetAudience}
@@ -769,12 +1213,12 @@ export function IntelligentRefinementModule({
                             targetAudience: e.target.value,
                           })
                         }
-                        className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-[#F3F0E9]"
+                        className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-[var(--cf-text)]"
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-[#E4D4B5]">
-                        Strategic Rationale & Creative Connection
+                      <label className="text-[var(--cf-text)]">
+                        Strategic Rationale &amp; Creative Connection
                       </label>
                       <AutoGrowTextarea
                         minRows={1}
@@ -785,12 +1229,12 @@ export function IntelligentRefinementModule({
                             creativeConnectionExplanation: e.target.value,
                           })
                         }
-                        className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-[#F3F0E9]"
+                        className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-[var(--cf-text)]"
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-[#E4D4B5]">
-                        Preliminary Risks & Assumptions (1 per line)
+                      <label className="text-[var(--cf-text)]">
+                        Preliminary Risks &amp; Assumptions (1 per line)
                       </label>
                       <AutoGrowTextarea
                         minRows={1}
@@ -801,14 +1245,14 @@ export function IntelligentRefinementModule({
                             risksText: e.target.value,
                           })
                         }
-                        className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-[#F3F0E9]"
+                        className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-[var(--cf-text)]"
                       />
                     </div>
                   </div>
                 </ExpandablePanel>
 
                 <div className="space-y-1 text-xs">
-                  <label className="text-[#C6A66B]">
+                  <label className="text-[var(--cf-gold-text)] font-medium">
                     Revision Note (Saved to Version History)
                   </label>
                   <input
@@ -821,7 +1265,7 @@ export function IntelligentRefinementModule({
                       })
                     }
                     placeholder="e.g., Narrowed rollout to 3 flagship stores and switched to revenue-share licensing"
-                    className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-[#F3F0E9]"
+                    className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-[var(--cf-text)]"
                   />
                 </div>
 
@@ -829,7 +1273,7 @@ export function IntelligentRefinementModule({
                   <button
                     type="button"
                     onClick={handleSaveDirectManualRevision}
-                    className="inline-flex items-center gap-2 bg-[#C6A66B] px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-[#101010] hover:bg-[#E4D4B5]"
+                    className="inline-flex items-center gap-2 bg-[var(--cf-gold)] px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)]"
                   >
                     <Check className="h-3.5 w-3.5" />
                     Save Manual Revision (v{selectedConcept.versionNumber + 1})
@@ -843,13 +1287,13 @@ export function IntelligentRefinementModule({
 
       {/* Before-and-After Score Comparison */}
       {deltaComparison && previousVersion && latestVersion && (
-        <section className="border border-[#2C2A27] bg-[#1B1B1B] p-6 sm:p-8 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2C2A27] pb-4">
+        <section className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-6 sm:p-8 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--cf-border)] pb-4">
             <div className="space-y-1">
-              <span className="text-xs uppercase tracking-wider text-[#C6A66B]">
+              <span className="text-xs uppercase tracking-wider text-[var(--cf-gold-text)]">
                 Before-and-After Rubric Comparison
               </span>
-              <h2 className="font-serif text-2xl font-medium text-[#F3F0E9]">
+              <h2 className="font-serif text-2xl font-medium text-[var(--cf-text)]">
                 Version {previousVersion.versionNumber} → Version{' '}
                 {latestVersion.versionNumber}
               </h2>
@@ -858,12 +1302,19 @@ export function IntelligentRefinementModule({
               <button
                 type="button"
                 onClick={() => setExpandAllDelta((v) => !v)}
-                className="text-xs text-[#C6A66B] hover:underline underline-offset-4 whitespace-nowrap"
+                className="text-xs text-[var(--cf-gold-text)] hover:underline underline-offset-4 whitespace-nowrap"
               >
                 {expandAllDelta ? 'Collapse Rationale & Trade-Offs' : 'Expand Rationale & Trade-Offs'}
               </button>
             )}
           </div>
+
+          {savedComparability && (
+            <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-4 py-3 text-xs text-[var(--cf-text-muted)]">
+              <strong className="text-[var(--cf-text)]">Comparability Check: </strong>
+              {savedComparability.note}
+            </div>
+          )}
 
           {latestVersion.changeSummary && (
             <ExpandablePanel
@@ -872,34 +1323,34 @@ export function IntelligentRefinementModule({
               open={expandAllDelta}
               onOpenChange={setExpandAllDelta}
               rightSummary={
-                <span className="font-mono text-[11px] text-[#A09D96]">
+                <span className="font-mono text-[11px] text-[var(--cf-text-muted)]">
                   {(latestVersion.strategicTradeOffs || []).length} trade-offs
                 </span>
               }
             >
               <div className="grid gap-4 md:grid-cols-2 text-xs">
-                <div className="border border-[#2C2A27] bg-[#101010] p-4 space-y-1.5">
-                  <div className="text-[#C6A66B] font-medium">
-                    What Changed & Why
+                <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-1.5">
+                  <div className="text-[var(--cf-gold-text)] font-medium">
+                    What Changed &amp; Why
                   </div>
-                  <p className="text-[#F3F0E9] leading-relaxed">
+                  <p className="text-[var(--cf-text)] leading-relaxed">
                     {latestVersion.changeSummary}
                   </p>
-                  <p className="text-[#A09D96] leading-relaxed">
+                  <p className="text-[var(--cf-text-muted)] leading-relaxed">
                     {latestVersion.whyChanged}
                   </p>
                 </div>
-                <div className="border border-[#2C2A27] bg-[#101010] p-4 space-y-1.5">
-                  <div className="text-[#E4D4B5] font-medium">
-                    Strategic Trade-Offs & Evidence Distinction
+                <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-1.5">
+                  <div className="text-[var(--cf-gold-soft-text)] font-medium">
+                    Strategic Trade-Offs &amp; Evidence Distinction
                   </div>
-                  <ul className="space-y-1 text-[#A09D96]">
+                  <ul className="space-y-1 text-[var(--cf-text-muted)]">
                     {(latestVersion.strategicTradeOffs || []).map((t, i) => (
                       <li key={i}>· {t}</li>
                     ))}
                   </ul>
                   {latestVersion.evidenceVsConceptChanges && (
-                    <p className="text-[#A09D96] pt-1 border-t border-[#2C2A27]">
+                    <p className="text-[var(--cf-text-muted)] pt-1 border-t border-[var(--cf-border)]">
                       {latestVersion.evidenceVsConceptChanges}
                     </p>
                   )}
@@ -911,7 +1362,7 @@ export function IntelligentRefinementModule({
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
-                <tr className="border-b border-[#2C2A27] text-[#A09D96]">
+                <tr className="border-b border-[var(--cf-border)] text-[var(--cf-text-muted)]">
                   <th className="py-2.5 pr-4 font-medium">Criterion</th>
                   <th className="py-2.5 px-3 font-medium text-right">
                     v{previousVersion.versionNumber}
@@ -922,53 +1373,57 @@ export function IntelligentRefinementModule({
                   <th className="py-2.5 pl-3 font-medium text-right">Delta</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#2C2A27]">
+              <tbody className="divide-y divide-[var(--cf-border)]">
                 {deltaComparison.criterionDeltas.map((cd) => {
                   const b = cd.beforeCompleteScore ?? cd.beforeProvisionalScore;
                   const a = cd.afterCompleteScore ?? cd.afterProvisionalScore;
                   return (
                     <tr key={cd.criterionId}>
-                      <td className="py-3 pr-4 font-medium text-[#F3F0E9]">
+                      <td className="py-3 pr-4 font-medium text-[var(--cf-text)]">
                         {cd.criterionLabel}
                       </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums text-[#A09D96]">
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-[var(--cf-text-muted)]">
                         {roundDisplayScore(b)}
                       </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums text-[#F3F0E9]">
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-[var(--cf-text)]">
                         {roundDisplayScore(a)}
                       </td>
                       <td
                         className={`py-3 pl-3 text-right font-mono tabular-nums ${
                           cd.scoreDelta === null
-                            ? 'text-[#A09D96]'
+                            ? 'text-[var(--cf-text-muted)]'
                             : cd.scoreDelta > 0
-                              ? 'text-[#C6A66B]'
+                              ? 'text-[var(--cf-gold-text)]'
                               : cd.scoreDelta < 0
-                                ? 'text-[#E07A7A]'
-                                : 'text-[#A09D96]'
+                                ? 'text-[var(--cf-danger-text)]'
+                                : 'text-[var(--cf-text-muted)]'
                         }`}
                       >
                         {cd.scoreDelta === null
-                          ? '—'
+                          ? '-'
                           : `${cd.scoreDelta > 0 ? '+' : ''}${cd.scoreDelta.toFixed(1)}`}
                       </td>
                     </tr>
                   );
                 })}
-                <tr className="bg-[#101010]">
-                  <td className="py-3 pr-4 font-semibold text-[#E4D4B5]">
+                <tr className="bg-[var(--cf-surface-subtle)]">
+                  <td className="py-3 pr-4 font-semibold text-[var(--cf-text)]">
                     Overall Composite
                   </td>
-                  <td className="py-3 px-3 text-right font-mono tabular-nums text-[#A09D96]">
-                    {roundDisplayScore(deltaComparison.beforeSummary.overallScore)}
+                  <td className="py-3 px-3 text-right font-mono tabular-nums text-[var(--cf-text-muted)]">
+                    {savedComparability?.beforeLabel ||
+                      roundDisplayScore(deltaComparison.beforeSummary.overallScore)}
                   </td>
-                  <td className="py-3 px-3 text-right font-mono tabular-nums text-[#C6A66B]">
-                    {roundDisplayScore(deltaComparison.afterSummary.overallScore)}
+                  <td className="py-3 px-3 text-right font-mono tabular-nums text-[var(--cf-gold-text)]">
+                    {savedComparability?.afterLabel ||
+                      roundDisplayScore(deltaComparison.afterSummary.overallScore)}
                   </td>
-                  <td className="py-3 pl-3 text-right font-mono tabular-nums text-[#E4D4B5]">
-                    {deltaComparison.overallDelta === null
-                      ? 'Incomplete'
-                      : `${deltaComparison.overallDelta > 0 ? '+' : ''}${deltaComparison.overallDelta.toFixed(1)}`}
+                  <td className="py-3 pl-3 text-right font-mono tabular-nums text-[var(--cf-gold-soft-text)]">
+                    {savedComparability &&
+                    savedComparability.comparable &&
+                    savedComparability.netDelta !== null
+                      ? `${savedComparability.netDelta > 0 ? '+' : ''}${savedComparability.netDelta.toFixed(1)}`
+                      : 'Suppressed (Coverage differs)'}
                   </td>
                 </tr>
               </tbody>
@@ -982,7 +1437,7 @@ export function IntelligentRefinementModule({
         title={`Preserved Version History (${versions.length} snapshot${versions.length === 1 ? '' : 's'})`}
         defaultOpen={versions.length > 1}
         rightSummary={
-          <span className="inline-flex items-center gap-1.5 text-xs text-[#C6A66B]">
+          <span className="inline-flex items-center gap-1.5 text-xs text-[var(--cf-gold-text)]">
             <History className="h-3.5 w-3.5" />
             v{inspectedVersion.versionNumber}
           </span>
@@ -997,18 +1452,18 @@ export function IntelligentRefinementModule({
                 onClick={() => setInspectVersionNum(v.versionNumber)}
                 className={`border px-3.5 py-2 text-xs transition-colors ${
                   inspectedVersion.versionNumber === v.versionNumber
-                    ? 'border-[#C6A66B] bg-[#C6A66B]/15 text-[#F3F0E9]'
-                    : 'border-[#2C2A27] bg-[#101010] text-[#A09D96]'
+                    ? 'border-[var(--cf-gold)] bg-[var(--cf-gold)]/15 text-[var(--cf-text)]'
+                    : 'border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] text-[var(--cf-text-muted)]'
                 }`}
               >
-                <GitBranch className="inline h-3 w-3 mr-1.5 text-[#C6A66B]" />
+                <GitBranch className="inline h-3 w-3 mr-1.5 text-[var(--cf-gold-text)]" />
                 v{v.versionNumber} ·{' '}
                 {v.actor === 'human'
                   ? 'Human'
                   : v.actor === 'ai'
                     ? 'AI'
                     : v.editType || 'Snapshot'}{' '}
-                ·{' '}
+                {v.refinementScope ? `· ${v.refinementScope}` : ''} ·{' '}
                 {new Date(v.timestamp).toLocaleTimeString([], {
                   hour: '2-digit',
                   minute: '2-digit',
@@ -1018,40 +1473,40 @@ export function IntelligentRefinementModule({
           </div>
 
           {inspectedVersion && (
-            <div className="border border-[#2C2A27] bg-[#101010] p-5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#C6A66B]">
+            <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--cf-gold-text)]">
                 <span>
                   Snapshot v{inspectedVersion.versionNumber} ·{' '}
                   {inspectedVersion.concept.conceptName}
                 </span>
-                <span className="text-[#A09D96]">
+                <span className="text-[var(--cf-text-muted)]">
                   {inspectedVersion.editType || 'initial'} ·{' '}
                   {inspectedVersion.concept.riskTier} Tier ·{' '}
                   {inspectedVersion.concept.collaborationType}
                 </span>
               </div>
               {inspectedVersion.changeSummary && (
-                <p className="text-xs text-[#E4D4B5]">
+                <p className="text-xs text-[var(--cf-gold-soft-text)]">
                   Revision Note: {inspectedVersion.changeSummary}
                 </p>
               )}
               {inspectedVersion.feedbackApplied && (
-                <p className="text-xs text-[#E4D4B5]">
+                <p className="text-xs text-[var(--cf-text-secondary)]">
                   Feedback applied: {inspectedVersion.feedbackApplied}
                 </p>
               )}
-              <p className="text-sm leading-relaxed text-[#F3F0E9]">
+              <p className="text-sm leading-relaxed text-[var(--cf-text)]">
                 {inspectedVersion.concept.description}
               </p>
-              <div className="grid gap-3 sm:grid-cols-2 text-xs text-[#A09D96] pt-2 border-t border-[#2C2A27]">
+              <div className="grid gap-3 sm:grid-cols-2 text-xs text-[var(--cf-text-muted)] pt-2 border-t border-[var(--cf-border)]">
                 <div>
-                  <span className="text-[#E4D4B5] font-medium">
+                  <span className="text-[var(--cf-text)] font-medium">
                     Primary Brand Contribution:{' '}
                   </span>
                   {inspectedVersion.concept.primaryBrandContribution}
                 </div>
                 <div>
-                  <span className="text-[#E4D4B5] font-medium">
+                  <span className="text-[var(--cf-text)] font-medium">
                     Partner Contribution:{' '}
                   </span>
                   {inspectedVersion.concept.partnerBrandContribution}

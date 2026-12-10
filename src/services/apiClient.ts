@@ -11,6 +11,8 @@ import type {
   DevilsAdvocateCritique,
   DiscoveryQuestion,
   GroundedSource,
+  RefinementMethod,
+  RefinementScope,
   RiskTier,
   UserEvidenceItem,
 } from '../core/types';
@@ -191,9 +193,11 @@ export function apiGenerateCollaborations(params: {
     recommendedTechniques: CreativityTechniqueId[];
     modelUsed: string;
     promptVersion: string;
+    rubricVersion?: string;
     sources: GroundedSource[];
     researchFailed?: boolean;
     researchDisclosure?: string;
+    rawOutputSnapshot?: string;
   }>(
     '/api/ai/generate-collaborations',
     params,
@@ -292,7 +296,10 @@ export function apiRefineConcept(params: {
   brandProfile: BrandIntelligenceProfile | null;
   concept: CollaborationConcept;
   previousEvaluation?: ConceptEvaluation;
-  feedback: string;
+  method?: RefinementMethod;
+  scope?: RefinementScope;
+  selectedWeaknesses?: string[];
+  feedback?: string;
   updatedConstraints?: string;
 }) {
   return postJson<{
@@ -302,6 +309,9 @@ export function apiRefineConcept(params: {
     strategicTradeOffs: string[];
     evidenceVsConceptChanges: string;
     newEvaluation: ConceptEvaluation;
+    partnerChanged: boolean;
+    scopeApplied: RefinementScope;
+    methodApplied: RefinementMethod;
     promptVersion: string;
   }>('/api/ai/refine-concept', params, `refine-${params.concept.id}`);
 }

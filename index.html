@@ -3,12 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>CollabForgeAI — Extraordinary brands. Unexpected possibilities.</title>
+    <title>CollabForgeAI: Extraordinary brands. Unexpected possibilities.</title>
     <meta
       name="description"
       content="An evidence-based strategic brand collaboration ideation, evaluation, and prototyping platform."
     />
-    <meta property="og:title" content="CollabForgeAI — Strategic Brand Collaboration Intelligence" />
+    <meta property="og:title" content="CollabForgeAI: Strategic Brand Collaboration Intelligence" />
     <meta
       property="og:description"
       content="Extraordinary brands. Unexpected possibilities. Discover, critically evaluate, refine, and prototype unconventional brand partnerships."
@@ -21,8 +21,15 @@
       href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap"
       rel="stylesheet"
     />
+    <script>
+      try {
+        if (localStorage.getItem('collabforge_ai_theme_v1') === 'dark') {
+          document.documentElement.classList.add('dark');
+        }
+      } catch (e) {}
+    </script>
   </head>
-  <body class="bg-[#101010] text-[#F3F0E9] antialiased selection:bg-[#C6A66B]/30 selection:text-[#F3F0E9]">
+  <body class="bg-[var(--cf-bg)] text-[var(--cf-text)] antialiased selection:bg-[#C6A66B]/30 selection:text-[var(--cf-text)]">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

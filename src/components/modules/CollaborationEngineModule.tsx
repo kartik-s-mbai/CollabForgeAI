@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
   BarChart3,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Edit3,
@@ -12,6 +13,7 @@ import {
   MessageSquarePlus,
   Plus,
   RefreshCw,
+  RotateCcw,
   Sparkles,
   ThumbsDown,
   Trash2,
@@ -23,6 +25,7 @@ import {
   countContributionsByActor,
   inferConceptIdeationMode,
 } from '../../core/conceptLifecycle';
+import { analyzePortfolioDiversity } from '../../core/refinementRules';
 import { IDEATION_MODE_METADATA, TECHNIQUE_METADATA } from '../../core/rubric';
 import type {
   BrandIntelligenceProfile,
@@ -43,7 +46,7 @@ import {
   apiGenerateCollaborations,
   ApiClientError,
 } from '../../services/apiClient';
-import { AiLoadingPanel, ErrorBanner } from '../ErrorBanner';
+import { AiLoadingPanel, ApiEstimateNotice, ErrorBanner } from '../ErrorBanner';
 import { InlineSourceLinks, SourceCardList } from '../SourcePresentation';
 import { UserEvidenceManager } from '../UserEvidenceManager';
 import {
@@ -64,6 +67,9 @@ interface CollaborationEngineModuleProps {
   concepts: CollaborationConcept[];
   evaluations: Record<string, ConceptEvaluation>;
   evaluatedIds: Set<string>;
+  deletedConceptName?: string;
+  onRestoreDeletedConcept?: () => void;
+  onDismissDeletedConcept?: () => void;
   onUpdateTechniqueState: (
     techniques: CreativityTechniqueId[],
     rationale: string,
@@ -81,6 +87,7 @@ interface CollaborationEngineModuleProps {
   onSelectForStudio: (conceptId: string) => void;
   onGoToBrandIntelligence: () => void;
   onProceedToEvaluation?: () => void;
+  onLoadDemoSession?: () => void;
 }
 
 const SELECTABLE_TECHNIQUES: CreativityTechniqueId[] = [
@@ -93,6 +100,21 @@ const SELECTABLE_TECHNIQUES: CreativityTechniqueId[] = [
 
 const MODE_ORDER: IdeationMode[] = ['ai-led', 'human-led', 'collaborative'];
 
+const TIER_GROUP_META: Record<RiskTier, { title: string; subtitle: string }> = {
+  Safe: {
+    title: 'Safe Tier · Near-Adjacency & Proven Fit',
+    subtitle: 'Lower operational friction, clear channel synergy, and faster launch readiness.',
+  },
+  Balanced: {
+    title: 'Balanced Tier · Distinctive Cross-Industry Synergy',
+    subtitle: 'Original co-creation pairing complementary capabilities with manageable execution risk.',
+  },
+  Bold: {
+    title: 'Bold Tier · Category-Redefining Exploration',
+    subtitle: 'High-upside strategic stretch challenging category conventions and requiring pilot validation.',
+  },
+};
+
 export function CollaborationEngineModule({
   brief,
   brandProfile,
@@ -102,6 +124,9 @@ export function CollaborationEngineModule({
   concepts,
   evaluations,
   evaluatedIds,
+  deletedConceptName,
+  onRestoreDeletedConcept,
+  onDismissDeletedConcept,
   onUpdateTechniqueState,
   onUpdateConcepts,
   onManualEditConcept,
@@ -111,6 +136,7 @@ export function CollaborationEngineModule({
   onSelectForStudio,
   onGoToBrandIntelligence,
   onProceedToEvaluation,
+  onLoadDemoSession,
 }: CollaborationEngineModuleProps) {
   const [activeMode, setActiveMode] = useState<IdeationMode>('ai-led');
   const [studioOpen, setStudioOpen] = useState<boolean>(true);
@@ -656,10 +682,884 @@ export function CollaborationEngineModule({
   const activeConceptsCount = concepts.filter((c) => !c.rejected).length;
   const rejectedCount = concepts.filter((c) => c.rejected).length;
 
+  const diversitySummary = useMemo(
+    () => (activeConceptsCount >= 3 ? analyzePortfolioDiversity(concepts) : null),
+    [concepts, activeConceptsCount]
+  );
+
   const nextActionHint =
     activeConceptsCount === 0
       ? 'Select AI-Led, Human-Led, or Collaborative mode below to add your first partnership concept.'
       : `${activeConceptsCount} active concept${activeConceptsCount === 1 ? '' : 's'} ready. Click Evaluate & Research on any card or Continue to Evaluate.`;
+
+  const renderConceptCard = (concept: CollaborationConcept) => {
+    const isRegenerating = loadingMode === concept.id;
+    const isEvaluated = evaluatedIds.has(concept.id);
+    const currentEval = evaluations[concept.id];
+    const needsReassessment = Boolean(currentEval?.needsReassessment);
+    const mode = inferConceptIdeationMode(concept);
+    const contribs = countContributionsByActor(concept);
+    const isEditing = editingId === concept.id && editDraft !== null;
+
+    const originLabel =
+      mode === 'human-led'
+        ? 'Human-Led'
+        : mode === 'collaborative'
+          ? 'Collaborative'
+          : 'AI-Led';
+
+    const hasConflicts = Boolean(
+      concept.briefAlignmentCheck &&
+        !concept.briefAlignmentCheck.aligned &&
+        concept.briefAlignmentCheck.conflicts.length > 0
+    );
+
+    return (
+      <article
+        key={concept.id}
+        className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5 flex flex-col justify-between space-y-4"
+      >
+        {isEditing && editDraft ? (
+          /* Inline Manual Edit View */
+          <div className="space-y-3.5">
+            <div className="flex items-center justify-between border-b border-[var(--cf-border)] pb-2.5">
+              <div>
+                <span className="text-[11px] uppercase tracking-wider text-[var(--cf-gold-text)] font-medium">
+                  Manual Revision · Preserves v{concept.versionNumber}
+                </span>
+                <h3 className="font-serif text-xl text-[var(--cf-text)]">
+                  Editing: {concept.conceptName}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingId(null);
+                  setEditDraft(null);
+                }}
+                className="text-xs text-[var(--cf-text-muted)] hover:text-[var(--cf-text)]"
+              >
+                Cancel
+              </button>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2 text-xs">
+              <div className="space-y-1">
+                <label className="text-[var(--cf-gold-soft-text)]">Concept Name *</label>
+                <input
+                  type="text"
+                  value={editDraft.conceptName}
+                  onChange={(e) =>
+                    setEditDraft({ ...editDraft, conceptName: e.target.value })
+                  }
+                  className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-1.5 text-[var(--cf-text)]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[var(--cf-gold-soft-text)]">Partner Brand *</label>
+                <input
+                  type="text"
+                  value={editDraft.partnerBrand}
+                  onChange={(e) =>
+                    setEditDraft({ ...editDraft, partnerBrand: e.target.value })
+                  }
+                  className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-1.5 text-[var(--cf-text)]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[var(--cf-gold-soft-text)]">Collaboration Type</label>
+                <select
+                  value={editDraft.collaborationType}
+                  onChange={(e) =>
+                    setEditDraft({
+                      ...editDraft,
+                      collaborationType: e.target.value as Exclude<
+                        CollaborationType,
+                        'open'
+                      >,
+                    })
+                  }
+                  className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-1.5 text-[var(--cf-text)]"
+                >
+                  <option value="product">Product</option>
+                  <option value="service">Service</option>
+                  <option value="experience">Experience</option>
+                  <option value="campaign">Campaign</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-[var(--cf-gold-soft-text)]">Risk Tier</label>
+                <select
+                  value={editDraft.riskTier}
+                  onChange={(e) =>
+                    setEditDraft({
+                      ...editDraft,
+                      riskTier: e.target.value as RiskTier,
+                    })
+                  }
+                  className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-1.5 text-[var(--cf-text)]"
+                >
+                  <option value="Safe">Safe</option>
+                  <option value="Balanced">Balanced</option>
+                  <option value="Bold">Bold</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-1 text-xs">
+              <label className="text-[var(--cf-gold-soft-text)]">Concept Description *</label>
+              <AutoGrowTextarea
+                minRows={1}
+                value={editDraft.description}
+                onChange={(e) =>
+                  setEditDraft({ ...editDraft, description: e.target.value })
+                }
+                className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-1.5 text-[var(--cf-text)]"
+              />
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2 text-xs">
+              <div className="space-y-1">
+                <label className="text-[var(--cf-gold-soft-text)]">
+                  Business Objectives
+                </label>
+                <AutoGrowTextarea
+                  minRows={1}
+                  value={editDraft.businessObjectiveAddressed}
+                  onChange={(e) =>
+                    setEditDraft({
+                      ...editDraft,
+                      businessObjectiveAddressed: e.target.value,
+                    })
+                  }
+                  className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-1.5 text-[var(--cf-text)]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[var(--cf-gold-soft-text)]">Target Audience</label>
+                <AutoGrowTextarea
+                  minRows={1}
+                  value={editDraft.targetAudience}
+                  onChange={(e) =>
+                    setEditDraft({
+                      ...editDraft,
+                      targetAudience: e.target.value,
+                    })
+                  }
+                  className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-1.5 text-[var(--cf-text)]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[var(--cf-gold-soft-text)]">
+                  {brief.primaryBrand || 'Focal Brand'} Contribution
+                </label>
+                <input
+                  type="text"
+                  value={editDraft.primaryBrandContribution}
+                  onChange={(e) =>
+                    setEditDraft({
+                      ...editDraft,
+                      primaryBrandContribution: e.target.value,
+                    })
+                  }
+                  className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-1.5 text-[var(--cf-text)]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[var(--cf-gold-soft-text)]">Partner Contribution</label>
+                <input
+                  type="text"
+                  value={editDraft.partnerBrandContribution}
+                  onChange={(e) =>
+                    setEditDraft({
+                      ...editDraft,
+                      partnerBrandContribution: e.target.value,
+                    })
+                  }
+                  className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-1.5 text-[var(--cf-text)]"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1 text-xs">
+              <label className="text-[var(--cf-gold-soft-text)]">
+                Strategic Rationale &amp; Creative Connection
+              </label>
+              <AutoGrowTextarea
+                minRows={1}
+                value={editDraft.creativeConnectionExplanation}
+                onChange={(e) =>
+                  setEditDraft({
+                    ...editDraft,
+                    creativeConnectionExplanation: e.target.value,
+                  })
+                }
+                className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-1.5 text-[var(--cf-text)]"
+              />
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2 text-xs">
+              <div className="space-y-1">
+                <label className="text-[var(--cf-gold-soft-text)]">
+                  Preliminary Risks &amp; Assumptions (1 per line)
+                </label>
+                <AutoGrowTextarea
+                  minRows={1}
+                  value={editDraft.risksText}
+                  onChange={(e) =>
+                    setEditDraft({ ...editDraft, risksText: e.target.value })
+                  }
+                  className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-1.5 text-[var(--cf-text)]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[var(--cf-gold-soft-text)]">
+                  Additional Information
+                </label>
+                <AutoGrowTextarea
+                  minRows={1}
+                  value={editDraft.additionalInformation}
+                  onChange={(e) =>
+                    setEditDraft({
+                      ...editDraft,
+                      additionalInformation: e.target.value,
+                    })
+                  }
+                  className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-1.5 text-[var(--cf-text)]"
+                />
+              </div>
+            </div>
+
+            <UserEvidenceManager
+              items={editDraft.userEvidence}
+              onChange={(userEvidence) =>
+                setEditDraft({ ...editDraft, userEvidence })
+              }
+              compact
+            />
+
+            <div className="space-y-1 text-xs">
+              <label className="text-[var(--cf-gold-text)] font-medium">
+                Revision Note (Recorded in Version History)
+              </label>
+              <input
+                type="text"
+                value={editDraft.editSummary}
+                onChange={(e) =>
+                  setEditDraft({ ...editDraft, editSummary: e.target.value })
+                }
+                placeholder="Summarize what you changed and why..."
+                className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-1.5 text-[var(--cf-text)]"
+              />
+            </div>
+
+            {isEvaluated && (
+              <p className="text-[11px] text-[var(--cf-warn-text)] border border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] px-3 py-2">
+                Saving this manual edit will preserve v{concept.versionNumber} and mark
+                the existing evaluation as requiring reassessment.
+              </p>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingId(null);
+                  setEditDraft(null);
+                }}
+                className="border border-[var(--cf-border)] px-3 py-1.5 text-xs text-[var(--cf-text-muted)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSaveManualEdit(concept.id)}
+                className="bg-[var(--cf-gold)] px-4 py-1.5 text-xs font-semibold text-[var(--cf-gold-on-bg)]"
+              >
+                Save Manual Revision (v{concept.versionNumber + 1})
+              </button>
+            </div>
+          </div>
+        ) : (
+          /* Read View: Summary-First Upfront + Progressive Disclosure */
+          <>
+            <div className="space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--cf-text-muted)] border-b border-[var(--cf-border)] pb-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-medium text-[var(--cf-gold-text)]">
+                    {concept.riskTier} Tier
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="capitalize">{concept.collaborationType}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1">
+                    {concept.creativeMechanismTag ||
+                      TECHNIQUE_METADATA[concept.techniqueUsed]?.shortLabel ||
+                      concept.techniqueUsed}
+                    <ContextualHint
+                      label={`Creativity technique: ${TECHNIQUE_METADATA[concept.techniqueUsed]?.label || concept.techniqueUsed}`}
+                      detail={
+                        concept.techniqueInfluenceDetail ||
+                        TECHNIQUE_METADATA[concept.techniqueUsed]?.description ||
+                        'Structured creative mechanism used to originate this partnership.'
+                      }
+                    />
+                  </span>
+                  {concept.branchedFromConceptId && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="border border-[var(--cf-gold)]/50 bg-[var(--cf-gold-soft-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--cf-gold-text)]">
+                        Pivot Branch (from v{concept.branchedFromVersion || 1})
+                      </span>
+                    </>
+                  )}
+                </div>
+                <span className="font-mono text-[11px] text-[var(--cf-gold-soft-text)]">
+                  {originLabel} · v{concept.versionNumber} · H:{contribs.human}/AI:{contribs.ai}
+                </span>
+              </div>
+
+              {needsReassessment && (
+                <div className="border border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] px-3.5 py-2 text-xs text-[var(--cf-warn-text)] flex items-center justify-between gap-3">
+                  <span>
+                    Reassessment Required: concept edited after last evaluation.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onSelectForEvaluation(concept.id)}
+                    className="underline underline-offset-4 font-medium text-[var(--cf-gold-text)] shrink-0"
+                  >
+                    Re-Evaluate
+                  </button>
+                </div>
+              )}
+
+              {hasConflicts && concept.briefAlignmentCheck && (
+                <div className="border border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] px-3.5 py-2.5 text-xs space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-[var(--cf-warn-text)]">
+                      <AlertTriangle className="h-3.5 w-3.5 text-[var(--cf-gold-text)]" />
+                      Brief Constraint Tension ({concept.briefAlignmentCheck.conflicts.length})
+                    </span>
+                    {concept.briefConflictsAcknowledged ? (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--cf-ok-text)]">
+                        <CheckCircle2 className="h-3 w-3" />
+                        Trade-Off Acknowledged
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateConcepts(
+                            concepts.map((c) =>
+                              c.id === concept.id
+                                ? { ...c, briefConflictsAcknowledged: true }
+                                : c
+                            )
+                          )
+                        }
+                        className="border border-[var(--cf-warn-border)] bg-[var(--cf-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--cf-warn-text)] hover:border-[var(--cf-gold)]"
+                      >
+                        Acknowledge Trade-Off
+                      </button>
+                    )}
+                  </div>
+                  <ul className="space-y-1 text-[11px] text-[var(--cf-warn-text)]">
+                    {concept.briefAlignmentCheck.conflicts.map((conf, cIdx) => (
+                      <li key={cIdx}>
+                        <strong>{conf.constraint}:</strong> {conf.tension}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div>
+                <div className="text-xs text-[var(--cf-gold-soft-text)] font-medium">
+                  {brief.primaryBrand || 'Focal Brand'} × {concept.partnerBrand}
+                </div>
+                <h3 className="font-serif text-2xl font-medium text-[var(--cf-text)] mt-0.5">
+                  {concept.conceptName}
+                </h3>
+              </div>
+
+              <p className="text-sm leading-relaxed text-[var(--cf-text)]">
+                {concept.description}
+              </p>
+
+              <div className="grid gap-3 sm:grid-cols-2 border-t border-[var(--cf-border)] pt-3 text-xs">
+                <div>
+                  <div className="text-[var(--cf-gold-text)] font-medium mb-1">
+                    {brief.primaryBrand || 'Primary Brand'} Contribution
+                  </div>
+                  <p className="text-[var(--cf-text-secondary)] leading-relaxed">
+                    {concept.primaryBrandContribution}
+                  </p>
+                </div>
+                <div>
+                  <div className="text-[var(--cf-gold-text)] font-medium mb-1">
+                    {concept.partnerBrand} Contribution
+                  </div>
+                  <p className="text-[var(--cf-text-secondary)] leading-relaxed">
+                    {concept.partnerBrandContribution}
+                  </p>
+                </div>
+              </div>
+
+              <ExpandablePanel
+                title="Partner Replacement, Originality & Sources"
+                open={Boolean(expandedConceptDetails[concept.id])}
+                onOpenChange={(next) =>
+                  setExpandedConceptDetails((prev) => ({
+                    ...prev,
+                    [concept.id]: next,
+                  }))
+                }
+                rightSummary={
+                  <span className="font-mono text-[11px] text-[var(--cf-text-muted)]">
+                    {concept.preliminaryRisksAndAssumptions.length} risks ·{' '}
+                    {concept.sources.length + (concept.userEvidence?.length || 0)} sources
+                  </span>
+                }
+              >
+                <div className="space-y-3 text-xs">
+                  {concept.partnerReplacementCheck && (
+                    <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-3.5 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-medium uppercase tracking-wider text-[11px] text-[var(--cf-gold-text)]">
+                          Partner Replacement Check
+                        </span>
+                        {concept.partnerReplacementCheck.isPrimarilyDistributionArrangement && (
+                          <span className="border border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] px-2 py-0.5 text-[10px] font-medium text-[var(--cf-warn-text)]">
+                            Primarily Distribution Arrangement
+                          </span>
+                        )}
+                      </div>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <div>
+                          <span className="text-[var(--cf-gold-soft-text)] font-medium">
+                            {brief.primaryBrand || 'Primary'} Distinctive Value:{' '}
+                          </span>
+                          <span className="text-[var(--cf-text-secondary)]">
+                            {concept.partnerReplacementCheck.primaryDistinctiveValue}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[var(--cf-gold-soft-text)] font-medium">
+                            {concept.partnerBrand} Distinctive Value:{' '}
+                          </span>
+                          <span className="text-[var(--cf-text-secondary)]">
+                            {concept.partnerReplacementCheck.partnerDistinctiveValue}
+                          </span>
+                        </div>
+                      </div>
+                      <div>
+                        <span className="text-[var(--cf-gold-soft-text)] font-medium">
+                          Combined Enablement:{' '}
+                        </span>
+                        <span className="text-[var(--cf-text)]">
+                          {concept.partnerReplacementCheck.combinedEnablement}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[var(--cf-gold-soft-text)] font-medium">
+                          Generic Substitute Test:{' '}
+                        </span>
+                        <span className="text-[var(--cf-text-secondary)]">
+                          {concept.partnerReplacementCheck.substitutabilityAssessment}
+                        </span>
+                      </div>
+                      <p className="text-[var(--cf-text-muted)] italic">
+                        {concept.partnerReplacementCheck.assessmentSummary}
+                      </p>
+                    </div>
+                  )}
+
+                  {concept.techniqueInfluenceDetail && (
+                    <div>
+                      <span className="text-[var(--cf-gold-soft-text)] font-medium">
+                        Creativity Technique Influence:{' '}
+                      </span>
+                      <span className="text-[var(--cf-text-secondary)]">
+                        {concept.techniqueInfluenceDetail}
+                      </span>
+                    </div>
+                  )}
+
+                  <div>
+                    <span className="text-[var(--cf-gold-soft-text)] font-medium">
+                      Strategic Rationale:{' '}
+                    </span>
+                    <span className="text-[var(--cf-text-secondary)]">
+                      {concept.creativeConnectionExplanation}
+                    </span>
+                  </div>
+                  {concept.targetAudience && (
+                    <div>
+                      <span className="text-[var(--cf-gold-soft-text)] font-medium">
+                        Target Audience:{' '}
+                      </span>
+                      <span className="text-[var(--cf-text-secondary)]">
+                        {concept.targetAudience}
+                      </span>
+                    </div>
+                  )}
+                  <div>
+                    <span className="text-[var(--cf-gold-soft-text)] font-medium">
+                      Consumer Opportunity:{' '}
+                    </span>
+                    <span className="text-[var(--cf-text-secondary)]">
+                      {concept.consumerProblemOrOpportunity}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[var(--cf-gold-soft-text)] font-medium">
+                      Strategic Value:{' '}
+                    </span>
+                    <span className="text-[var(--cf-text-secondary)]">
+                      {concept.potentialStrategicValue}
+                    </span>
+                  </div>
+                  {concept.additionalInformation && (
+                    <div>
+                      <span className="text-[var(--cf-gold-soft-text)] font-medium">
+                        Additional Notes:{' '}
+                      </span>
+                      <span className="text-[var(--cf-text-secondary)]">
+                        {concept.additionalInformation}
+                      </span>
+                    </div>
+                  )}
+                  {concept.creativeIntentPreservationNote && (
+                    <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-3 space-y-1">
+                      <div className="text-[var(--cf-gold-text)] font-medium">
+                        Collaborative Creative Intent Note
+                      </div>
+                      <p className="text-[var(--cf-text-secondary)]">
+                        {concept.creativeIntentPreservationNote}
+                      </p>
+                    </div>
+                  )}
+                  {(concept.originalityAssessment ||
+                    concept.comparableExistingCollaborations.length > 0) && (
+                    <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-3.5 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-medium uppercase tracking-wider text-[11px] text-[var(--cf-gold-text)]">
+                          Originality &amp; Precedent Check
+                        </span>
+                        {concept.originalityAssessment && (
+                          <span
+                            className={`border px-2 py-0.5 text-[10px] font-medium ${
+                              concept.originalityAssessment.searchStatus === 'precedents-found'
+                                ? 'border-[var(--cf-gold)]/50 bg-[var(--cf-gold-soft-bg)] text-[var(--cf-gold-soft-text)]'
+                                : concept.originalityAssessment.searchStatus === 'no-precedent-found'
+                                  ? 'border-[var(--cf-border)] bg-[var(--cf-surface)] text-[var(--cf-text-secondary)]'
+                                  : 'border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] text-[var(--cf-warn-text)]'
+                            }`}
+                          >
+                            {concept.originalityAssessment.searchStatus === 'precedents-found'
+                              ? 'Comparable Precedents Found'
+                              : concept.originalityAssessment.searchStatus === 'no-precedent-found'
+                                ? 'No Precedent in Search Results'
+                                : 'Precedent Search Unavailable'}
+                          </span>
+                        )}
+                      </div>
+
+                      {concept.originalityAssessment ? (
+                        <div className="space-y-1.5 text-[var(--cf-text-secondary)]">
+                          {concept.originalityAssessment.searchStatus === 'no-precedent-found' && (
+                            <p className="text-[var(--cf-text)] font-medium">
+                              No comparable precedent found in the available search results.{' '}
+                              <span className="font-normal text-[var(--cf-text-muted)]">
+                                (Absence of search hits does not by itself prove absolute novelty.)
+                              </span>
+                            </p>
+                          )}
+                          {concept.originalityAssessment.searchStatus === 'search-unavailable' && (
+                            <p className="text-[var(--cf-warn-text)]">
+                              Live web precedent search was unavailable during generation; external novelty remains unverified.
+                            </p>
+                          )}
+                          {concept.originalityAssessment.closestComparable && (
+                            <div>
+                              <span className="text-[var(--cf-gold-soft-text)] font-medium">
+                                Closest Comparable:{' '}
+                              </span>
+                              <span>{concept.originalityAssessment.closestComparable}</span>
+                            </div>
+                          )}
+                          {concept.originalityAssessment.supportingSource && (
+                            <div>
+                              <span className="text-[var(--cf-gold-soft-text)] font-medium">
+                                Precedent Reference:{' '}
+                              </span>
+                              <span className="break-all">{concept.originalityAssessment.supportingSource}</span>
+                            </div>
+                          )}
+                          {concept.originalityAssessment.similarities && (
+                            <div>
+                              <span className="text-[var(--cf-gold-soft-text)] font-medium">
+                                Shared Elements:{' '}
+                              </span>
+                              <span>{concept.originalityAssessment.similarities}</span>
+                            </div>
+                          )}
+                          {concept.originalityAssessment.meaningfulDifferences && (
+                            <div>
+                              <span className="text-[var(--cf-gold-soft-text)] font-medium">
+                                Meaningful Differences:{' '}
+                              </span>
+                              <span>{concept.originalityAssessment.meaningfulDifferences}</span>
+                            </div>
+                          )}
+                          {concept.originalityAssessment.remainingUncertainty && (
+                            <p className="text-[var(--cf-text-muted)] italic">
+                              Remaining Uncertainty: {concept.originalityAssessment.remainingUncertainty}
+                            </p>
+                          )}
+                        </div>
+                      ) : null}
+
+                      {concept.comparableExistingCollaborations.length > 0 && (
+                        <div className="text-[var(--cf-text-secondary)] pt-1 border-t border-[var(--cf-border)]/60">
+                          <span className="text-[var(--cf-gold-soft-text)] font-medium">
+                            Researched Precedents:{' '}
+                          </span>
+                          {concept.comparableExistingCollaborations.join(' · ')}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {concept.preliminaryRisksAndAssumptions.length > 0 && (
+                    <div className="text-[var(--cf-text-secondary)]">
+                      <span className="text-[var(--cf-gold-soft-text)] font-medium">
+                        Preliminary Risks:{' '}
+                      </span>
+                      {concept.preliminaryRisksAndAssumptions.join(' · ')}
+                    </div>
+                  )}
+                  {concept.userEvidence && concept.userEvidence.length > 0 && (
+                    <div className="border-t border-[var(--cf-border)] pt-2 space-y-1">
+                      <div className="text-[var(--cf-gold-soft-text)] font-medium">
+                        User-Provided Evidence ({concept.userEvidence.length}):
+                      </div>
+                      {concept.userEvidence.map((ue) => (
+                        <div key={ue.id} className="text-[var(--cf-text-secondary)]">
+                          · [{ue.insightType}] {ue.title}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {concept.sources.length > 0 && (
+                    <div className="border-t border-[var(--cf-border)] pt-2 space-y-1">
+                      <div className="text-[var(--cf-gold-text)] font-medium">
+                        Concept Grounding Sources ({concept.sources.length}):
+                      </div>
+                      <InlineSourceLinks sources={concept.sources} />
+                    </div>
+                  )}
+                </div>
+              </ExpandablePanel>
+
+              {concept.rejected && concept.rejectionReason && (
+                <div className="border border-[var(--cf-danger-border)] bg-[var(--cf-danger-bg)] p-3 text-xs text-[var(--cf-danger-text)]">
+                  Rejection rationale: {concept.rejectionReason}
+                </div>
+              )}
+            </div>
+
+            {/* Confirmation & Action Bars */}
+            {confirmReplaceId === concept.id ? (
+              <div className="border-t border-[var(--cf-warn-border)] pt-4 space-y-2 text-xs">
+                <p className="text-[var(--cf-warn-text)]">
+                  This concept contains manual authorship, collaborative work, or an
+                  existing evaluation. Replace it with a newly generated AI concept?
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void executeRegenerateSingle(concept)}
+                    className="bg-[var(--cf-gold)] px-3 py-1.5 font-semibold text-[var(--cf-gold-on-bg)]"
+                  >
+                    Confirm Replace
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReplaceId(null)}
+                    className="border border-[var(--cf-border)] px-3 py-1.5 text-[var(--cf-text-muted)]"
+                  >
+                    Keep Current Concept
+                  </button>
+                </div>
+              </div>
+            ) : confirmDeleteId === concept.id ? (
+              <div className="border-t border-[var(--cf-danger-border)] pt-4 space-y-2 text-xs">
+                <p className="text-[var(--cf-danger-text)]">
+                  Remove &ldquo;{concept.conceptName}&rdquo; from this session portfolio? (You can undo immediately after removal.)
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDeleteConcept(concept.id);
+                      setConfirmDeleteId(null);
+                    }}
+                    className="bg-[var(--cf-danger-border)] px-3 py-1.5 text-white font-medium"
+                  >
+                    Confirm Remove
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteId(null)}
+                    className="border border-[var(--cf-border)] px-3 py-1.5 text-[var(--cf-text-muted)]"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : rejectingId === concept.id ? (
+              <div className="border-t border-[var(--cf-border)] pt-4 space-y-2">
+                <label
+                  htmlFor={`reject-reason-${concept.id}`}
+                  className="block text-xs text-[var(--cf-gold-soft-text)]"
+                >
+                  Why are you rejecting this concept? (Saved to session log)
+                </label>
+                <input
+                  id={`reject-reason-${concept.id}`}
+                  type="text"
+                  value={rejectionReason}
+                  onChange={(e) => setRejectionReason(e.target.value)}
+                  placeholder="e.g., Price tier mismatch, capability gap too wide..."
+                  className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-1.5 text-xs text-[var(--cf-text)]"
+                />
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleConfirmReject(concept.id)}
+                    className="bg-[var(--cf-danger-border)] px-3 py-1.5 text-xs text-white font-medium"
+                  >
+                    Confirm Reject
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRejectingId(null);
+                      setRejectionReason('');
+                    }}
+                    className="border border-[var(--cf-border)] px-3 py-1.5 text-xs text-[var(--cf-text-muted)]"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="border-t border-[var(--cf-border)] pt-4 space-y-3">
+                {!concept.rejected && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onSelectForEvaluation(concept.id)}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 bg-[var(--cf-gold)] px-3.5 py-2 text-xs font-semibold text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)] transition-colors whitespace-nowrap"
+                    >
+                      <BarChart3 className="h-3.5 w-3.5" />
+                      {isEvaluated
+                        ? needsReassessment
+                          ? 'Reassess & Audit'
+                          : 'View Evaluation'
+                        : 'Evaluate & Research'}
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSelectForRefinement(concept.id)}
+                      className="inline-flex items-center gap-1 border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-xs text-[var(--cf-gold-soft-text)] hover:border-[var(--cf-gold)] whitespace-nowrap"
+                    >
+                      <GitBranch className="h-3 w-3 text-[var(--cf-gold-text)]" />
+                      Refine
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSelectForStudio(concept.id)}
+                      className="inline-flex items-center gap-1 border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-xs text-[var(--cf-gold-soft-text)] hover:border-[var(--cf-gold)] whitespace-nowrap"
+                    >
+                      <Layers className="h-3 w-3 text-[var(--cf-gold-text)]" />
+                      Prototype
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {!concept.rejected && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openEditorForConcept(concept)}
+                        className="inline-flex items-center gap-1.5 border border-[var(--cf-border)] px-2.5 py-1.5 text-xs text-[var(--cf-gold-soft-text)] hover:border-[var(--cf-gold)] whitespace-nowrap"
+                      >
+                        <Edit3 className="h-3 w-3 text-[var(--cf-gold-text)]" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRequestReplace(concept)}
+                        disabled={loadingMode !== null}
+                        className="inline-flex items-center gap-1.5 border border-[var(--cf-border)] px-2.5 py-1.5 text-xs text-[var(--cf-text-muted)] hover:text-[var(--cf-text)] hover:border-[var(--cf-gold)] disabled:opacity-50 whitespace-nowrap"
+                      >
+                        <RefreshCw
+                          className={`h-3 w-3 ${isRegenerating ? 'animate-spin' : ''}`}
+                        />
+                        {isRegenerating ? 'Replacing...' : 'Replace'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRejectingId(concept.id)}
+                        className="inline-flex items-center gap-1.5 border border-[var(--cf-border)] px-2.5 py-1.5 text-xs text-[var(--cf-text-muted)] hover:text-[var(--cf-danger-text)] whitespace-nowrap"
+                      >
+                        <ThumbsDown className="h-3 w-3" />
+                        Reject
+                      </button>
+                    </>
+                  )}
+                  {concept.rejected && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateConcepts(
+                          concepts.map((c) =>
+                            c.id === concept.id
+                              ? {
+                                  ...c,
+                                  rejected: false,
+                                  rejectionReason: undefined,
+                                }
+                              : c
+                          )
+                        )
+                      }
+                      className="border border-[var(--cf-border)] px-3 py-1.5 text-xs text-[var(--cf-gold-soft-text)] hover:border-[var(--cf-gold)]"
+                    >
+                      Restore Concept
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteId(concept.id)}
+                    aria-label={`Remove ${concept.conceptName}`}
+                    className="inline-flex items-center gap-1 border border-[var(--cf-border)] px-2.5 py-1.5 text-xs text-[var(--cf-text-muted)] hover:text-[var(--cf-danger-text)]"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Remove
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </article>
+    );
+  };
 
   return (
     <div className="space-y-5">
@@ -674,16 +1574,16 @@ export function CollaborationEngineModule({
               type="button"
               onClick={() => setStudioOpen((v) => !v)}
               aria-expanded={studioOpen}
-              className="inline-flex items-center gap-2 border border-[#C6A66B] bg-[#1B1B1B] px-3.5 py-2 text-xs font-medium text-[#E4D4B5] hover:bg-[#C6A66B]/15 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 border border-[var(--cf-gold)] bg-[var(--cf-surface)] px-3.5 py-2 text-xs font-medium text-[var(--cf-gold-soft-text)] hover:bg-[var(--cf-gold-soft-bg)] transition-colors whitespace-nowrap shrink-0"
             >
               {studioOpen ? (
                 <>
-                  <ChevronUp className="h-3.5 w-3.5 text-[#C6A66B]" />
+                  <ChevronUp className="h-3.5 w-3.5 text-[var(--cf-gold-text)]" />
                   Hide Studio
                 </>
               ) : (
                 <>
-                  <Plus className="h-3.5 w-3.5 text-[#C6A66B]" />
+                  <Plus className="h-3.5 w-3.5 text-[var(--cf-gold-text)]" />
                   Add or Generate Concepts
                 </>
               )}
@@ -696,7 +1596,7 @@ export function CollaborationEngineModule({
         brief={brief}
         onEditBrief={onGoToBrandIntelligence}
         extraRight={
-          <span className="text-[#A09D96] whitespace-nowrap">
+          <span className="text-[var(--cf-text-muted)] whitespace-nowrap">
             {brandProfile
               ? brandProfile.confirmed
                 ? 'Brand Profile Confirmed'
@@ -705,6 +1605,38 @@ export function CollaborationEngineModule({
           </span>
         }
       />
+
+      {/* Undo Concept Removal Banner */}
+      {deletedConceptName && onRestoreDeletedConcept && (
+        <div
+          role="status"
+          data-testid="undo-delete-banner"
+          className="border border-[var(--cf-gold)] bg-[var(--cf-warn-bg)] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+        >
+          <span className="text-[var(--cf-warn-text)]">
+            Removed <strong>&ldquo;{deletedConceptName}&rdquo;</strong> from the portfolio.
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onRestoreDeletedConcept}
+              className="inline-flex items-center gap-1.5 bg-[var(--cf-gold)] px-3 py-1.5 font-semibold text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Undo Removal
+            </button>
+            {onDismissDeletedConcept && (
+              <button
+                type="button"
+                onClick={onDismissDeletedConcept}
+                className="border border-[var(--cf-border)] bg-[var(--cf-surface)] px-2.5 py-1.5 text-[var(--cf-text-muted)] hover:text-[var(--cf-text)]"
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Three Distinct Ideation Mode Cards */}
       <section aria-label="Ideation Modes" className="grid gap-2.5 md:grid-cols-3">
@@ -729,22 +1661,22 @@ export function CollaborationEngineModule({
               aria-pressed={isActive}
               className={`border px-4 py-3 text-left transition-colors space-y-1 ${
                 isActive
-                  ? 'border-[#C6A66B] bg-[#1B1B1B]'
-                  : 'border-[#2C2A27] bg-[#141414] hover:border-[#8A6D3B]'
+                  ? 'border-[var(--cf-gold)] bg-[var(--cf-surface)]'
+                  : 'border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] hover:border-[var(--cf-gold)]/70'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-2 text-xs uppercase tracking-[0.14em] text-[#C6A66B] font-medium">
+                <span className="inline-flex items-center gap-2 text-xs uppercase tracking-[0.14em] text-[var(--cf-gold-text)] font-medium">
                   <Icon className="h-3.5 w-3.5" />
                   {meta.label}
                 </span>
                 {isActive && (
-                  <span className="text-[11px] font-mono text-[#E4D4B5]">
+                  <span className="text-[11px] font-mono text-[var(--cf-gold-soft-text)]">
                     Active
                   </span>
                 )}
               </div>
-              <p className="text-xs leading-relaxed text-[#A09D96]">
+              <p className="text-xs leading-relaxed text-[var(--cf-text-muted)]">
                 {meta.description}
               </p>
             </button>
@@ -763,41 +1695,45 @@ export function CollaborationEngineModule({
                 : undefined
           }
           onDismiss={() => setError(null)}
+          onLoadDemoSession={onLoadDemoSession}
         />
       )}
 
       {/* Creation Studio Panels (Collapsible once concepts exist) */}
       {studioOpen && activeMode === 'ai-led' && (
-        <section className="border border-[#2C2A27] bg-[#1B1B1B] p-5 space-y-4">
-          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#2C2A27] pb-4">
+        <section className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--cf-border)] pb-4">
             <div>
-              <h2 className="font-serif text-2xl font-medium text-[#F3F0E9]">
-                AI-Led Automated Discovery & Generation
+              <h2 className="font-serif text-2xl font-medium text-[var(--cf-text)]">
+                AI-Led Automated Discovery &amp; Generation
               </h2>
-              <p className="text-xs text-[#A09D96]">
+              <p className="text-xs text-[var(--cf-text-muted)]">
                 Synthesizes 2 Safe, 2 Balanced, and 2 Bold concepts using
-                structured creativity methodologies and web grounding.
+                structured creativity methodologies, partner replacement checks, and web grounding.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleClickGeneratePortfolio}
-              disabled={loadingMode !== null}
-              className="inline-flex items-center gap-2 bg-[#C6A66B] px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-[#101010] hover:bg-[#E4D4B5] disabled:opacity-50 transition-colors whitespace-nowrap"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              Generate 6 Concepts
-            </button>
+            <div className="flex flex-col items-end gap-1.5">
+              <button
+                type="button"
+                onClick={handleClickGeneratePortfolio}
+                disabled={loadingMode !== null}
+                className="inline-flex items-center gap-2 bg-[var(--cf-gold)] px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)] disabled:opacity-50 transition-colors whitespace-nowrap"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Generate 6 Concepts
+              </button>
+              <ApiEstimateNotice action="ideate-portfolio" compact />
+            </div>
           </div>
 
           {confirmPortfolioReplace && (
-            <div className="border border-[#8A6D3B] bg-[#1D1912] p-4 flex flex-wrap items-center justify-between gap-4 text-xs">
-              <div className="space-y-1 text-[#E4D4B5]">
+            <div className="border border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] p-4 flex flex-wrap items-center justify-between gap-4 text-xs">
+              <div className="space-y-1 text-[var(--cf-warn-text)]">
                 <div className="font-medium flex items-center gap-1.5">
-                  <AlertTriangle className="h-3.5 w-3.5 text-[#C6A66B]" />
+                  <AlertTriangle className="h-3.5 w-3.5 text-[var(--cf-gold-text)]" />
                   Confirm Replacing Unedited AI Concepts
                 </div>
-                <p className="text-[#A09D96]">
+                <p className="text-[var(--cf-text-secondary)]">
                   Existing Human-Led, Collaborative, manually edited, evaluated,
                   and rejected concepts will be preserved. Unedited, unevaluated
                   AI-led concepts will be replaced by the new batch.
@@ -807,16 +1743,16 @@ export function CollaborationEngineModule({
                 <button
                   type="button"
                   onClick={() => setConfirmPortfolioReplace(false)}
-                  className="border border-[#2C2A27] px-3 py-1.5 text-[#A09D96] hover:text-[#F3F0E9]"
+                  className="border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3 py-1.5 text-[var(--cf-text-muted)] hover:text-[var(--cf-text)]"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={() => void executeGeneratePortfolio()}
-                  className="bg-[#C6A66B] px-4 py-1.5 font-semibold text-[#101010]"
+                  className="bg-[var(--cf-gold)] px-4 py-1.5 font-semibold text-[var(--cf-gold-on-bg)]"
                 >
-                  Confirm & Generate 6
+                  Confirm &amp; Generate 6
                 </button>
               </div>
             </div>
@@ -825,7 +1761,7 @@ export function CollaborationEngineModule({
           <div className="grid gap-6 lg:grid-cols-12">
             <div className="lg:col-span-8 space-y-3">
               <div className="flex items-center gap-1.5">
-                <span className="text-xs uppercase tracking-wider text-[#C6A66B]">
+                <span className="text-xs uppercase tracking-wider text-[var(--cf-gold-text)] font-medium">
                   Creativity Methodology Selection
                 </span>
                 <ContextualHint
@@ -844,8 +1780,8 @@ export function CollaborationEngineModule({
                       onClick={() => handleToggleTechnique(techId)}
                       className={`border px-3.5 py-2 text-xs transition-colors whitespace-nowrap ${
                         active
-                          ? 'border-[#C6A66B] bg-[#C6A66B]/15 text-[#F3F0E9] font-medium'
-                          : 'border-[#2C2A27] bg-[#101010] text-[#A09D96] hover:text-[#F3F0E9]'
+                          ? 'border-[var(--cf-gold)] bg-[var(--cf-gold-soft-bg)] text-[var(--cf-text)] font-medium'
+                          : 'border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] text-[var(--cf-text-muted)] hover:text-[var(--cf-text)]'
                       }`}
                     >
                       {meta.label}
@@ -853,7 +1789,7 @@ export function CollaborationEngineModule({
                   );
                 })}
               </div>
-              <p className="text-xs text-[#A09D96]">
+              <p className="text-xs text-[var(--cf-text-muted)]">
                 {selectedTechniques
                   .map((id) => TECHNIQUE_METADATA[id]?.description)
                   .join(' ')}
@@ -863,7 +1799,7 @@ export function CollaborationEngineModule({
             <div className="lg:col-span-4 space-y-2">
               <label
                 htmlFor="suggested-partner"
-                className="block text-xs uppercase tracking-wider text-[#C6A66B]"
+                className="block text-xs uppercase tracking-wider text-[var(--cf-gold-text)] font-medium"
               >
                 Suggest Specific Partner Brand (Optional)
               </label>
@@ -879,17 +1815,17 @@ export function CollaborationEngineModule({
                   )
                 }
                 placeholder="e.g., Bang & Olufsen, Leica, Rimowa"
-                className="w-full border border-[#2C2A27] bg-[#101010] px-3.5 py-2 text-sm text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
+                className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3.5 py-2 text-sm text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
               />
-              <p className="text-[11px] text-[#A09D96]">
+              <p className="text-[11px] text-[var(--cf-text-muted)]">
                 Leave blank for cross-industry autonomous partner discovery.
               </p>
             </div>
           </div>
 
           {techniqueRationale && (
-            <div className="border-t border-[#2C2A27] pt-4 text-xs text-[#E4D4B5]">
-              <span className="text-[#C6A66B] font-medium mr-2">
+            <div className="border-t border-[var(--cf-border)] pt-4 text-xs text-[var(--cf-gold-soft-text)]">
+              <span className="text-[var(--cf-gold-text)] font-medium mr-2">
                 Selection Rationale:
               </span>
               {techniqueRationale}
@@ -898,28 +1834,28 @@ export function CollaborationEngineModule({
         </section>
       )}
 
-      {/* MODE 2: HUMAN-LED IDEATION (Essential fields upfront + progressive optional panel) */}
+      {/* MODE 2: HUMAN-LED IDEATION */}
       {studioOpen && activeMode === 'human-led' && (
-        <section className="border border-[#C6A66B]/60 bg-[#1B1B1B] p-5 space-y-4">
-          <div className="border-b border-[#2C2A27] pb-3 space-y-0.5">
-            <span className="text-[11px] uppercase tracking-wider text-[#C6A66B]">
+        <section className="border border-[var(--cf-gold)]/60 bg-[var(--cf-surface)] p-5 space-y-4">
+          <div className="border-b border-[var(--cf-border)] pb-3 space-y-0.5">
+            <span className="text-[11px] uppercase tracking-wider text-[var(--cf-gold-text)] font-medium">
               Direct Strategist Authorship · Zero AI Generation Required
             </span>
-            <h2 className="font-serif text-xl sm:text-2xl font-medium text-[#F3F0E9]">
+            <h2 className="font-serif text-xl sm:text-2xl font-medium text-[var(--cf-text)]">
               Author Human-Led Concept
             </h2>
-            <p className="text-xs text-[#A09D96]">
-              Enter the core partnership below and proceed directly to grounded evaluation, Devil’s Advocate critique, and prototyping.
+            <p className="text-xs text-[var(--cf-text-muted)]">
+              Enter the core partnership below and proceed directly to grounded evaluation, Devil&rsquo;s Advocate critique, and prototyping.
             </p>
           </div>
 
           {humanAddedNotice && (
-            <div className="border border-[#C6A66B] bg-[#101010] px-4 py-2.5 text-xs text-[#E4D4B5] flex items-center justify-between gap-2">
+            <div className="border border-[var(--cf-gold)] bg-[var(--cf-surface-subtle)] px-4 py-2.5 text-xs text-[var(--cf-gold-soft-text)] flex items-center justify-between gap-2">
               <span>{humanAddedNotice}</span>
               <button
                 type="button"
                 onClick={() => setHumanAddedNotice(null)}
-                className="text-[#A09D96] hover:text-[#F3F0E9]"
+                className="text-[var(--cf-text-muted)] hover:text-[var(--cf-text)]"
               >
                 Dismiss
               </button>
@@ -928,7 +1864,7 @@ export function CollaborationEngineModule({
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="space-y-1">
-              <label htmlFor="h-partner" className="block text-xs text-[#E4D4B5]">
+              <label htmlFor="h-partner" className="block text-xs text-[var(--cf-gold-soft-text)]">
                 Partner *
               </label>
               <input
@@ -937,11 +1873,11 @@ export function CollaborationEngineModule({
                 value={humanPartner}
                 onChange={(e) => setHumanPartner(e.target.value)}
                 placeholder="e.g., Teenage Engineering"
-                className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-sm text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
+                className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-sm text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
               />
             </div>
             <div className="space-y-1">
-              <label htmlFor="h-name" className="block text-xs text-[#E4D4B5]">
+              <label htmlFor="h-name" className="block text-xs text-[var(--cf-gold-soft-text)]">
                 Title *
               </label>
               <input
@@ -950,11 +1886,11 @@ export function CollaborationEngineModule({
                 value={humanName}
                 onChange={(e) => setHumanName(e.target.value)}
                 placeholder="e.g., Pocket Botanical Acoustic Ritual"
-                className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-sm text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
+                className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-sm text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
               />
             </div>
             <div className="space-y-1">
-              <label htmlFor="h-type" className="block text-xs text-[#E4D4B5]">
+              <label htmlFor="h-type" className="block text-xs text-[var(--cf-gold-soft-text)]">
                 Format
               </label>
               <select
@@ -963,7 +1899,7 @@ export function CollaborationEngineModule({
                 onChange={(e) =>
                   setHumanType(e.target.value as Exclude<CollaborationType, 'open'>)
                 }
-                className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-sm text-[#F3F0E9]"
+                className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-sm text-[var(--cf-text)]"
               >
                 <option value="product">Product</option>
                 <option value="service">Service</option>
@@ -972,14 +1908,14 @@ export function CollaborationEngineModule({
               </select>
             </div>
             <div className="space-y-1">
-              <label htmlFor="h-tier" className="block text-xs text-[#E4D4B5]">
+              <label htmlFor="h-tier" className="block text-xs text-[var(--cf-gold-soft-text)]">
                 Risk Tier
               </label>
               <select
                 id="h-tier"
                 value={humanTier}
                 onChange={(e) => setHumanTier(e.target.value as RiskTier)}
-                className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-sm text-[#F3F0E9]"
+                className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-sm text-[var(--cf-text)]"
               >
                 <option value="Safe">Safe</option>
                 <option value="Balanced">Balanced</option>
@@ -989,7 +1925,7 @@ export function CollaborationEngineModule({
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="h-desc" className="block text-xs text-[#E4D4B5]">
+            <label htmlFor="h-desc" className="block text-xs text-[var(--cf-gold-soft-text)]">
               Concept Summary *
             </label>
             <AutoGrowTextarea
@@ -998,7 +1934,7 @@ export function CollaborationEngineModule({
               value={humanDesc}
               onChange={(e) => setHumanDesc(e.target.value)}
               placeholder="Explain what the partnership offers consumers, how it works operationally, and its core distinction..."
-              className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-sm text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
+              className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-sm text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
             />
           </div>
 
@@ -1006,7 +1942,7 @@ export function CollaborationEngineModule({
             title="Strategic Details, Brand Contributions & User Evidence"
             subtitle="Objectives and audience inherit automatically from your Discover brief unless customized."
             rightSummary={
-              <span className="text-[11px] font-mono text-[#A09D96]">
+              <span className="text-[11px] font-mono text-[var(--cf-text-muted)]">
                 {humanEvidence.length} evidence item{humanEvidence.length === 1 ? '' : 's'}
               </span>
             }
@@ -1014,7 +1950,7 @@ export function CollaborationEngineModule({
             <div className="space-y-3.5">
               <div className="grid gap-3 md:grid-cols-2">
                 <div className="space-y-1">
-                  <label htmlFor="h-obj" className="block text-xs text-[#E4D4B5]">
+                  <label htmlFor="h-obj" className="block text-xs text-[var(--cf-gold-soft-text)]">
                     Business Objectives
                   </label>
                   <AutoGrowTextarea
@@ -1026,11 +1962,11 @@ export function CollaborationEngineModule({
                       setHumanObjective(e.target.value);
                     }}
                     placeholder="Commercial, acquisition, brand repositioning, or retention objectives..."
-                    className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-sm text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
+                    className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-sm text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label htmlFor="h-audience" className="block text-xs text-[#E4D4B5]">
+                  <label htmlFor="h-audience" className="block text-xs text-[var(--cf-gold-soft-text)]">
                     Target Audience
                   </label>
                   <AutoGrowTextarea
@@ -1042,14 +1978,14 @@ export function CollaborationEngineModule({
                       setHumanTargetAudience(e.target.value);
                     }}
                     placeholder="Specific audience segments, behaviors, and price expectations..."
-                    className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-sm text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
+                    className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-sm text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
                   />
                 </div>
               </div>
 
               <div className="grid gap-3 md:grid-cols-2">
                 <div className="space-y-1">
-                  <label htmlFor="h-rationale" className="block text-xs text-[#E4D4B5]">
+                  <label htmlFor="h-rationale" className="block text-xs text-[var(--cf-gold-soft-text)]">
                     Strategic Rationale
                   </label>
                   <AutoGrowTextarea
@@ -1058,11 +1994,11 @@ export function CollaborationEngineModule({
                     value={humanRationale}
                     onChange={(e) => setHumanRationale(e.target.value)}
                     placeholder="Why do these two brands belong together right now?"
-                    className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-sm text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
+                    className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-sm text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label htmlFor="h-consumer" className="block text-xs text-[#E4D4B5]">
+                  <label htmlFor="h-consumer" className="block text-xs text-[var(--cf-gold-soft-text)]">
                     Consumer Problem / Opportunity
                   </label>
                   <AutoGrowTextarea
@@ -1071,14 +2007,14 @@ export function CollaborationEngineModule({
                     value={humanConsumerOpp}
                     onChange={(e) => setHumanConsumerOpp(e.target.value)}
                     placeholder="Unmet consumer tension addressed or reciprocal partnership upside..."
-                    className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-sm text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
+                    className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-sm text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
                   />
                 </div>
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
-                  <label htmlFor="h-p1" className="block text-xs text-[#E4D4B5]">
+                  <label htmlFor="h-p1" className="block text-xs text-[var(--cf-gold-soft-text)]">
                     {brief.primaryBrand || 'Primary Brand'} Contribution
                   </label>
                   <input
@@ -1087,11 +2023,11 @@ export function CollaborationEngineModule({
                     value={humanPrimaryContrib}
                     onChange={(e) => setHumanPrimaryContrib(e.target.value)}
                     placeholder="Core assets, design language, distribution..."
-                    className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-sm text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
+                    className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-sm text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label htmlFor="h-p2" className="block text-xs text-[#E4D4B5]">
+                  <label htmlFor="h-p2" className="block text-xs text-[var(--cf-gold-soft-text)]">
                     Partner Contribution
                   </label>
                   <input
@@ -1100,14 +2036,14 @@ export function CollaborationEngineModule({
                     value={humanPartnerContrib}
                     onChange={(e) => setHumanPartnerContrib(e.target.value)}
                     placeholder="Hardware, operational capability, audience..."
-                    className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-sm text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
+                    className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-sm text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
                   />
                 </div>
               </div>
 
               <div className="grid gap-3 md:grid-cols-2">
                 <div className="space-y-1">
-                  <label htmlFor="h-val" className="block text-xs text-[#E4D4B5]">
+                  <label htmlFor="h-val" className="block text-xs text-[var(--cf-gold-soft-text)]">
                     Expected Commercial Value
                   </label>
                   <input
@@ -1116,11 +2052,11 @@ export function CollaborationEngineModule({
                     value={humanStrategicVal}
                     onChange={(e) => setHumanStrategicVal(e.target.value)}
                     placeholder="e.g., High-margin limited edition driving urban footfall"
-                    className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-sm text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
+                    className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-sm text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label htmlFor="h-extra" className="block text-xs text-[#E4D4B5]">
+                  <label htmlFor="h-extra" className="block text-xs text-[var(--cf-gold-soft-text)]">
                     Additional Notes
                   </label>
                   <input
@@ -1129,14 +2065,14 @@ export function CollaborationEngineModule({
                     value={humanAdditionalInfo}
                     onChange={(e) => setHumanAdditionalInfo(e.target.value)}
                     placeholder="Channel constraints, pilot timing, internal stakeholders..."
-                    className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-sm text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
+                    className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-sm text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
                   />
                 </div>
               </div>
 
               <div className="space-y-1">
-                <label htmlFor="h-risks" className="block text-xs text-[#E4D4B5]">
-                  Preliminary Risks & Assumptions (one per line)
+                <label htmlFor="h-risks" className="block text-xs text-[var(--cf-gold-soft-text)]">
+                  Preliminary Risks &amp; Assumptions (one per line)
                 </label>
                 <AutoGrowTextarea
                   id="h-risks"
@@ -1144,7 +2080,7 @@ export function CollaborationEngineModule({
                   value={humanRisksText}
                   onChange={(e) => setHumanRisksText(e.target.value)}
                   placeholder="Margin compression under retail wholesale split"
-                  className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-sm text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
+                  className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-sm text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
                 />
               </div>
 
@@ -1162,18 +2098,18 @@ export function CollaborationEngineModule({
             <button
               type="button"
               onClick={() => handleSubmitHumanConcept(false)}
-              className="inline-flex items-center gap-2 border border-[#C6A66B] bg-[#101010] px-5 py-2.5 text-xs font-medium text-[#E4D4B5] hover:bg-[#C6A66B]/15 whitespace-nowrap"
+              className="inline-flex items-center gap-2 border border-[var(--cf-gold)] bg-[var(--cf-surface-subtle)] px-5 py-2.5 text-xs font-medium text-[var(--cf-gold-soft-text)] hover:bg-[var(--cf-gold-soft-bg)] whitespace-nowrap"
             >
-              <Plus className="h-3.5 w-3.5 text-[#C6A66B]" />
-              Add Concept & Add Another
+              <Plus className="h-3.5 w-3.5 text-[var(--cf-gold-text)]" />
+              Add Concept &amp; Add Another
             </button>
             <button
               type="button"
               onClick={() => handleSubmitHumanConcept(true)}
-              className="inline-flex items-center gap-2 bg-[#C6A66B] px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-[#101010] hover:bg-[#E4D4B5] whitespace-nowrap"
+              className="inline-flex items-center gap-2 bg-[var(--cf-gold)] px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)] whitespace-nowrap"
             >
               <BarChart3 className="h-3.5 w-3.5" />
-              Add Concept & Go to Evaluation
+              Add Concept &amp; Go to Evaluation
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
@@ -1182,25 +2118,25 @@ export function CollaborationEngineModule({
 
       {/* MODE 3: COLLABORATIVE IDEATION */}
       {studioOpen && activeMode === 'collaborative' && (
-        <section className="border border-[#C6A66B]/60 bg-[#1B1B1B] p-5 space-y-4">
-          <div className="border-b border-[#2C2A27] pb-3 space-y-0.5">
-            <span className="text-[11px] uppercase tracking-wider text-[#C6A66B]">
-              Human Creative Seed + AI Inquiry & Expansion
+        <section className="border border-[var(--cf-gold)]/60 bg-[var(--cf-surface)] p-5 space-y-4">
+          <div className="border-b border-[var(--cf-border)] pb-3 space-y-0.5">
+            <span className="text-[11px] uppercase tracking-wider text-[var(--cf-gold-text)] font-medium">
+              Human Creative Seed + AI Inquiry &amp; Expansion
             </span>
-            <h2 className="font-serif text-xl sm:text-2xl font-medium text-[#F3F0E9]">
+            <h2 className="font-serif text-xl sm:text-2xl font-medium text-[var(--cf-text)]">
               Collaborative Concept Co-Creation
             </h2>
-            <p className="text-xs text-[#A09D96]">
+            <p className="text-xs text-[var(--cf-text-muted)]">
               Share a partial direction or preferred partner. AI asks targeted
               follow-up questions and expands your seed while preserving your
-              original intent—you can accept or reject proposals without losing
+              original intent, so you can accept or reject proposals without losing
               your draft.
             </p>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="space-y-1">
-              <label htmlFor="c-partner" className="block text-xs text-[#E4D4B5]">
+              <label htmlFor="c-partner" className="block text-xs text-[var(--cf-gold-soft-text)]">
                 Partner (Optional)
               </label>
               <input
@@ -1209,11 +2145,11 @@ export function CollaborationEngineModule({
                 value={collabPartner}
                 onChange={(e) => setCollabPartner(e.target.value)}
                 placeholder="e.g., Leica, Muji, or leave blank"
-                className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-sm text-[#F3F0E9]"
+                className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-sm text-[var(--cf-text)]"
               />
             </div>
             <div className="space-y-1">
-              <label htmlFor="c-name" className="block text-xs text-[#E4D4B5]">
+              <label htmlFor="c-name" className="block text-xs text-[var(--cf-gold-soft-text)]">
                 Working Title (Optional)
               </label>
               <input
@@ -1222,11 +2158,11 @@ export function CollaborationEngineModule({
                 value={collabName}
                 onChange={(e) => setCollabName(e.target.value)}
                 placeholder="e.g., Sensory Field Atelier"
-                className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-sm text-[#F3F0E9]"
+                className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-sm text-[var(--cf-text)]"
               />
             </div>
             <div className="space-y-1">
-              <label htmlFor="c-type" className="block text-xs text-[#E4D4B5]">
+              <label htmlFor="c-type" className="block text-xs text-[var(--cf-gold-soft-text)]">
                 Format
               </label>
               <select
@@ -1235,7 +2171,7 @@ export function CollaborationEngineModule({
                 onChange={(e) =>
                   setCollabType(e.target.value as Exclude<CollaborationType, 'open'>)
                 }
-                className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-sm text-[#F3F0E9]"
+                className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-sm text-[var(--cf-text)]"
               >
                 <option value="product">Product</option>
                 <option value="service">Service</option>
@@ -1244,14 +2180,14 @@ export function CollaborationEngineModule({
               </select>
             </div>
             <div className="space-y-1">
-              <label htmlFor="c-tier" className="block text-xs text-[#E4D4B5]">
+              <label htmlFor="c-tier" className="block text-xs text-[var(--cf-gold-soft-text)]">
                 Risk Tier
               </label>
               <select
                 id="c-tier"
                 value={collabTier}
                 onChange={(e) => setCollabTier(e.target.value as RiskTier)}
-                className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-sm text-[#F3F0E9]"
+                className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-sm text-[var(--cf-text)]"
               >
                 <option value="Safe">Safe</option>
                 <option value="Balanced">Balanced</option>
@@ -1261,7 +2197,7 @@ export function CollaborationEngineModule({
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="c-dir" className="block text-xs text-[#E4D4B5]">
+            <label htmlFor="c-dir" className="block text-xs text-[var(--cf-gold-soft-text)]">
               Initial Concept Spark *
             </label>
             <AutoGrowTextarea
@@ -1270,14 +2206,14 @@ export function CollaborationEngineModule({
               value={collabDirection}
               onChange={(e) => setCollabDirection(e.target.value)}
               placeholder="Describe the core spark, mechanism, consumer ritual, or creative hypothesis you want AI to expand and stress-test..."
-              className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-sm text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
+              className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-sm text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
             />
           </div>
 
           <ExpandablePanel
             title="Optional Audience, Guardrails & Seed Evidence"
             rightSummary={
-              <span className="text-[11px] font-mono text-[#A09D96]">
+              <span className="text-[11px] font-mono text-[var(--cf-text-muted)]">
                 {collabEvidence.length} evidence item{collabEvidence.length === 1 ? '' : 's'}
               </span>
             }
@@ -1285,7 +2221,7 @@ export function CollaborationEngineModule({
             <div className="space-y-4">
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-1.5">
-                  <label htmlFor="c-audience" className="block text-xs text-[#E4D4B5]">
+                  <label htmlFor="c-audience" className="block text-xs text-[var(--cf-gold-soft-text)]">
                     Target Audience Direction
                   </label>
                   <input
@@ -1294,11 +2230,11 @@ export function CollaborationEngineModule({
                     value={collabTargetAudience}
                     onChange={(e) => setCollabTargetAudience(e.target.value)}
                     placeholder="e.g., Design-conscious urban travelers"
-                    className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-sm text-[#F3F0E9]"
+                    className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-sm text-[var(--cf-text)]"
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label htmlFor="c-notes" className="block text-xs text-[#E4D4B5]">
+                  <label htmlFor="c-notes" className="block text-xs text-[var(--cf-gold-soft-text)]">
                     Guardrails or Non-Negotiables to Preserve
                   </label>
                   <input
@@ -1307,7 +2243,7 @@ export function CollaborationEngineModule({
                     value={collabAdditionalNotes}
                     onChange={(e) => setCollabAdditionalNotes(e.target.value)}
                     placeholder="e.g., Avoid plastic packaging; keep retail pricing under $180"
-                    className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-sm text-[#F3F0E9]"
+                    className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-sm text-[var(--cf-text)]"
                   />
                 </div>
               </div>
@@ -1322,38 +2258,45 @@ export function CollaborationEngineModule({
             </div>
           </ExpandablePanel>
 
-          <div className="flex flex-wrap items-center justify-end gap-3">
-            <button
-              type="button"
-              onClick={handleAskCollabQuestions}
-              disabled={loadingMode !== null}
-              className="inline-flex items-center gap-2 border border-[#2C2A27] bg-[#101010] px-4 py-2.5 text-xs text-[#E4D4B5] hover:border-[#C6A66B] disabled:opacity-50 whitespace-nowrap"
-            >
-              <MessageSquarePlus className="h-3.5 w-3.5 text-[#C6A66B]" />
-              Ask Strategic Follow-Up Questions
-            </button>
-            <button
-              type="button"
-              onClick={handleExpandCollabConcept}
-              disabled={loadingMode !== null}
-              className="inline-flex items-center gap-2 bg-[#C6A66B] px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-[#101010] hover:bg-[#E4D4B5] disabled:opacity-50 whitespace-nowrap"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              Expand & Challenge with AI
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <ApiEstimateNotice action="collab-questions" compact />
+              <span className="text-[var(--cf-border)] hidden sm:inline">·</span>
+              <ApiEstimateNotice action="collab-expand" compact />
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={handleAskCollabQuestions}
+                disabled={loadingMode !== null}
+                className="inline-flex items-center gap-2 border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-4 py-2.5 text-xs text-[var(--cf-gold-soft-text)] hover:border-[var(--cf-gold)] disabled:opacity-50 whitespace-nowrap"
+              >
+                <MessageSquarePlus className="h-3.5 w-3.5 text-[var(--cf-gold-text)]" />
+                Ask Strategic Follow-Up Questions
+              </button>
+              <button
+                type="button"
+                onClick={handleExpandCollabConcept}
+                disabled={loadingMode !== null}
+                className="inline-flex items-center gap-2 bg-[var(--cf-gold)] px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)] disabled:opacity-50 whitespace-nowrap"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Expand &amp; Challenge with AI
+              </button>
+            </div>
           </div>
 
           {/* Follow-Up Questions Drawer */}
           {collabQuestions.length > 0 && (
-            <div className="border-t border-[#2C2A27] pt-5 space-y-4">
+            <div className="border-t border-[var(--cf-border)] pt-5 space-y-4">
               <div className="flex items-center justify-between">
-                <h3 className="font-serif text-xl text-[#F3F0E9]">
+                <h3 className="font-serif text-xl text-[var(--cf-text)]">
                   Targeted Strategic Follow-Up Questions ({collabQuestions.length})
                 </h3>
                 <button
                   type="button"
                   onClick={() => setCollabQuestions([])}
-                  className="text-xs text-[#A09D96] hover:text-[#F3F0E9]"
+                  className="text-xs text-[var(--cf-text-muted)] hover:text-[var(--cf-text)]"
                 >
                   Clear Questions
                 </button>
@@ -1362,13 +2305,13 @@ export function CollaborationEngineModule({
                 {collabQuestions.map((q, idx) => (
                   <div
                     key={q.id}
-                    className="border border-[#2C2A27] bg-[#101010] p-4 space-y-2.5"
+                    className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-2.5"
                   >
                     <div className="flex items-start justify-between gap-3">
-                      <span className="text-xs font-medium text-[#F3F0E9]">
+                      <span className="text-xs font-medium text-[var(--cf-text)]">
                         {idx + 1}. {q.question}
                       </span>
-                      <label className="inline-flex items-center gap-1.5 text-[11px] text-[#A09D96] shrink-0 cursor-pointer">
+                      <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--cf-text-muted)] shrink-0 cursor-pointer">
                         <input
                           type="checkbox"
                           checked={q.markedUnknown}
@@ -1385,12 +2328,12 @@ export function CollaborationEngineModule({
                               )
                             )
                           }
-                          className="accent-[#C6A66B]"
+                          className="accent-[var(--cf-gold)]"
                         />
                         Unknown
                       </label>
                     </div>
-                    <p className="text-[11px] text-[#A09D96]">{q.rationale}</p>
+                    <p className="text-[11px] text-[var(--cf-text-muted)]">{q.rationale}</p>
                     <input
                       type="text"
                       disabled={q.markedUnknown}
@@ -1409,7 +2352,7 @@ export function CollaborationEngineModule({
                           ? 'Marked unknown'
                           : 'Enter your guidance...'
                       }
-                      className="w-full border border-[#2C2A27] bg-[#1B1B1B] px-3 py-1.5 text-xs text-[#F3F0E9] disabled:opacity-50"
+                      className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3 py-1.5 text-xs text-[var(--cf-text)] disabled:opacity-50"
                     />
                   </div>
                 ))}
@@ -1417,44 +2360,44 @@ export function CollaborationEngineModule({
             </div>
           )}
 
-          {/* Staged AI Co-Creation Proposal (Accept or Reject without losing draft) */}
+          {/* Staged AI Co-Creation Proposal */}
           {stagedProposal && (
-            <div className="border border-[#C6A66B] bg-[#101010] p-6 space-y-5">
-              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#2C2A27] pb-4">
+            <div className="border border-[var(--cf-gold)] bg-[var(--cf-surface-subtle)] p-6 space-y-5">
+              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--cf-border)] pb-4">
                 <div>
-                  <span className="text-xs uppercase tracking-wider text-[#C6A66B]">
+                  <span className="text-xs uppercase tracking-wider text-[var(--cf-gold-text)] font-medium">
                     Staged AI Co-Creation Proposal · Pending Your Approval
                   </span>
-                  <h3 className="font-serif text-2xl font-medium text-[#F3F0E9] mt-0.5">
+                  <h3 className="font-serif text-2xl font-medium text-[var(--cf-text)] mt-0.5">
                     {stagedProposal.concept.conceptName} ({brief.primaryBrand || 'Focal Brand'} ×{' '}
                     {stagedProposal.concept.partnerBrand})
                   </h3>
                 </div>
-                <span className="text-xs font-mono text-[#E4D4B5]">
+                <span className="text-xs font-mono text-[var(--cf-gold-soft-text)]">
                   {stagedProposal.concept.riskTier} Tier ·{' '}
                   {stagedProposal.concept.collaborationType}
                 </span>
               </div>
 
               <div className="grid gap-4 md:grid-cols-2 text-xs">
-                <div className="border border-[#2C2A27] bg-[#1B1B1B] p-4 space-y-1.5">
-                  <div className="text-[#C6A66B] font-medium">
+                <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-4 space-y-1.5">
+                  <div className="text-[var(--cf-gold-text)] font-medium">
                     How Your Original Creative Intent Was Preserved
                   </div>
-                  <p className="text-[#F3F0E9] leading-relaxed">
+                  <p className="text-[var(--cf-text)] leading-relaxed">
                     {stagedProposal.creativeIntentPreservationNote}
                   </p>
                   {stagedProposal.concept.creativeIntentOriginal && (
-                    <p className="text-[#A09D96] pt-1 border-t border-[#2C2A27]">
-                      Your Seed: “{stagedProposal.concept.creativeIntentOriginal}”
+                    <p className="text-[var(--cf-text-muted)] pt-1 border-t border-[var(--cf-border)]">
+                      Your Seed: &ldquo;{stagedProposal.concept.creativeIntentOriginal}&rdquo;
                     </p>
                   )}
                 </div>
-                <div className="border border-[#8B3A3A]/60 bg-[#1A1313] p-4 space-y-1.5">
-                  <div className="text-[#E07A7A] font-medium">
-                    Strategic Challenges & Blind Spots Raised by AI
+                <div className="border border-[var(--cf-danger-border)] bg-[var(--cf-danger-bg)] p-4 space-y-1.5">
+                  <div className="text-[var(--cf-danger-text)] font-medium">
+                    Strategic Challenges &amp; Blind Spots Raised by AI
                   </div>
-                  <ul className="space-y-1 text-[#F3F0E9]">
+                  <ul className="space-y-1 text-[var(--cf-text)]">
                     {stagedProposal.challenges.map((ch, i) => (
                       <li key={i}>· {ch}</li>
                     ))}
@@ -1462,49 +2405,49 @@ export function CollaborationEngineModule({
                 </div>
               </div>
 
-              <p className="text-sm leading-relaxed text-[#F3F0E9]">
+              <p className="text-sm leading-relaxed text-[var(--cf-text)]">
                 {stagedProposal.concept.description}
               </p>
 
-              <div className="grid gap-4 sm:grid-cols-2 text-xs border-t border-[#2C2A27] pt-4">
+              <div className="grid gap-4 sm:grid-cols-2 text-xs border-t border-[var(--cf-border)] pt-4">
                 <div>
-                  <span className="text-[#C6A66B] font-medium block mb-1">
+                  <span className="text-[var(--cf-gold-text)] font-medium block mb-1">
                     {brief.primaryBrand || 'Focal Brand'} Contribution
                   </span>
-                  <p className="text-[#A09D96]">
+                  <p className="text-[var(--cf-text-secondary)]">
                     {stagedProposal.concept.primaryBrandContribution}
                   </p>
                 </div>
                 <div>
-                  <span className="text-[#C6A66B] font-medium block mb-1">
+                  <span className="text-[var(--cf-gold-text)] font-medium block mb-1">
                     {stagedProposal.concept.partnerBrand} Contribution
                   </span>
-                  <p className="text-[#A09D96]">
+                  <p className="text-[var(--cf-text-secondary)]">
                     {stagedProposal.concept.partnerBrandContribution}
                   </p>
                 </div>
               </div>
 
               {stagedProposal.researchDisclosure && (
-                <div className="border border-[#8A6D3B] bg-[#1D1912] px-3.5 py-2 text-xs text-[#E4D4B5]">
+                <div className="border border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] px-3.5 py-2 text-xs text-[var(--cf-warn-text)]">
                   {stagedProposal.researchDisclosure}
                 </div>
               )}
 
               {stagedProposal.concept.sources.length > 0 && (
-                <div className="border-t border-[#2C2A27] pt-3 space-y-1.5 text-xs">
-                  <span className="text-[#C6A66B] font-medium block">
+                <div className="border-t border-[var(--cf-border)] pt-3 space-y-1.5 text-xs">
+                  <span className="text-[var(--cf-gold-text)] font-medium block">
                     Retrieved Grounding Sources ({stagedProposal.concept.sources.length})
                   </span>
                   <InlineSourceLinks sources={stagedProposal.concept.sources} />
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[#2C2A27] pt-4">
+              <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[var(--cf-border)] pt-4">
                 <button
                   type="button"
                   onClick={handleRejectStagedProposal}
-                  className="inline-flex items-center gap-1.5 border border-[#8B3A3A] bg-[#1F1515] px-4 py-2 text-xs font-medium text-[#E07A7A] hover:bg-[#2A1B1B]"
+                  className="inline-flex items-center gap-1.5 border border-[var(--cf-danger-border)] bg-[var(--cf-danger-bg)] px-4 py-2 text-xs font-medium text-[var(--cf-danger-text)]"
                 >
                   <X className="h-3.5 w-3.5" />
                   Reject AI Suggestion (Keep My Draft)
@@ -1512,18 +2455,18 @@ export function CollaborationEngineModule({
                 <button
                   type="button"
                   onClick={() => handleAcceptStagedProposal(true)}
-                  className="inline-flex items-center gap-1.5 border border-[#C6A66B] px-4 py-2 text-xs text-[#E4D4B5] hover:bg-[#C6A66B]/15"
+                  className="inline-flex items-center gap-1.5 border border-[var(--cf-gold)] px-4 py-2 text-xs text-[var(--cf-gold-soft-text)] hover:bg-[var(--cf-gold-soft-bg)]"
                 >
                   <Edit3 className="h-3.5 w-3.5" />
-                  Accept & Edit Manually
+                  Accept &amp; Edit Manually
                 </button>
                 <button
                   type="button"
                   onClick={() => handleAcceptStagedProposal(false)}
-                  className="inline-flex items-center gap-1.5 bg-[#C6A66B] px-5 py-2 text-xs font-semibold text-[#101010] hover:bg-[#E4D4B5]"
+                  className="inline-flex items-center gap-1.5 bg-[var(--cf-gold)] px-5 py-2 text-xs font-semibold text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)]"
                 >
                   <Check className="h-3.5 w-3.5" />
-                  Accept & Add to Portfolio
+                  Accept &amp; Add to Portfolio
                 </button>
               </div>
             </div>
@@ -1539,7 +2482,7 @@ export function CollaborationEngineModule({
           substeps={[
             'Checking existing market collaborations to prevent duplication',
             'Applying selected structured creativity methodologies',
-            'Calibrating concepts to budget, risk tolerance, and non-negotiables',
+            'Running Partner Replacement Checks and brief conflict audits',
             'Mapping partner contributions and preliminary risks',
           ]}
         />
@@ -1548,17 +2491,19 @@ export function CollaborationEngineModule({
         <AiLoadingPanel
           title="Formulating Strategic Follow-Up Questions"
           stageDescription="Inspecting your creative seed to surface only high-leverage unknowns around capabilities, channels, or positioning."
+          activeStepIndex={0}
         />
       )}
       {loadingMode === 'collab-expand' && (
         <AiLoadingPanel
           title="Expanding & Stress-Testing Your Concept Seed"
           stageDescription="Researching partner capabilities and precedents while preserving your original creative intent."
+          activeStepIndex={0}
         />
       )}
 
       {portfolioResearchInfo?.disclosure && (
-        <div className="border border-[#8A6D3B] bg-[#1D1912] px-4 py-2.5 text-xs text-[#E4D4B5]">
+        <div className="border border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] px-4 py-2.5 text-xs text-[var(--cf-warn-text)]">
           {portfolioResearchInfo.disclosure}
         </div>
       )}
@@ -1572,12 +2517,44 @@ export function CollaborationEngineModule({
         </ExpandablePanel>
       )}
 
-      {/* Portfolio Header + Filters */}
+      {/* Portfolio Diversity Strip + Filters */}
       {concepts.length > 0 && (
         <div className="space-y-3 pt-2">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#2C2A27] pb-4">
+          {diversitySummary && (
+            <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-4 py-2.5 text-xs space-y-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium text-[var(--cf-gold-text)]">
+                  Portfolio Diversity Snapshot
+                </span>
+                <span className="font-mono text-[11px] text-[var(--cf-text-muted)]">
+                  {diversitySummary.uniquePartnersCount} unique partners ·{' '}
+                  {diversitySummary.uniqueFormatsCount} formats ·{' '}
+                  {diversitySummary.uniqueMechanismsCount || '-'} creative mechanisms
+                </span>
+              </div>
+              {(diversitySummary.duplicatePartners.length > 0 ||
+                diversitySummary.formatConcentrationWarning ||
+                diversitySummary.mechanismOverlapWarning) && (
+                <div className="text-[11px] text-[var(--cf-warn-text)] space-y-0.5">
+                  {diversitySummary.duplicatePartners.length > 0 && (
+                    <div>
+                      · Repeated partner detected: {diversitySummary.duplicatePartners.join(', ')}
+                    </div>
+                  )}
+                  {diversitySummary.formatConcentrationWarning && (
+                    <div>· {diversitySummary.formatConcentrationWarning}</div>
+                  )}
+                  {diversitySummary.mechanismOverlapWarning && (
+                    <div>· {diversitySummary.mechanismOverlapWarning}</div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--cf-border)] pb-4">
             <div className="flex flex-wrap items-center gap-3">
-              <div className="flex flex-wrap items-center gap-1 bg-[#1B1B1B] p-1 border border-[#2C2A27]">
+              <div className="flex flex-wrap items-center gap-1 bg-[var(--cf-surface)] p-1 border border-[var(--cf-border)]">
                 {(['All', 'Safe', 'Balanced', 'Bold', 'Rejected'] as const).map(
                   (tab) => (
                     <button
@@ -1586,8 +2563,8 @@ export function CollaborationEngineModule({
                       onClick={() => setTierFilter(tab)}
                       className={`px-3 py-1.5 text-xs transition-colors whitespace-nowrap ${
                         tierFilter === tab
-                          ? 'bg-[#C6A66B] text-[#101010] font-semibold'
-                          : 'text-[#A09D96] hover:text-[#F3F0E9]'
+                          ? 'bg-[var(--cf-gold)] text-[var(--cf-gold-on-bg)] font-semibold'
+                          : 'text-[var(--cf-text-muted)] hover:text-[var(--cf-text)]'
                       }`}
                     >
                       {tab === 'Rejected'
@@ -1600,7 +2577,7 @@ export function CollaborationEngineModule({
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-1 bg-[#1B1B1B] p-1 border border-[#2C2A27]">
+              <div className="flex flex-wrap items-center gap-1 bg-[var(--cf-surface)] p-1 border border-[var(--cf-border)]">
                 {(
                   [
                     { id: 'all', label: 'All Origins' },
@@ -1615,8 +2592,8 @@ export function CollaborationEngineModule({
                     onClick={() => setOriginFilter(org.id)}
                     className={`px-2.5 py-1.5 text-xs transition-colors whitespace-nowrap ${
                       originFilter === org.id
-                        ? 'border border-[#C6A66B] bg-[#C6A66B]/15 text-[#F3F0E9] font-medium'
-                        : 'text-[#A09D96] hover:text-[#F3F0E9]'
+                        ? 'border border-[var(--cf-gold)] bg-[var(--cf-gold-soft-bg)] text-[var(--cf-text)] font-medium'
+                        : 'text-[var(--cf-text-muted)] hover:text-[var(--cf-text)]'
                     }`}
                   >
                     {org.label}
@@ -1641,7 +2618,7 @@ export function CollaborationEngineModule({
                     });
                     setExpandedConceptDetails(next);
                   }}
-                  className="text-xs text-[#C6A66B] hover:underline underline-offset-4 whitespace-nowrap"
+                  className="text-xs text-[var(--cf-gold-text)] hover:underline underline-offset-4 whitespace-nowrap"
                 >
                   {filteredConcepts.every((c) => expandedConceptDetails[c.id])
                     ? 'Collapse All Details'
@@ -1652,7 +2629,7 @@ export function CollaborationEngineModule({
                 <button
                   type="button"
                   onClick={() => setStudioOpen(true)}
-                  className="inline-flex items-center gap-1.5 text-xs text-[#C6A66B] hover:underline underline-offset-4 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 text-xs text-[var(--cf-gold-text)] hover:underline underline-offset-4 whitespace-nowrap"
                 >
                   <ChevronDown className="h-3.5 w-3.5" />
                   Open Creation Studio
@@ -1665,11 +2642,11 @@ export function CollaborationEngineModule({
 
       {/* Empty State */}
       {concepts.length === 0 && loadingMode !== 'portfolio' && (
-        <div className="border border-[#2C2A27] bg-[#1B1B1B] p-10 text-center space-y-4">
-          <h2 className="font-serif text-2xl font-medium text-[#F3F0E9]">
+        <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-10 text-center space-y-4">
+          <h2 className="font-serif text-2xl font-medium text-[var(--cf-text)]">
             Portfolio Ready for {brief.primaryBrand || 'Your Brand'}
           </h2>
-          <p className="mx-auto max-w-xl text-sm text-[#A09D96]">
+          <p className="mx-auto max-w-xl text-sm text-[var(--cf-text-muted)]">
             Choose any ideation mode above: generate a 6-concept AI-Led portfolio,
             author your own Human-Led concept for immediate evaluation, or
             co-develop a partial seed in Collaborative mode.
@@ -1681,9 +2658,9 @@ export function CollaborationEngineModule({
                 setActiveMode('human-led');
                 setStudioOpen(true);
               }}
-              className="inline-flex items-center gap-2 border border-[#2C2A27] bg-[#101010] px-5 py-2.5 text-xs text-[#E4D4B5] hover:border-[#C6A66B]"
+              className="inline-flex items-center gap-2 border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-5 py-2.5 text-xs text-[var(--cf-gold-soft-text)] hover:border-[var(--cf-gold)]"
             >
-              <User className="h-3.5 w-3.5 text-[#C6A66B]" />
+              <User className="h-3.5 w-3.5 text-[var(--cf-gold-text)]" />
               Author Human-Led Concept
             </button>
             <button
@@ -1692,15 +2669,15 @@ export function CollaborationEngineModule({
                 setActiveMode('collaborative');
                 setStudioOpen(true);
               }}
-              className="inline-flex items-center gap-2 border border-[#2C2A27] bg-[#101010] px-5 py-2.5 text-xs text-[#E4D4B5] hover:border-[#C6A66B]"
+              className="inline-flex items-center gap-2 border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-5 py-2.5 text-xs text-[var(--cf-gold-soft-text)] hover:border-[var(--cf-gold)]"
             >
-              <Users className="h-3.5 w-3.5 text-[#C6A66B]" />
+              <Users className="h-3.5 w-3.5 text-[var(--cf-gold-text)]" />
               Start Collaborative Seed
             </button>
             <button
               type="button"
               onClick={handleClickGeneratePortfolio}
-              className="inline-flex items-center gap-2 bg-[#C6A66B] px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-[#101010]"
+              className="inline-flex items-center gap-2 bg-[var(--cf-gold)] px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)]"
             >
               <Sparkles className="h-3.5 w-3.5" />
               Generate AI-Led Portfolio
@@ -1709,670 +2686,40 @@ export function CollaborationEngineModule({
         </div>
       )}
 
-      {/* Concept Cards Grid (Progressive Disclosure for Long Details) */}
-      <div className="grid gap-5 lg:grid-cols-2">
-        {filteredConcepts.map((concept) => {
-          const isRegenerating = loadingMode === concept.id;
-          const isEvaluated = evaluatedIds.has(concept.id);
-          const currentEval = evaluations[concept.id];
-          const needsReassessment = Boolean(currentEval?.needsReassessment);
-          const mode = inferConceptIdeationMode(concept);
-          const contribs = countContributionsByActor(concept);
-          const isEditing = editingId === concept.id && editDraft !== null;
-
-          const originLabel =
-            mode === 'human-led'
-              ? 'Human-Led'
-              : mode === 'collaborative'
-                ? 'Collaborative'
-                : 'AI-Led';
-
-          return (
-            <article
-              key={concept.id}
-              className="border border-[#2C2A27] bg-[#1B1B1B] p-5 flex flex-col justify-between space-y-4"
-            >
-              {isEditing && editDraft ? (
-                /* Inline Manual Edit View */
-                <div className="space-y-3.5">
-                  <div className="flex items-center justify-between border-b border-[#2C2A27] pb-2.5">
-                    <div>
-                      <span className="text-[11px] uppercase tracking-wider text-[#C6A66B]">
-                        Manual Revision · Preserves v{concept.versionNumber}
-                      </span>
-                      <h3 className="font-serif text-xl text-[#F3F0E9]">
-                        Editing: {concept.conceptName}
-                      </h3>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingId(null);
-                        setEditDraft(null);
-                      }}
-                      className="text-xs text-[#A09D96] hover:text-[#F3F0E9]"
-                    >
-                      Cancel
-                    </button>
+      {/* Concept Cards: Grouped by Safe / Balanced / Bold when viewing Active ('All') */}
+      {tierFilter === 'All' && filteredConcepts.length > 0 ? (
+        <div className="space-y-8">
+          {(['Safe', 'Balanced', 'Bold'] as RiskTier[]).map((tier) => {
+            const tierConcepts = filteredConcepts.filter((c) => c.riskTier === tier);
+            if (tierConcepts.length === 0) return null;
+            const meta = TIER_GROUP_META[tier];
+            return (
+              <section key={tier} aria-label={`${tier} tier concepts`} className="space-y-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--cf-border)] pb-2">
+                  <div>
+                    <h2 className="font-serif text-xl font-medium text-[var(--cf-text)]">
+                      {meta.title}
+                    </h2>
+                    <p className="text-xs text-[var(--cf-text-muted)]">{meta.subtitle}</p>
                   </div>
-
-                  <div className="grid gap-3 sm:grid-cols-2 text-xs">
-                    <div className="space-y-1">
-                      <label className="text-[#E4D4B5]">Concept Name *</label>
-                      <input
-                        type="text"
-                        value={editDraft.conceptName}
-                        onChange={(e) =>
-                          setEditDraft({ ...editDraft, conceptName: e.target.value })
-                        }
-                        className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-1.5 text-[#F3F0E9]"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-[#E4D4B5]">Partner Brand *</label>
-                      <input
-                        type="text"
-                        value={editDraft.partnerBrand}
-                        onChange={(e) =>
-                          setEditDraft({ ...editDraft, partnerBrand: e.target.value })
-                        }
-                        className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-1.5 text-[#F3F0E9]"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-[#E4D4B5]">Collaboration Type</label>
-                      <select
-                        value={editDraft.collaborationType}
-                        onChange={(e) =>
-                          setEditDraft({
-                            ...editDraft,
-                            collaborationType: e.target.value as Exclude<
-                              CollaborationType,
-                              'open'
-                            >,
-                          })
-                        }
-                        className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-1.5 text-[#F3F0E9]"
-                      >
-                        <option value="product">Product</option>
-                        <option value="service">Service</option>
-                        <option value="experience">Experience</option>
-                        <option value="campaign">Campaign</option>
-                      </select>
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-[#E4D4B5]">Risk Tier</label>
-                      <select
-                        value={editDraft.riskTier}
-                        onChange={(e) =>
-                          setEditDraft({
-                            ...editDraft,
-                            riskTier: e.target.value as RiskTier,
-                          })
-                        }
-                        className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-1.5 text-[#F3F0E9]"
-                      >
-                        <option value="Safe">Safe</option>
-                        <option value="Balanced">Balanced</option>
-                        <option value="Bold">Bold</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1 text-xs">
-                    <label className="text-[#E4D4B5]">Concept Description *</label>
-                    <AutoGrowTextarea
-                      minRows={1}
-                      value={editDraft.description}
-                      onChange={(e) =>
-                        setEditDraft({ ...editDraft, description: e.target.value })
-                      }
-                      className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-1.5 text-[#F3F0E9]"
-                    />
-                  </div>
-
-                  <div className="grid gap-3 sm:grid-cols-2 text-xs">
-                    <div className="space-y-1">
-                      <label className="text-[#E4D4B5]">
-                        Business Objectives
-                      </label>
-                      <AutoGrowTextarea
-                        minRows={1}
-                        value={editDraft.businessObjectiveAddressed}
-                        onChange={(e) =>
-                          setEditDraft({
-                            ...editDraft,
-                            businessObjectiveAddressed: e.target.value,
-                          })
-                        }
-                        className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-1.5 text-[#F3F0E9]"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-[#E4D4B5]">Target Audience</label>
-                      <AutoGrowTextarea
-                        minRows={1}
-                        value={editDraft.targetAudience}
-                        onChange={(e) =>
-                          setEditDraft({
-                            ...editDraft,
-                            targetAudience: e.target.value,
-                          })
-                        }
-                        className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-1.5 text-[#F3F0E9]"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-[#E4D4B5]">
-                        {brief.primaryBrand || 'Focal Brand'} Contribution
-                      </label>
-                      <input
-                        type="text"
-                        value={editDraft.primaryBrandContribution}
-                        onChange={(e) =>
-                          setEditDraft({
-                            ...editDraft,
-                            primaryBrandContribution: e.target.value,
-                          })
-                        }
-                        className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-1.5 text-[#F3F0E9]"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-[#E4D4B5]">Partner Contribution</label>
-                      <input
-                        type="text"
-                        value={editDraft.partnerBrandContribution}
-                        onChange={(e) =>
-                          setEditDraft({
-                            ...editDraft,
-                            partnerBrandContribution: e.target.value,
-                          })
-                        }
-                        className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-1.5 text-[#F3F0E9]"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-1 text-xs">
-                    <label className="text-[#E4D4B5]">
-                      Strategic Rationale & Creative Connection
-                    </label>
-                    <AutoGrowTextarea
-                      minRows={1}
-                      value={editDraft.creativeConnectionExplanation}
-                      onChange={(e) =>
-                        setEditDraft({
-                          ...editDraft,
-                          creativeConnectionExplanation: e.target.value,
-                        })
-                      }
-                      className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-1.5 text-[#F3F0E9]"
-                    />
-                  </div>
-
-                  <div className="grid gap-3 sm:grid-cols-2 text-xs">
-                    <div className="space-y-1">
-                      <label className="text-[#E4D4B5]">
-                        Preliminary Risks & Assumptions (1 per line)
-                      </label>
-                      <AutoGrowTextarea
-                        minRows={1}
-                        value={editDraft.risksText}
-                        onChange={(e) =>
-                          setEditDraft({ ...editDraft, risksText: e.target.value })
-                        }
-                        className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-1.5 text-[#F3F0E9]"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-[#E4D4B5]">
-                        Additional Information
-                      </label>
-                      <AutoGrowTextarea
-                        minRows={1}
-                        value={editDraft.additionalInformation}
-                        onChange={(e) =>
-                          setEditDraft({
-                            ...editDraft,
-                            additionalInformation: e.target.value,
-                          })
-                        }
-                        className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-1.5 text-[#F3F0E9]"
-                      />
-                    </div>
-                  </div>
-
-                  <UserEvidenceManager
-                    items={editDraft.userEvidence}
-                    onChange={(userEvidence) =>
-                      setEditDraft({ ...editDraft, userEvidence })
-                    }
-                    compact
-                  />
-
-                  <div className="space-y-1 text-xs">
-                    <label className="text-[#C6A66B]">
-                      Revision Note (Recorded in Version History)
-                    </label>
-                    <input
-                      type="text"
-                      value={editDraft.editSummary}
-                      onChange={(e) =>
-                        setEditDraft({ ...editDraft, editSummary: e.target.value })
-                      }
-                      placeholder="Summarize what you changed and why..."
-                      className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-1.5 text-[#F3F0E9]"
-                    />
-                  </div>
-
-                  {isEvaluated && (
-                    <p className="text-[11px] text-[#E4D4B5] border border-[#8A6D3B] bg-[#1D1912] px-3 py-2">
-                      Saving this manual edit will preserve v{concept.versionNumber} and mark
-                      the existing evaluation as requiring reassessment.
-                    </p>
-                  )}
-
-                  <div className="flex justify-end gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingId(null);
-                        setEditDraft(null);
-                      }}
-                      className="border border-[#2C2A27] px-3 py-1.5 text-xs text-[#A09D96]"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSaveManualEdit(concept.id)}
-                      className="bg-[#C6A66B] px-4 py-1.5 text-xs font-semibold text-[#101010]"
-                    >
-                      Save Manual Revision (v{concept.versionNumber + 1})
-                    </button>
-                  </div>
+                  <span className="font-mono text-xs text-[var(--cf-gold-text)]">
+                    {tierConcepts.length} concept{tierConcepts.length === 1 ? '' : 's'}
+                  </span>
                 </div>
-              ) : (
-                /* Read View: Essential Summary Upfront + Progressive Disclosure */
-                <>
-                  <div className="space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#A09D96] border-b border-[#2C2A27] pb-3">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium text-[#C6A66B]">
-                          {concept.riskTier} Tier
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span className="capitalize">{concept.collaborationType}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          {TECHNIQUE_METADATA[concept.techniqueUsed]?.shortLabel ||
-                            concept.techniqueUsed}
-                        </span>
-                      </div>
-                      <span className="font-mono text-[11px] text-[#E4D4B5]">
-                        {originLabel} · v{concept.versionNumber} · H:{contribs.human}/AI:{contribs.ai}
-                      </span>
-                    </div>
-
-                    {needsReassessment && (
-                      <div className="border border-[#8A6D3B] bg-[#1D1912] px-3.5 py-2 text-xs text-[#E4D4B5] flex items-center justify-between gap-3">
-                        <span>
-                          Reassessment Required: concept edited after last evaluation.
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => onSelectForEvaluation(concept.id)}
-                          className="underline underline-offset-4 text-[#C6A66B] shrink-0"
-                        >
-                          Re-Evaluate
-                        </button>
-                      </div>
-                    )}
-
-                    <div>
-                      <div className="text-xs text-[#E4D4B5]">
-                        {brief.primaryBrand || 'Focal Brand'} × {concept.partnerBrand}
-                      </div>
-                      <h3 className="font-serif text-2xl font-medium text-[#F3F0E9] mt-0.5">
-                        {concept.conceptName}
-                      </h3>
-                    </div>
-
-                    <p className="text-sm leading-relaxed text-[#F3F0E9]">
-                      {concept.description}
-                    </p>
-
-                    <div className="grid gap-3 sm:grid-cols-2 border-t border-[#2C2A27] pt-3 text-xs">
-                      <div>
-                        <div className="text-[#C6A66B] font-medium mb-1">
-                          {brief.primaryBrand || 'Primary Brand'} Contribution
-                        </div>
-                        <p className="text-[#A09D96] leading-relaxed">
-                          {concept.primaryBrandContribution}
-                        </p>
-                      </div>
-                      <div>
-                        <div className="text-[#C6A66B] font-medium mb-1">
-                          {concept.partnerBrand} Contribution
-                        </div>
-                        <p className="text-[#A09D96] leading-relaxed">
-                          {concept.partnerBrandContribution}
-                        </p>
-                      </div>
-                    </div>
-
-                    <ExpandablePanel
-                      title="Rationale, Risks, Precedents & Sources"
-                      open={Boolean(expandedConceptDetails[concept.id])}
-                      onOpenChange={(next) =>
-                        setExpandedConceptDetails((prev) => ({
-                          ...prev,
-                          [concept.id]: next,
-                        }))
-                      }
-                      rightSummary={
-                        <span className="font-mono text-[11px] text-[#A09D96]">
-                          {concept.preliminaryRisksAndAssumptions.length} risks ·{' '}
-                          {concept.sources.length + (concept.userEvidence?.length || 0)} sources
-                        </span>
-                      }
-                    >
-                      <div className="space-y-3 text-xs">
-                        <div>
-                          <span className="text-[#E4D4B5] font-medium">
-                            Strategic Rationale:{' '}
-                          </span>
-                          <span className="text-[#A09D96]">
-                            {concept.creativeConnectionExplanation}
-                          </span>
-                        </div>
-                        {concept.targetAudience && (
-                          <div>
-                            <span className="text-[#E4D4B5] font-medium">
-                              Target Audience:{' '}
-                            </span>
-                            <span className="text-[#A09D96]">
-                              {concept.targetAudience}
-                            </span>
-                          </div>
-                        )}
-                        <div>
-                          <span className="text-[#E4D4B5] font-medium">
-                            Consumer Opportunity:{' '}
-                          </span>
-                          <span className="text-[#A09D96]">
-                            {concept.consumerProblemOrOpportunity}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-[#E4D4B5] font-medium">
-                            Strategic Value:{' '}
-                          </span>
-                          <span className="text-[#A09D96]">
-                            {concept.potentialStrategicValue}
-                          </span>
-                        </div>
-                        {concept.additionalInformation && (
-                          <div>
-                            <span className="text-[#E4D4B5] font-medium">
-                              Additional Notes:{' '}
-                            </span>
-                            <span className="text-[#A09D96]">
-                              {concept.additionalInformation}
-                            </span>
-                          </div>
-                        )}
-                        {concept.creativeIntentPreservationNote && (
-                          <div className="border border-[#2C2A27] bg-[#101010] p-3 space-y-1">
-                            <div className="text-[#C6A66B] font-medium">
-                              Collaborative Creative Intent Note
-                            </div>
-                            <p className="text-[#A09D96]">
-                              {concept.creativeIntentPreservationNote}
-                            </p>
-                          </div>
-                        )}
-                        {concept.comparableExistingCollaborations.length > 0 && (
-                          <div className="text-[#A09D96]">
-                            <span className="text-[#E4D4B5] font-medium">
-                              Researched Precedents:{' '}
-                            </span>
-                            {concept.comparableExistingCollaborations.join(' · ')}
-                          </div>
-                        )}
-                        {concept.preliminaryRisksAndAssumptions.length > 0 && (
-                          <div className="text-[#A09D96]">
-                            <span className="text-[#E4D4B5] font-medium">
-                              Preliminary Risks:{' '}
-                            </span>
-                            {concept.preliminaryRisksAndAssumptions.join(' · ')}
-                          </div>
-                        )}
-                        {concept.userEvidence && concept.userEvidence.length > 0 && (
-                          <div className="border-t border-[#2C2A27] pt-2 space-y-1">
-                            <div className="text-[#E4D4B5] font-medium">
-                              User-Provided Evidence ({concept.userEvidence.length}):
-                            </div>
-                            {concept.userEvidence.map((ue) => (
-                              <div key={ue.id} className="text-[#A09D96]">
-                                · [{ue.insightType}] {ue.title}
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        {concept.sources.length > 0 && (
-                          <div className="border-t border-[#2C2A27] pt-2 space-y-1">
-                            <div className="text-[#C6A66B] font-medium">
-                              Concept Grounding Sources ({concept.sources.length}):
-                            </div>
-                            <InlineSourceLinks sources={concept.sources} />
-                          </div>
-                        )}
-                      </div>
-                    </ExpandablePanel>
-
-                    {concept.rejected && concept.rejectionReason && (
-                      <div className="border border-[#8B3A3A] bg-[#1F1515] p-3 text-xs text-[#E07A7A]">
-                        Rejection rationale: {concept.rejectionReason}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Confirmation & Action Bars */}
-                  {confirmReplaceId === concept.id ? (
-                    <div className="border-t border-[#8A6D3B] pt-4 space-y-2 text-xs">
-                      <p className="text-[#E4D4B5]">
-                        This concept contains manual authorship, collaborative
-                        work, or an existing evaluation. Replace it with a newly
-                        generated AI concept?
-                      </p>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => void executeRegenerateSingle(concept)}
-                          className="bg-[#C6A66B] px-3 py-1.5 font-semibold text-[#101010]"
-                        >
-                          Confirm Replace
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmReplaceId(null)}
-                          className="border border-[#2C2A27] px-3 py-1.5 text-[#A09D96]"
-                        >
-                          Keep Current Concept
-                        </button>
-                      </div>
-                    </div>
-                  ) : confirmDeleteId === concept.id ? (
-                    <div className="border-t border-[#8B3A3A] pt-4 space-y-2 text-xs">
-                      <p className="text-[#E07A7A]">
-                        Permanently remove "{concept.conceptName}" from this
-                        session portfolio?
-                      </p>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onDeleteConcept(concept.id);
-                            setConfirmDeleteId(null);
-                          }}
-                          className="bg-[#8B3A3A] px-3 py-1.5 text-[#F3F0E9]"
-                        >
-                          Confirm Remove
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="border border-[#2C2A27] px-3 py-1.5 text-[#A09D96]"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  ) : rejectingId === concept.id ? (
-                    <div className="border-t border-[#2C2A27] pt-4 space-y-2">
-                      <label
-                        htmlFor={`reject-reason-${concept.id}`}
-                        className="block text-xs text-[#E4D4B5]"
-                      >
-                        Why are you rejecting this concept? (Saved to session log)
-                      </label>
-                      <input
-                        id={`reject-reason-${concept.id}`}
-                        type="text"
-                        value={rejectionReason}
-                        onChange={(e) => setRejectionReason(e.target.value)}
-                        placeholder="e.g., Price tier mismatch, capability gap too wide..."
-                        className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-1.5 text-xs text-[#F3F0E9]"
-                      />
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleConfirmReject(concept.id)}
-                          className="bg-[#8B3A3A] px-3 py-1.5 text-xs text-[#F3F0E9]"
-                        >
-                          Confirm Reject
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRejectingId(null);
-                            setRejectionReason('');
-                          }}
-                          className="border border-[#2C2A27] px-3 py-1.5 text-xs text-[#A09D96]"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="border-t border-[#2C2A27] pt-4 space-y-3">
-                      {!concept.rejected && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => onSelectForEvaluation(concept.id)}
-                            className="flex-1 inline-flex items-center justify-center gap-1.5 bg-[#C6A66B] px-3.5 py-2 text-xs font-semibold text-[#101010] hover:bg-[#E4D4B5] transition-colors whitespace-nowrap"
-                          >
-                            <BarChart3 className="h-3.5 w-3.5" />
-                            {isEvaluated
-                              ? needsReassessment
-                                ? 'Reassess & Audit'
-                                : 'View Evaluation'
-                              : 'Evaluate & Research'}
-                            <ArrowRight className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onSelectForRefinement(concept.id)}
-                            className="inline-flex items-center gap-1 border border-[#2C2A27] bg-[#101010] px-3 py-2 text-xs text-[#E4D4B5] hover:border-[#C6A66B] whitespace-nowrap"
-                          >
-                            <GitBranch className="h-3 w-3 text-[#C6A66B]" />
-                            Refine
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onSelectForStudio(concept.id)}
-                            className="inline-flex items-center gap-1 border border-[#2C2A27] bg-[#101010] px-3 py-2 text-xs text-[#E4D4B5] hover:border-[#C6A66B] whitespace-nowrap"
-                          >
-                            <Layers className="h-3 w-3 text-[#C6A66B]" />
-                            Prototype
-                          </button>
-                        </div>
-                      )}
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        {!concept.rejected && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => openEditorForConcept(concept)}
-                              className="inline-flex items-center gap-1.5 border border-[#2C2A27] px-2.5 py-1.5 text-xs text-[#E4D4B5] hover:border-[#C6A66B] whitespace-nowrap"
-                            >
-                              <Edit3 className="h-3 w-3 text-[#C6A66B]" />
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleRequestReplace(concept)}
-                              disabled={loadingMode !== null}
-                              className="inline-flex items-center gap-1.5 border border-[#2C2A27] px-2.5 py-1.5 text-xs text-[#A09D96] hover:text-[#F3F0E9] hover:border-[#C6A66B] disabled:opacity-50 whitespace-nowrap"
-                            >
-                              <RefreshCw
-                                className={`h-3 w-3 ${isRegenerating ? 'animate-spin' : ''}`}
-                              />
-                              {isRegenerating ? 'Replacing...' : 'Replace'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setRejectingId(concept.id)}
-                              className="inline-flex items-center gap-1.5 border border-[#2C2A27] px-2.5 py-1.5 text-xs text-[#A09D96] hover:text-[#E07A7A] whitespace-nowrap"
-                            >
-                              <ThumbsDown className="h-3 w-3" />
-                              Reject
-                            </button>
-                          </>
-                        )}
-                        {concept.rejected && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onUpdateConcepts(
-                                concepts.map((c) =>
-                                  c.id === concept.id
-                                    ? {
-                                        ...c,
-                                        rejected: false,
-                                        rejectionReason: undefined,
-                                      }
-                                    : c
-                                )
-                              )
-                            }
-                            className="border border-[#2C2A27] px-3 py-1.5 text-xs text-[#E4D4B5]"
-                          >
-                            Restore Concept
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(concept.id)}
-                          aria-label={`Remove ${concept.conceptName}`}
-                          className="inline-flex items-center gap-1 border border-[#2C2A27] px-2.5 py-1.5 text-xs text-[#A09D96] hover:text-[#E07A7A]"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                          Remove
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
-            </article>
-          );
-        })}
-      </div>
+                <div className="grid gap-5 lg:grid-cols-2">
+                  {tierConcepts.map((concept) => renderConceptCard(concept))}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      ) : (
+        filteredConcepts.length > 0 && (
+          <div className="grid gap-5 lg:grid-cols-2">
+            {filteredConcepts.map((concept) => renderConceptCard(concept))}
+          </div>
+        )
+      )}
 
       <WorkflowFooterNav
         backLabel="Back to Discover"

@@ -30,11 +30,13 @@ test('validateBriefInput enforces required primaryBrand and businessObjective', 
   const valid = validateBriefInput({
     primaryBrand: ' Aesop ',
     businessObjective: ' Expand urban reach ',
+    timeRequirements: ' 6-month urban pilot launch ',
     riskTolerance: 'balanced',
     collaborationType: 'open',
   });
   assert.equal(valid.primaryBrand, 'Aesop');
   assert.equal(valid.businessObjective, 'Expand urban reach');
+  assert.equal(valid.timeRequirements, '6-month urban pilot launch');
 });
 
 test('filterValidSourceIds strips fabricated or unknown source IDs', () => {
@@ -447,6 +449,124 @@ test('mergeReassessedCriterionIntoEvaluation updates only target criterion, rema
   assert.equal(commCrit?.subcriteria[2].rating, 3);
   assert.deepEqual(commCrit?.subcriteria[2].sourceIds, ['SRC-2', 'SRC-1']);
 });
+
+import {
+  enforceEvidenceQualityGuardrails,
+  normalizeOriginalityAssessment,
+  parseEvidenceQuality,
+} from './workflows.ts';
+
+test('normalizeOriginalityAssessment handles zero precedents without equating to proof of novelty and separates search unavailability', () => {
+  const zeroHits = normalizeOriginalityAssessment(
+    {
+      closestComparable: 'No comparable precedent found in the available search results.',
+      similarities: 'None retrieved.',
+      meaningfulDifferences: 'Pairing not found in search snippets.',
+      remainingUncertainty: '',
+    },
+    [],
+    { groundedResearchEnabled: true, researchFailed: false, totalSourcesCount: 2 }
+  );
+  assert.equal(zeroHits.searchStatus, 'no-precedent-found');
+  assert.equal(
+    zeroHits.closestComparable,
+    'No comparable precedent found in the available search results.'
+  );
+  assert.ok(zeroHits.remainingUncertainty.includes('never proof of true market novelty'));
+
+  const disabledSearch = normalizeOriginalityAssessment(
+    {},
+    [],
+    { groundedResearchEnabled: false, researchFailed: false, totalSourcesCount: 0 }
+  );
+  assert.equal(disabledSearch.searchStatus, 'search-unavailable');
+});
+
+test('enforceEvidenceQualityGuardrails caps ratings > 2 when evidence is Weak/Insufficient/Assumed and prevents High confidence', () => {
+  const weakEq = parseEvidenceQuality(
+    {
+      sourceAuthority: 'Weak',
+      relevance: 'Moderate',
+      independenceAndBias: 'Weak',
+      recency: 'Weak',
+      corroboration: 'Insufficient',
+      directness: 'Weak',
+      overallStrength: 'Weak',
+      summary: 'Single forum claim only.',
+    },
+    'Assumed',
+    [],
+    [],
+    0
+  );
+
+  const mockCriteria = EVALUATION_RUBRIC.map((def, cIdx) => ({
+    criterionId: def.id,
+    criterionLabel: def.label,
+    subcriteria: def.subcriteria.map((s, sIdx) => ({
+      subcriterionId: s.id,
+      subcriterionLabel: s.label,
+      rating: (cIdx === 0 && sIdx === 0 ? 4 : 3) as 4 | 3,
+      selectedAnchorText: s.anchors[cIdx === 0 && sIdx === 0 ? '4' : '3'],
+      explanation: 'Optimistic rating.',
+      supportingEvidence: 'Unverified assertion.',
+      evidenceClassification: 'Assumed' as const,
+      evidenceQuality: weakEq,
+      sourceIds: [],
+      contradictoryEvidence: 'None',
+      materialAssumptions: ['Demand holds'],
+      uncertaintyAndLimitations: 'Initial estimate.',
+      improvementActions: ['Gather market data'],
+    })),
+  }));
+
+  const guarded = enforceEvidenceQualityGuardrails({
+    criteria: mockCriteria,
+    sources: [],
+    combinedUserEvidenceCount: 0,
+    confidence: {
+      level: 'High',
+      explanation: 'Model claimed High confidence.',
+      evidenceQualityNotes: 'Zero sources.',
+    },
+  });
+
+  assert.equal(guarded.cappedSubcriteriaIds.length, 18);
+  assert.equal(guarded.criteria[0].subcriteria[0].rating, 2);
+  assert.equal(guarded.criteria[0].subcriteria[0].evidenceQuality?.highScoreCappedByEvidence, true);
+  assert.equal(guarded.confidence.level, 'Low');
+});
+
+test('extractGroundingFromResponse populates conservative sourceCategory on extracted sources', () => {
+  const res = extractGroundingFromResponse({
+    text: 'Brief text',
+    candidates: [
+      {
+        groundingMetadata: {
+          groundingChunks: [
+            {
+              web: {
+                uri: 'https://www.reuters.com/business/retail-partner-2025',
+                title: 'Reuters Retail Partner Report',
+                domain: 'reuters.com',
+              },
+            },
+            {
+              web: {
+                uri: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/opaque',
+                title: 'Search Result',
+              },
+            },
+          ],
+        },
+      },
+    ],
+  });
+
+  assert.equal(res.sources[0].sourceCategory, 'Established media and trade publications');
+  assert.equal(res.sources[1].sourceCategory, 'Unclassified or insufficient information');
+});
+
 
 
 

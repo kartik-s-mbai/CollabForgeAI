@@ -203,7 +203,7 @@ export const EVALUATION_RUBRIC: CriterionRubricDefinition[] = [
         id: 'capabilityAccess',
         label: 'Existing or obtainable organizational capabilities',
         description:
-          'Whether the partners possess—or can realistically obtain via licensing, co-development, or third-party vendors—the capabilities needed.',
+          'Whether the partners possess (or can realistically obtain via licensing, co-development, or third-party vendors) the capabilities needed.',
         anchors: {
           '0': 'Requires unproven scientific breakthroughs or fundamentally inaccessible regulatory licenses.',
           '1': 'Major capability gaps across core functions with unclear or prohibitive outsourcing pathways.',
@@ -391,7 +391,7 @@ export const TECHNIQUE_METADATA = {
       'Partnership concept authored directly by a brand strategist and evaluated through the identical evidence-based rubric.',
   },
   'collaborative-co-creation': {
-    label: 'Collaborative Human–AI Co-Creation',
+    label: 'Collaborative Human-AI Co-Creation',
     shortLabel: 'Collaborative',
     description:
       'Co-developed from a human creative seed through targeted follow-up inquiry and grounded AI expansion that preserves human intent.',
@@ -409,7 +409,7 @@ export const IDEATION_MODE_METADATA = {
     label: 'Human-Led Ideation',
     shortLabel: 'Human-Led',
     description:
-      'Full strategist authorship of partner, concept, objectives, rationale, and evidence—direct to research and evaluation without AI generation.',
+      'Full strategist authorship of partner, concept, objectives, rationale, and evidence, proceeding directly to research and evaluation without AI generation.',
   },
   collaborative: {
     label: 'Collaborative Ideation',
@@ -418,3 +418,70 @@ export const IDEATION_MODE_METADATA = {
       'Share an initial idea or partner direction; AI asks targeted follow-up questions and expands, challenges, and develops your concept while preserving creative intent.',
   },
 } as const;
+
+export interface AcademicHumanCriterionDefinition {
+  id: 'originality' | 'practicality' | 'integrativeDepth' | 'briefRelevance';
+  label: string;
+  description: string;
+  anchors: Record<'0' | '1' | '2' | '3' | '4' | 'NA', string>;
+}
+
+export const HUMAN_ACADEMIC_EVALUATION_RUBRIC: AcademicHumanCriterionDefinition[] = [
+  {
+    id: 'originality',
+    label: 'Originality',
+    description:
+      'Conceptual freshness, departure from category co-branding clichés, and non-obvious partner pairing.',
+    anchors: {
+      '0': 'Predictable cliché or near-duplicate of an existing partnership.',
+      '1': 'Conventional logo-swap or standard co-marketing trope.',
+      '2': 'Moderately interesting partner or format with familiar mechanics.',
+      '3': 'Distinctive cross-category pairing offering fresh consumer utility.',
+      '4': 'Category-redefining collaboration mechanism with genuine creative leap.',
+      NA: 'Insufficient detail to judge originality fairly.',
+    },
+  },
+  {
+    id: 'practicality',
+    label: 'Practicality',
+    description:
+      'Operational realism, capability plausibility, resource fit, and clarity of execution path.',
+    anchors: {
+      '0': 'Operationally implausible or incompatible with realistic capabilities.',
+      '1': 'Severe feasibility gaps or prohibitive resource demands.',
+      '2': 'Viable only with major scoping compromises or external underwriting.',
+      '3': 'Operationally realistic with clear partner roles and manageable barriers.',
+      '4': 'Immediately actionable with verified, complementary execution assets.',
+      NA: 'Insufficient operational detail to assess practicality.',
+    },
+  },
+  {
+    id: 'integrativeDepth',
+    label: 'Integrative Depth',
+    description:
+      'True bilateral synthesis where neither partner is trivially interchangeable (passes the Partner Replacement Check).',
+    anchors: {
+      '0': 'Purely cosmetic co-branding; partner is completely interchangeable.',
+      '1': 'Superficial distribution/logo arrangement with minimal joint value creation.',
+      '2': 'One partner contributes substantive mechanics while the other mostly distributes.',
+      '3': 'Clear mutual capability integration creating distinct combined value.',
+      '4': 'Deep structural interdependence impossible for either brand or a substitute alone.',
+      NA: 'Insufficient role breakdown to evaluate partner interdependence.',
+    },
+  },
+  {
+    id: 'briefRelevance',
+    label: 'Relevance to Business Brief',
+    description:
+      'Direct alignment with focal brand objective, target audience, market, budget, timeline, and non-negotiables.',
+    anchors: {
+      '0': 'Violates stated non-negotiables or misses the core business objective.',
+      '1': 'Loosely connected to the brief with unaddressed constraint tensions.',
+      '2': 'Addresses primary goal generally, though secondary constraints are neglected.',
+      '3': 'Strong, explicit fit across objective, audience, budget, timeline, and guardrails.',
+      '4': 'Exemplary strategic fit resolving core brief tensions cleanly and transparently.',
+      NA: 'Brief constraints or concept specifics insufficient for alignment check.',
+    },
+  },
+];
+

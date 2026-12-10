@@ -2,22 +2,36 @@ import crypto from 'node:crypto';
 import { ThinkingLevel, Type } from '@google/genai';
 import { EVALUATION_RUBRIC, RUBRIC_VERSION, TECHNIQUE_METADATA } from '../src/core/rubric.ts';
 import { validateSubcriterionRating } from '../src/core/scoring.ts';
+import {
+  enforceRefinementPartnerScope,
+  validateRefinementRequestInput,
+} from '../src/core/refinementRules.ts';
 import type {
   BrandIntelligenceProfile,
+  BriefAlignmentCheck,
   BusinessBrief,
+  BusinessOutcomeFramework,
+  ClaimEvidenceQuality,
   CollaborationConcept,
   CollaborationType,
   ConceptContribution,
   ConceptEvaluation,
   ConceptPrototype,
+  ConditionalFeasibilityAssessment,
   CreativityTechniqueId,
   CriterionAssessment,
   CriterionId,
   DevilsAdvocateCritique,
   DiscoveryQuestion,
   EvidenceClassification,
+  EvidenceQualityRating,
   GroundedSource,
+  OriginalityPrecedentCheck,
+  PartnerReplacementCheck,
+  RefinementMethod,
+  RefinementScope,
   RiskTier,
+  StrategicValidationPlan,
   SubcriterionAssessment,
   UserEvidenceItem,
 } from '../src/core/types.ts';
@@ -58,7 +72,7 @@ export function formatUserEvidenceForPrompt(
   const lines = combined.map(
     (item, i) =>
       `[USER-${i + 1}] (${item.scope} · ${item.insightType}) ${item.title}${
-        item.url ? ` — URL: ${item.url}` : ''
+        item.url ? ` | URL: ${item.url}` : ''
       }\n  Summary: ${item.summary}`
   );
   return `<user_provided_evidence>
@@ -98,6 +112,7 @@ function formatBriefForPrompt(brief: BusinessBrief): string {
 - Target Audience: ${brief.targetAudienceUnknown ? 'Unknown / Needs research' : brief.targetAudience || 'Not specified'}
 - Geographic Market: ${brief.geographicMarketUnknown ? 'Unknown / Global or open' : brief.geographicMarket || 'Not specified'}
 - Budget Range: ${brief.budgetRange || 'Unknown'} (Flexibility: ${brief.budgetFlexibility})
+- Timeline / Time Requirements: ${brief.timeRequirements || 'Flexible / not specified'}
 - Risk Tolerance: ${brief.riskTolerance}
 - Desired Collaboration Type: ${brief.collaborationType}
 - Brand Values & Non-Negotiable Constraints: ${brief.brandValuesAndConstraints || 'None specified'}
@@ -135,6 +150,7 @@ export function validateBriefInput(raw: unknown): BusinessBrief {
       b.budgetFlexibility === 'flexible'
         ? b.budgetFlexibility
         : 'unknown',
+    timeRequirements: asNonEmptyString(b.timeRequirements),
     riskTolerance:
       b.riskTolerance === 'conservative' ||
       b.riskTolerance === 'ambitious'
@@ -176,7 +192,7 @@ export async function generateDiscoveryQuestions(
   };
 
   const { data, modelUsed } = await runStructuredJson<DiscoveryQuestion[]>(
-    `Analyze this partial business brief and generate 3-5 high-leverage follow-up questions that expose missing strategic info, conflicting goals, or ambiguity—without repeating anything already clearly answered:\n\n${formatBriefForPrompt(brief)}`,
+    `Analyze this partial business brief and generate 3 to 5 high-leverage follow-up questions that expose missing strategic info, conflicting goals, or ambiguity, without repeating anything already clearly answered:\n\n${formatBriefForPrompt(brief)}`,
     SYSTEM_PROMPTS.discoveryQuestions,
     schema,
     (raw) => {
@@ -376,7 +392,7 @@ ${wrapUntrustedResearch(
   researchOutput.claimSupports
 )}
 
-Synthesize the Brand Intelligence Profile JSON. Detect 1–3 genuine strategic contradictions or creative tensions between the brief's objectives/constraints and the brand's reality, framing each as a creative opportunity.`;
+Synthesize the Brand Intelligence Profile JSON. Detect 1 to 3 genuine strategic contradictions or creative tensions between the brief's objectives/constraints and the brand's reality, framing each as a creative opportunity.`;
 
   const { data, modelUsed } = await runStructuredJson<BrandIntelligenceProfile>(
     synthesisPrompt,
@@ -491,10 +507,66 @@ const CONCEPT_ITEM_SCHEMA = {
         'baseline-direct',
       ],
     },
+    creativeMechanismTag: { type: Type.STRING },
+    techniqueInfluenceDetail: { type: Type.STRING },
+    partnerReplacementCheck: {
+      type: Type.OBJECT,
+      properties: {
+        primaryDistinctiveValue: { type: Type.STRING },
+        partnerDistinctiveValue: { type: Type.STRING },
+        combinedEnablement: { type: Type.STRING },
+        substitutabilityAssessment: { type: Type.STRING },
+        isPrimarilyDistributionArrangement: { type: Type.BOOLEAN },
+        assessmentSummary: { type: Type.STRING },
+      },
+      required: [
+        'primaryDistinctiveValue',
+        'partnerDistinctiveValue',
+        'combinedEnablement',
+        'substitutabilityAssessment',
+        'isPrimarilyDistributionArrangement',
+        'assessmentSummary',
+      ],
+    },
+    briefAlignmentCheck: {
+      type: Type.OBJECT,
+      properties: {
+        aligned: { type: Type.BOOLEAN },
+        conflicts: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              constraint: { type: Type.STRING },
+              tension: { type: Type.STRING },
+              approvalRequired: { type: Type.BOOLEAN },
+            },
+            required: ['constraint', 'tension', 'approvalRequired'],
+          },
+        },
+      },
+      required: ['aligned', 'conflicts'],
+    },
     creativeConnectionExplanation: { type: Type.STRING },
     potentialStrategicValue: { type: Type.STRING },
     preliminaryRisksAndAssumptions: { type: Type.ARRAY, items: { type: Type.STRING } },
     comparableExistingCollaborations: { type: Type.ARRAY, items: { type: Type.STRING } },
+    originalityAssessment: {
+      type: Type.OBJECT,
+      properties: {
+        closestComparable: { type: Type.STRING },
+        supportingSource: { type: Type.STRING },
+        similarities: { type: Type.STRING },
+        meaningfulDifferences: { type: Type.STRING },
+        remainingUncertainty: { type: Type.STRING },
+      },
+      required: [
+        'closestComparable',
+        'similarities',
+        'meaningfulDifferences',
+        'remainingUncertainty',
+      ],
+    },
     sourceIds: { type: Type.ARRAY, items: { type: Type.STRING } },
   },
   required: [
@@ -508,10 +580,15 @@ const CONCEPT_ITEM_SCHEMA = {
     'primaryBrandContribution',
     'partnerBrandContribution',
     'techniqueUsed',
+    'creativeMechanismTag',
+    'techniqueInfluenceDetail',
+    'partnerReplacementCheck',
+    'briefAlignmentCheck',
     'creativeConnectionExplanation',
     'potentialStrategicValue',
     'preliminaryRisksAndAssumptions',
     'comparableExistingCollaborations',
+    'originalityAssessment',
     'sourceIds',
   ],
 };
@@ -561,11 +638,125 @@ export function selectConceptSources(
   );
 }
 
+function parsePartnerReplacementCheck(raw: unknown): PartnerReplacementCheck | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const primaryDistinctiveValue = asNonEmptyString(obj.primaryDistinctiveValue);
+  const partnerDistinctiveValue = asNonEmptyString(obj.partnerDistinctiveValue);
+  const combinedEnablement = asNonEmptyString(obj.combinedEnablement);
+  const substitutabilityAssessment = asNonEmptyString(obj.substitutabilityAssessment);
+  const assessmentSummary = asNonEmptyString(obj.assessmentSummary);
+  if (!primaryDistinctiveValue && !partnerDistinctiveValue && !combinedEnablement) {
+    return undefined;
+  }
+  return {
+    primaryDistinctiveValue,
+    partnerDistinctiveValue,
+    combinedEnablement,
+    substitutabilityAssessment,
+    isPrimarilyDistributionArrangement: Boolean(obj.isPrimarilyDistributionArrangement),
+    assessmentSummary:
+      assessmentSummary ||
+      substitutabilityAssessment ||
+      'Evaluated distinctiveness against generic category substitutes.',
+  };
+}
+
+function parseBriefAlignmentCheck(raw: unknown): BriefAlignmentCheck | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const conflictsRaw = Array.isArray(obj.conflicts) ? obj.conflicts : [];
+  const conflicts = conflictsRaw
+    .map((c) => {
+      const item = c as Record<string, unknown>;
+      return {
+        constraint: asNonEmptyString(item.constraint),
+        tension: asNonEmptyString(item.tension),
+        approvalRequired: Boolean(item.approvalRequired),
+      };
+    })
+    .filter((c) => c.constraint.length > 0 || c.tension.length > 0);
+  return {
+    aligned: typeof obj.aligned === 'boolean' ? obj.aligned && conflicts.length === 0 : conflicts.length === 0,
+    conflicts,
+  };
+}
+
+export function normalizeOriginalityAssessment(
+  raw: unknown,
+  comparables: string[],
+  groundingContext?: { groundedResearchEnabled: boolean; researchFailed: boolean; totalSourcesCount: number }
+): OriginalityPrecedentCheck {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const groundedEnabled = groundingContext ? groundingContext.groundedResearchEnabled : true;
+  const searchUnavailable =
+    !groundedEnabled ||
+    Boolean(groundingContext?.researchFailed && groundingContext.totalSourcesCount === 0);
+
+  const rawClosest = asNonEmptyString(obj.closestComparable);
+  const rawSimilarities = asNonEmptyString(obj.similarities);
+  const rawDifferences = asNonEmptyString(obj.meaningfulDifferences);
+  const rawUncertainty = asNonEmptyString(obj.remainingUncertainty);
+  const supportingSource = asNonEmptyString(obj.supportingSource) || undefined;
+
+  if (searchUnavailable) {
+    return {
+      closestComparable:
+        rawClosest ||
+        comparables[0] ||
+        'Live precedent search was disabled or unavailable for this concept.',
+      ...(supportingSource ? { supportingSource } : {}),
+      similarities:
+        rawSimilarities || 'Cannot be verified without live market precedent retrieval.',
+      meaningfulDifferences:
+        rawDifferences || 'Differentiation claims remain unverified against live market precedents.',
+      remainingUncertainty:
+        rawUncertainty ||
+        'Live web precedent search did not execute; absence of listed comparables does not indicate novelty.',
+      searchStatus: 'search-unavailable',
+    };
+  }
+
+  const saysNoneFound =
+    !rawClosest ||
+    /no comparable precedent found|none identified|no direct precedent/i.test(rawClosest);
+
+  if (comparables.length === 0 && saysNoneFound) {
+    return {
+      closestComparable: 'No comparable precedent found in the available search results.',
+      ...(supportingSource ? { supportingSource } : {}),
+      similarities:
+        rawSimilarities || 'No directly comparable precedent appeared in retrieved web snippets.',
+      meaningfulDifferences:
+        rawDifferences ||
+        'Proposed combination did not match an explicit precedent in retrieved results, though category adjacencies may still exist offline.',
+      remainingUncertainty:
+        rawUncertainty ||
+        'Zero search hits indicate only what appeared in retrieved results, never proof of true market novelty. Independent trademark, regional press, and retail archive checks remain necessary.',
+      searchStatus: 'no-precedent-found',
+    };
+  }
+
+  return {
+    closestComparable: rawClosest || comparables[0],
+    ...(supportingSource ? { supportingSource } : {}),
+    similarities:
+      rawSimilarities || 'Shares category audience or collaboration format mechanics with precedent.',
+    meaningfulDifferences:
+      rawDifferences || 'Differs in partner capability pairing and consumer ritual execution.',
+    remainingUncertainty:
+      rawUncertainty ||
+      'Private or regional activations outside indexed public web search may not be reflected.',
+    searchStatus: 'precedents-found',
+  };
+}
+
 function parseConceptItem(
   raw: unknown,
   sources: GroundedSource[],
   forcedTechnique?: CreativityTechniqueId,
-  forcedTier?: RiskTier
+  forcedTier?: RiskTier,
+  groundingContext?: { groundedResearchEnabled: boolean; researchFailed: boolean; totalSourcesCount: number }
 ): CollaborationConcept {
   const item = raw as Record<string, unknown>;
   const colType =
@@ -598,6 +789,15 @@ function parseConceptItem(
     partnerBrand: partnerBrandName,
     comparableExistingCollaborations: comparables,
   });
+  const originalityAssessment = normalizeOriginalityAssessment(
+    item.originalityAssessment,
+    comparables,
+    groundingContext || {
+      groundedResearchEnabled: true,
+      researchFailed: false,
+      totalSourcesCount: sources.length,
+    }
+  );
 
   const now = new Date().toISOString();
   const initialContrib: ConceptContribution = {
@@ -614,7 +814,7 @@ function parseConceptItem(
     isHypothetical: true,
     sourceOrigin: 'ai-generated',
     ideationMode: 'ai-led',
-    partnerBrand: asNonEmptyString(item.partnerBrand, 'Unnamed Partner'),
+    partnerBrand: partnerBrandName,
     conceptName: asNonEmptyString(item.conceptName, 'Untitled Concept'),
     collaborationType: colType,
     riskTier: tier,
@@ -624,10 +824,15 @@ function parseConceptItem(
     primaryBrandContribution: asNonEmptyString(item.primaryBrandContribution),
     partnerBrandContribution: asNonEmptyString(item.partnerBrandContribution),
     techniqueUsed: tech,
+    creativeMechanismTag: asNonEmptyString(item.creativeMechanismTag) || undefined,
+    techniqueInfluenceDetail: asNonEmptyString(item.techniqueInfluenceDetail) || undefined,
+    partnerReplacementCheck: parsePartnerReplacementCheck(item.partnerReplacementCheck),
+    briefAlignmentCheck: parseBriefAlignmentCheck(item.briefAlignmentCheck),
     creativeConnectionExplanation: asNonEmptyString(item.creativeConnectionExplanation),
     potentialStrategicValue: asNonEmptyString(item.potentialStrategicValue),
     preliminaryRisksAndAssumptions: asStringArray(item.preliminaryRisksAndAssumptions),
-    comparableExistingCollaborations: asStringArray(item.comparableExistingCollaborations),
+    comparableExistingCollaborations: comparables,
+    originalityAssessment,
     sources: conceptSources,
     contributions: [initialContrib],
     versionNumber: 1,
@@ -651,9 +856,11 @@ export async function generateCollaborationPortfolio(params: {
   recommendedTechniques: CreativityTechniqueId[];
   modelUsed: string;
   promptVersion: string;
+  rubricVersion: string;
   sources: GroundedSource[];
   researchFailed: boolean;
   researchDisclosure?: string;
+  rawOutputSnapshot: string;
 }> {
   const {
     brief,
@@ -819,7 +1026,13 @@ ${
           : undefined;
       const concepts = obj.concepts
         .slice(0, regenerateTier ? 1 : count)
-        .map((c) => parseConceptItem(c, sources, forcedTech, regenerateTier));
+        .map((c) =>
+          parseConceptItem(c, sources, forcedTech, regenerateTier, {
+            groundedResearchEnabled: groundedResearch,
+            researchFailed,
+            totalSourcesCount: sources.length,
+          })
+        );
 
       const recTechs = asStringArray(obj.recommendedTechniques).filter(
         (t): t is CreativityTechniqueId =>
@@ -851,19 +1064,34 @@ ${
     })}`
   );
 
+  const rawOutputSnapshot = JSON.stringify({
+    techniqueRationale: data.techniqueRationale,
+    recommendedTechniques: data.recommendedTechniques,
+    concepts: data.concepts.map((c) => ({
+      conceptName: c.conceptName,
+      partnerBrand: c.partnerBrand,
+      riskTier: c.riskTier,
+      collaborationType: c.collaborationType,
+      description: c.description,
+      originalityAssessment: c.originalityAssessment,
+    })),
+  });
+
   return {
     ...data,
     modelUsed,
     promptVersion: isBaseline
       ? PROMPT_VERSIONS.baselineGeneration
       : PROMPT_VERSIONS.ideaGeneration,
+    rubricVersion: RUBRIC_VERSION,
     sources,
     researchFailed,
     researchDisclosure,
+    rawOutputSnapshot,
   };
 }
 
-// 4B. Collaborative Ideation — Step 1: Targeted Follow-Up Questions
+// 4B. Collaborative Ideation (Step 1: Targeted Follow-Up Questions)
 export async function generateCollaborativeQuestions(params: {
   brief: BusinessBrief;
   brandProfile: BrandIntelligenceProfile | null;
@@ -953,7 +1181,7 @@ Generate 2 to 4 sharp, non-redundant follow-up questions to co-develop this conc
   };
 }
 
-// 4C. Collaborative Ideation — Step 2: Expand, Challenge & Preserve Creative Intent
+// 4C. Collaborative Ideation (Step 2: Expand, Challenge & Preserve Creative Intent)
 export async function expandCollaborativeConcept(params: {
   brief: BusinessBrief;
   brandProfile: BrandIntelligenceProfile | null;
@@ -1065,7 +1293,7 @@ ${formatUserEvidenceForPrompt(brandProfile, undefined, draft.userEvidence)}
 
 ${wrapUntrustedResearch(researchText, sources, claimSupports)}
 
-Expand and operationally sharpen this collaboration concept while preserving the strategist's original creative intent. Surface 2–4 constructive strategic challenges in "challenges", and explain how creative intent was honored in "creativeIntentPreservationNote".`;
+Expand and operationally sharpen this collaboration concept while preserving the strategist's original creative intent. Surface 2 to 4 constructive strategic challenges in "challenges", and explain how creative intent was honored in "creativeIntentPreservationNote".`;
 
   const { data, modelUsed } = await runStructuredJson<{
     concept: CollaborationConcept;
@@ -1081,7 +1309,12 @@ Expand and operationally sharpen this collaboration concept while preserving the
         obj.concept,
         sources,
         'collaborative-co-creation',
-        draft.riskTier
+        draft.riskTier,
+        {
+          groundedResearchEnabled: true,
+          researchFailed,
+          totalSourcesCount: sources.length,
+        }
       );
       if (partnerBrand) {
         parsed.partnerBrand = partnerBrand;
@@ -1105,7 +1338,7 @@ Expand and operationally sharpen this collaboration concept while preserving the
       parsed.targetAudience = asNonEmptyString(draft.targetAudience) || undefined;
       parsed.additionalInformation = asNonEmptyString(draft.additionalNotes) || undefined;
       parsed.userEvidence = draft.userEvidence ? [...draft.userEvidence] : [];
-      parsed.creativeIntentOriginal = initialDirection || `${partnerBrand} — ${conceptName}`;
+      parsed.creativeIntentOriginal = initialDirection || `${partnerBrand}: ${conceptName}`;
       parsed.creativeIntentPreservationNote = note;
       parsed.collaborativeChallenges = challenges;
       parsed.contributions = [
@@ -1155,6 +1388,244 @@ Expand and operationally sharpen this collaboration concept while preserving the
   };
 }
 
+const EVIDENCE_QUALITY_ENUM = ['Strong', 'Moderate', 'Weak', 'Insufficient'] as const;
+
+const EVIDENCE_QUALITY_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    sourceAuthority: { type: Type.STRING, enum: [...EVIDENCE_QUALITY_ENUM] },
+    relevance: { type: Type.STRING, enum: [...EVIDENCE_QUALITY_ENUM] },
+    independenceAndBias: { type: Type.STRING, enum: [...EVIDENCE_QUALITY_ENUM] },
+    recency: { type: Type.STRING, enum: [...EVIDENCE_QUALITY_ENUM] },
+    corroboration: { type: Type.STRING, enum: [...EVIDENCE_QUALITY_ENUM] },
+    directness: { type: Type.STRING, enum: [...EVIDENCE_QUALITY_ENUM] },
+    overallStrength: { type: Type.STRING, enum: [...EVIDENCE_QUALITY_ENUM] },
+    summary: { type: Type.STRING },
+  },
+  required: [
+    'sourceAuthority',
+    'relevance',
+    'independenceAndBias',
+    'recency',
+    'corroboration',
+    'directness',
+    'overallStrength',
+    'summary',
+  ],
+};
+
+function parseQualityRating(val: unknown, fallback: EvidenceQualityRating): EvidenceQualityRating {
+  if (val === 'Strong' || val === 'Moderate' || val === 'Weak' || val === 'Insufficient') {
+    return val;
+  }
+  return fallback;
+}
+
+const STRENGTH_ORDER: Record<EvidenceQualityRating, number> = {
+  Insufficient: 0,
+  Weak: 1,
+  Moderate: 2,
+  Strong: 3,
+};
+
+function minStrength(a: EvidenceQualityRating, b: EvidenceQualityRating): EvidenceQualityRating {
+  return STRENGTH_ORDER[a] <= STRENGTH_ORDER[b] ? a : b;
+}
+
+export function parseEvidenceQuality(
+  raw: unknown,
+  evClass: EvidenceClassification,
+  validSourceIds: string[],
+  sources: GroundedSource[],
+  userEvidenceCount: number
+): ClaimEvidenceQuality {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const citedSources = sources.filter((s) => validSourceIds.includes(s.id));
+  const defaultBaseline: EvidenceQualityRating =
+    citedSources.length >= 2
+      ? 'Moderate'
+      : citedSources.length === 1
+        ? 'Moderate'
+        : userEvidenceCount > 0 || evClass === 'Inferred'
+          ? 'Weak'
+          : 'Insufficient';
+
+  const lowAuthorityOnly =
+    citedSources.length > 0 &&
+    citedSources.every(
+      (s) =>
+        s.sourceCategory === 'Forums and social media' ||
+        s.sourceCategory === 'Unclassified or insufficient information'
+    );
+
+  let sourceAuthority = parseQualityRating(
+    obj.sourceAuthority,
+    citedSources.length === 0 ? 'Insufficient' : lowAuthorityOnly ? 'Weak' : defaultBaseline
+  );
+  if (citedSources.length === 0 && sourceAuthority === 'Strong') {
+    sourceAuthority = userEvidenceCount > 0 ? 'Weak' : 'Insufficient';
+  }
+  if (lowAuthorityOnly && sourceAuthority === 'Strong' && userEvidenceCount === 0) {
+    sourceAuthority = 'Weak';
+  }
+
+  const relevance = parseQualityRating(obj.relevance, defaultBaseline);
+  let independenceAndBias = parseQualityRating(
+    obj.independenceAndBias,
+    citedSources.length > 0 ? 'Moderate' : 'Weak'
+  );
+  if (citedSources.length === 0 && userEvidenceCount > 0 && independenceAndBias === 'Strong') {
+    independenceAndBias = 'Weak';
+  }
+  const recency = parseQualityRating(obj.recency, citedSources.length > 0 ? 'Moderate' : 'Weak');
+  let corroboration = parseQualityRating(
+    obj.corroboration,
+    citedSources.length >= 2 ? 'Strong' : citedSources.length === 1 ? 'Moderate' : 'Insufficient'
+  );
+  if (citedSources.length === 0) {
+    corroboration = minStrength(corroboration, 'Weak');
+  } else if (citedSources.length === 1 && corroboration === 'Strong') {
+    corroboration = 'Moderate';
+  }
+
+  const directness = parseQualityRating(obj.directness, defaultBaseline);
+
+  let overallStrength = parseQualityRating(obj.overallStrength, defaultBaseline);
+  if (evClass === 'Assumed' || evClass === 'Unknown') {
+    overallStrength = minStrength(overallStrength, citedSources.length > 0 ? 'Moderate' : 'Weak');
+  }
+  if (citedSources.length === 0 && userEvidenceCount === 0) {
+    overallStrength = minStrength(overallStrength, 'Weak');
+  }
+  if (lowAuthorityOnly && citedSources.length === 1 && userEvidenceCount === 0) {
+    overallStrength = minStrength(overallStrength, 'Weak');
+  }
+
+  const summary = asNonEmptyString(
+    obj.summary,
+    citedSources.length > 0
+      ? `Supported by ${citedSources.length} retrieved source(s); overall evidence strength rated ${overallStrength}.`
+      : userEvidenceCount > 0
+        ? `Relies on uncorroborated user-provided insight without independent web citations; strength rated ${overallStrength}.`
+        : 'Lacks external web citations or direct empirical validation.'
+  );
+
+  return {
+    sourceAuthority,
+    relevance,
+    independenceAndBias,
+    recency,
+    corroboration,
+    directness,
+    overallStrength,
+    summary,
+  };
+}
+
+export function enforceEvidenceQualityGuardrails(params: {
+  criteria: CriterionAssessment[];
+  sources: GroundedSource[];
+  combinedUserEvidenceCount: number;
+  confidence: ConceptEvaluation['confidence'];
+}): {
+  criteria: CriterionAssessment[];
+  confidence: ConceptEvaluation['confidence'];
+  cappedSubcriteriaIds: string[];
+} {
+  const cappedSubcriteriaIds: string[] = [];
+  let ratedCount = 0;
+  let weakOrInsufficientRatedCount = 0;
+
+  const updatedCriteria: CriterionAssessment[] = params.criteria.map((crit) => {
+    const rubricCrit = EVALUATION_RUBRIC.find((r) => r.id === crit.criterionId);
+    const updatedSubs: SubcriterionAssessment[] = crit.subcriteria.map((sub) => {
+      if (sub.rating === null) {
+        return sub;
+      }
+      ratedCount += 1;
+
+      const eq = sub.evidenceQuality;
+      const isWeakQuality =
+        eq?.overallStrength === 'Weak' || eq?.overallStrength === 'Insufficient';
+      const isUncorroboratedAssumed =
+        (sub.evidenceClassification === 'Assumed' || sub.evidenceClassification === 'Unknown') &&
+        sub.sourceIds.length === 0 &&
+        params.combinedUserEvidenceCount === 0;
+
+      if (isWeakQuality || isUncorroboratedAssumed) {
+        weakOrInsufficientRatedCount += 1;
+      }
+
+      if ((isWeakQuality || isUncorroboratedAssumed) && sub.rating >= 3) {
+        cappedSubcriteriaIds.push(sub.subcriterionId);
+        const subDef = rubricCrit?.subcriteria.find((s) => s.id === sub.subcriterionId);
+        const capDisclosure =
+          'Rating capped at 2 because supporting evidence was assessed as weak, uncorroborated, or assumed.';
+        const updatedLimitations = sub.uncertaintyAndLimitations.includes(capDisclosure)
+          ? sub.uncertaintyAndLimitations
+          : `${sub.uncertaintyAndLimitations} ${capDisclosure}`.trim();
+        return {
+          ...sub,
+          rating: 2,
+          selectedAnchorText: subDef ? subDef.anchors['2'] : sub.selectedAnchorText,
+          uncertaintyAndLimitations: updatedLimitations,
+          evidenceQuality: eq
+            ? { ...eq, highScoreCappedByEvidence: true }
+            : {
+                sourceAuthority: 'Weak',
+                relevance: 'Moderate',
+                independenceAndBias: 'Weak',
+                recency: 'Weak',
+                corroboration: 'Insufficient',
+                directness: 'Weak',
+                overallStrength: 'Weak',
+                summary: capDisclosure,
+                highScoreCappedByEvidence: true,
+              },
+        };
+      }
+
+      return sub;
+    });
+
+    return {
+      ...crit,
+      subcriteria: updatedSubs,
+    };
+  });
+
+  const nextConfidence = { ...params.confidence };
+  const weakMajority =
+    ratedCount > 0 && weakOrInsufficientRatedCount / ratedCount > 0.5;
+  const zeroSources = params.sources.length === 0;
+
+  if (
+    nextConfidence.level === 'High' &&
+    (cappedSubcriteriaIds.length > 0 || weakMajority || zeroSources)
+  ) {
+    nextConfidence.level =
+      zeroSources && params.combinedUserEvidenceCount === 0 ? 'Low' : 'Moderate';
+    const downgradeNote =
+      'Confidence downgraded from High because one or more key ratings rely on weak, insufficient, or uncorroborated evidence.';
+    nextConfidence.evidenceQualityNotes = nextConfidence.evidenceQualityNotes.includes(
+      downgradeNote
+    )
+      ? nextConfidence.evidenceQualityNotes
+      : `${nextConfidence.evidenceQualityNotes} ${downgradeNote}`.trim();
+  } else if (cappedSubcriteriaIds.length > 0) {
+    const capSummaryNote = `${cappedSubcriteriaIds.length} subcriterion score(s) capped at 2 due to weak or uncorroborated evidence.`;
+    if (!nextConfidence.evidenceQualityNotes.includes(capSummaryNote)) {
+      nextConfidence.evidenceQualityNotes = `${nextConfidence.evidenceQualityNotes} ${capSummaryNote}`.trim();
+    }
+  }
+
+  return {
+    criteria: updatedCriteria,
+    confidence: nextConfidence,
+    cappedSubcriteriaIds,
+  };
+}
+
 // Origin-neutral prompt builder (exported for unit verification)
 export function buildEvaluationPrompt(params: {
   brief: BusinessBrief;
@@ -1187,7 +1658,7 @@ ${formatUserEvidenceForPrompt(brandProfile, concept)}
 
 ${wrapUntrustedResearch(researchText, sources, claimSupports)}
 
-Evaluate all 6 criteria and all 18 subcriteria rigorously using the exact subcriterion IDs from the rubric. Do NOT calculate overall percentages—return exact subcriterion ratings ("0".."4" or "N/A") and evidence-grounded explanations.`;
+Evaluate all 6 criteria and all 18 subcriteria rigorously using the exact subcriterion IDs from the rubric. Do NOT calculate overall percentages; return exact subcriterion ratings ("0".."4" or "N/A"), evidenceQuality assessments, and evidence-grounded explanations.`;
 }
 
 // 5. Evidence-Based Strategic Evaluation (Grounded Research + 18-Subcriterion Structured Rubric)
@@ -1277,6 +1748,7 @@ export async function evaluateConcept(params: {
                     type: Type.STRING,
                     enum: ['Source-supported', 'Inferred', 'Assumed', 'Unknown'],
                   },
+                  evidenceQuality: EVIDENCE_QUALITY_SCHEMA,
                   sourceIds: { type: Type.ARRAY, items: { type: Type.STRING } },
                   contradictoryEvidence: { type: Type.STRING },
                   materialAssumptions: { type: Type.ARRAY, items: { type: Type.STRING } },
@@ -1290,6 +1762,7 @@ export async function evaluateConcept(params: {
                   'explanation',
                   'supportingEvidence',
                   'evidenceClassification',
+                  'evidenceQuality',
                   'sourceIds',
                   'contradictoryEvidence',
                   'materialAssumptions',
@@ -1317,6 +1790,70 @@ export async function evaluateConcept(params: {
       strategicStrengths: { type: Type.ARRAY, items: { type: Type.STRING } },
       strategicWeaknesses: { type: Type.ARRAY, items: { type: Type.STRING } },
       recommendedValidationSteps: { type: Type.ARRAY, items: { type: Type.STRING } },
+      conditionalFeasibility: {
+        type: Type.OBJECT,
+        properties: {
+          majorCostCategories: { type: Type.ARRAY, items: { type: Type.STRING } },
+          resourceAndCapabilityNeeds: { type: Type.ARRAY, items: { type: Type.STRING } },
+          largestUncertainties: { type: Type.ARRAY, items: { type: Type.STRING } },
+          implementationBarriers: { type: Type.ARRAY, items: { type: Type.STRING } },
+          partnerAssumptions: { type: Type.ARRAY, items: { type: Type.STRING } },
+          verifiedVsProposedCapabilities: { type: Type.STRING },
+          budgetFitNote: { type: Type.STRING },
+        },
+        required: [
+          'majorCostCategories',
+          'resourceAndCapabilityNeeds',
+          'largestUncertainties',
+          'implementationBarriers',
+          'partnerAssumptions',
+          'verifiedVsProposedCapabilities',
+          'budgetFitNote',
+        ],
+      },
+      strategicValidationPlan: {
+        type: Type.OBJECT,
+        properties: {
+          materialAssumptions: { type: Type.ARRAY, items: { type: Type.STRING } },
+          lowCostValidationTests: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                assumption: { type: Type.STRING },
+                testMethod: { type: Type.STRING },
+                expectedSignal: { type: Type.STRING },
+              },
+              required: ['assumption', 'testMethod', 'expectedSignal'],
+            },
+          },
+          successThresholdNote: { type: Type.STRING },
+        },
+        required: ['materialAssumptions', 'lowCostValidationTests', 'successThresholdNote'],
+      },
+      businessOutcomeFramework: {
+        type: Type.OBJECT,
+        properties: {
+          awarenessMetrics: { type: Type.ARRAY, items: { type: Type.STRING } },
+          participationMetrics: { type: Type.ARRAY, items: { type: Type.STRING } },
+          productTrialMetrics: { type: Type.ARRAY, items: { type: Type.STRING } },
+          engagementMetrics: { type: Type.ARRAY, items: { type: Type.STRING } },
+          storeVisitMetrics: { type: Type.ARRAY, items: { type: Type.STRING } },
+          purchaseConversionMetrics: { type: Type.ARRAY, items: { type: Type.STRING } },
+          repeatPurchaseMetrics: { type: Type.ARRAY, items: { type: Type.STRING } },
+          funnelDisciplineNote: { type: Type.STRING },
+        },
+        required: [
+          'awarenessMetrics',
+          'participationMetrics',
+          'productTrialMetrics',
+          'engagementMetrics',
+          'storeVisitMetrics',
+          'purchaseConversionMetrics',
+          'repeatPurchaseMetrics',
+          'funnelDisciplineNote',
+        ],
+      },
     },
     required: [
       'criteria',
@@ -1324,6 +1861,9 @@ export async function evaluateConcept(params: {
       'strategicStrengths',
       'strategicWeaknesses',
       'recommendedValidationSteps',
+      'conditionalFeasibility',
+      'strategicValidationPlan',
+      'businessOutcomeFramework',
     ],
   };
 
@@ -1415,6 +1955,13 @@ export async function evaluateConcept(params: {
               'No direct external evidence cited.'
             ),
             evidenceClassification: evClass,
+            evidenceQuality: parseEvidenceQuality(
+              rawSub.evidenceQuality,
+              evClass,
+              validSourceIds,
+              sources,
+              combinedUserEvidence.length
+            ),
             sourceIds: validSourceIds,
             contradictoryEvidence: asNonEmptyString(
               rawSub.contradictoryEvidence,
@@ -1461,6 +2008,60 @@ export async function evaluateConcept(params: {
           ? 'No external web sources were retrieved for this evaluation; ratings rely on the user brief and explicit assumptions, and items lacking sufficient evidence are marked N/A.'
           : undefined);
 
+      const cfRaw = (obj.conditionalFeasibility || {}) as Record<string, unknown>;
+      const conditionalFeasibility: ConditionalFeasibilityAssessment = {
+        majorCostCategories: asStringArray(cfRaw.majorCostCategories),
+        resourceAndCapabilityNeeds: asStringArray(cfRaw.resourceAndCapabilityNeeds),
+        largestUncertainties: asStringArray(cfRaw.largestUncertainties),
+        implementationBarriers: asStringArray(cfRaw.implementationBarriers),
+        partnerAssumptions: asStringArray(cfRaw.partnerAssumptions),
+        verifiedVsProposedCapabilities: asNonEmptyString(
+          cfRaw.verifiedVsProposedCapabilities,
+          'Partner capabilities require direct commercial verification prior to commitment.'
+        ),
+        budgetFitNote: asNonEmptyString(
+          cfRaw.budgetFitNote,
+          'Budget fit cannot be confirmed without verified partner cost structures, staffing estimates, and pilot quotes.'
+        ),
+      };
+
+      const vpRaw = (obj.strategicValidationPlan || {}) as Record<string, unknown>;
+      const testsRaw = Array.isArray(vpRaw.lowCostValidationTests)
+        ? vpRaw.lowCostValidationTests
+        : [];
+      const strategicValidationPlan: StrategicValidationPlan = {
+        materialAssumptions: asStringArray(vpRaw.materialAssumptions),
+        lowCostValidationTests: testsRaw
+          .map((t) => {
+            const item = t as Record<string, unknown>;
+            return {
+              assumption: asNonEmptyString(item.assumption),
+              testMethod: asNonEmptyString(item.testMethod),
+              expectedSignal: asNonEmptyString(item.expectedSignal),
+            };
+          })
+          .filter((t) => t.assumption.length > 0 && t.testMethod.length > 0),
+        successThresholdNote: asNonEmptyString(
+          vpRaw.successThresholdNote,
+          'Suggested pilot thresholds are recommended starting hypotheses for evaluation, not established industry standards.'
+        ),
+      };
+
+      const boRaw = (obj.businessOutcomeFramework || {}) as Record<string, unknown>;
+      const businessOutcomeFramework: BusinessOutcomeFramework = {
+        awarenessMetrics: asStringArray(boRaw.awarenessMetrics),
+        participationMetrics: asStringArray(boRaw.participationMetrics),
+        productTrialMetrics: asStringArray(boRaw.productTrialMetrics),
+        engagementMetrics: asStringArray(boRaw.engagementMetrics),
+        storeVisitMetrics: asStringArray(boRaw.storeVisitMetrics),
+        purchaseConversionMetrics: asStringArray(boRaw.purchaseConversionMetrics),
+        repeatPurchaseMetrics: asStringArray(boRaw.repeatPurchaseMetrics),
+        funnelDisciplineNote: asNonEmptyString(
+          boRaw.funnelDisciplineNote,
+          'Early-funnel actions (QR scans, event sign-ups, trials, and store visits) are tracked separately and never classified as purchase conversion.'
+        ),
+      };
+
       return {
         conceptId: concept.id,
         versionNumber: concept.versionNumber,
@@ -1482,6 +2083,9 @@ export async function evaluateConcept(params: {
         strategicStrengths: asStringArray(obj.strategicStrengths),
         strategicWeaknesses: asStringArray(obj.strategicWeaknesses),
         recommendedValidationSteps: asStringArray(obj.recommendedValidationSteps),
+        conditionalFeasibility,
+        strategicValidationPlan,
+        businessOutcomeFramework,
         sources,
         userEvidenceUsed: combinedUserEvidence,
         researchLimitedDisclosure: effectiveDisclosure,
@@ -1494,6 +2098,15 @@ export async function evaluateConcept(params: {
   );
 
   data.modelUsed = modelUsed;
+  const guarded = enforceEvidenceQualityGuardrails({
+    criteria: data.criteria,
+    sources: data.sources,
+    combinedUserEvidenceCount: combinedUserEvidence.length,
+    confidence: data.confidence,
+  });
+  data.criteria = guarded.criteria;
+  data.confidence = guarded.confidence;
+
   const allSubs = data.criteria.flatMap((c) => c.subcriteria);
   console.info(
     `[CollabForgeAI Grounding] evaluation-complete ${JSON.stringify({
@@ -1501,6 +2114,7 @@ export async function evaluateConcept(params: {
       sourcesCount: data.sources.length,
       totalSubcriteria: allSubs.length,
       naRatingsCount: allSubs.filter((s) => s.rating === null).length,
+      cappedSubcriteriaCount: guarded.cappedSubcriteriaIds.length,
       sourceSupportedCount: allSubs.filter((s) => s.evidenceClassification === 'Source-supported').length,
       subcriteriaWithSourceIdsCount: allSubs.filter((s) => s.sourceIds.length > 0).length,
       confidenceLevel: data.confidence.level,
@@ -1596,6 +2210,13 @@ export function mergeReassessedCriterionIntoEvaluation(params: {
       )
     : [...existingEvaluation.criteria, remappedCriterion];
 
+  const guarded = enforceEvidenceQualityGuardrails({
+    criteria: nextCriteria,
+    sources: mergedSources,
+    combinedUserEvidenceCount: combinedUserEvidence.length,
+    confidence: confidenceUpdate || existingEvaluation.confidence,
+  });
+
   return {
     newSourcesAddedCount,
     evaluation: {
@@ -1603,8 +2224,8 @@ export function mergeReassessedCriterionIntoEvaluation(params: {
       versionNumber: conceptVersion,
       evaluatedAt: new Date().toISOString(),
       modelUsed: modelUsed || existingEvaluation.modelUsed,
-      criteria: nextCriteria,
-      confidence: confidenceUpdate || existingEvaluation.confidence,
+      criteria: guarded.criteria,
+      confidence: guarded.confidence,
       strategicStrengths:
         strategicStrengths && strategicStrengths.length > 0
           ? strategicStrengths
@@ -1738,6 +2359,7 @@ Concept details:
               type: Type.STRING,
               enum: ['Source-supported', 'Inferred', 'Assumed', 'Unknown'],
             },
+            evidenceQuality: EVIDENCE_QUALITY_SCHEMA,
             sourceIds: { type: Type.ARRAY, items: { type: Type.STRING } },
             contradictoryEvidence: { type: Type.STRING },
             materialAssumptions: { type: Type.ARRAY, items: { type: Type.STRING } },
@@ -1751,6 +2373,7 @@ Concept details:
             'explanation',
             'supportingEvidence',
             'evidenceClassification',
+            'evidenceQuality',
             'sourceIds',
             'contradictoryEvidence',
             'materialAssumptions',
@@ -1794,7 +2417,7 @@ CONCEPT UNDER TARGETED REASSESSMENT (v${concept.versionNumber}):
 - Creative Connection: ${concept.creativeConnectionExplanation}
 - Additional Strategist Notes: ${concept.additionalInformation || 'None'}
 
-TARGET CRITERION TO REASSESS: ${rubricDef.id} — ${rubricDef.label}
+TARGET CRITERION TO REASSESS: ${rubricDef.id} (${rubricDef.label})
 ${subcriteriaRubricText}
 
 PRIOR GAPS ON THIS CRITERION:
@@ -1877,6 +2500,13 @@ Reassess ONLY the 3 subcriteria of "${rubricDef.label}" (${rubricDef.subcriteria
             'No direct external evidence cited.'
           ),
           evidenceClassification: evClass,
+          evidenceQuality: parseEvidenceQuality(
+            rawSub.evidenceQuality,
+            evClass,
+            validSourceIds,
+            newSources,
+            combinedUserEvidence.length
+          ),
           sourceIds: validSourceIds,
           contradictoryEvidence: asNonEmptyString(
             rawSub.contradictoryEvidence,
@@ -2109,13 +2739,34 @@ Execute an impartial, rigorous Devil's Advocate challenge. For capability gaps, 
   return { critique: data, promptVersion: PROMPT_VERSIONS.devilsAdvocate };
 }
 
-// 7. Intelligent Refinement + Full Re-evaluation
+// 7. Intelligent Refinement + Full Re-evaluation (V2 Methods & Partner Scopes)
+export function assertRefinementScopeCompliance(params: {
+  scope: RefinementScope;
+  originalPartner: string;
+  proposedPartner: string;
+}): { partnerChanged: boolean } {
+  const check = enforceRefinementPartnerScope(params);
+  if (!check.allowed) {
+    throw new ApiWorkflowError(
+      422,
+      'MALFORMED_AI_OUTPUT',
+      check.reason ||
+        `Refinement scope "${params.scope}" prohibits substituting the partner brand "${params.originalPartner}".`,
+      true
+    );
+  }
+  return { partnerChanged: check.partnerChanged };
+}
+
 export async function refineConceptAndReevaluate(params: {
   brief: BusinessBrief;
   brandProfile: BrandIntelligenceProfile | null;
   concept: CollaborationConcept;
   previousEvaluation?: ConceptEvaluation;
-  feedback: string;
+  method?: RefinementMethod;
+  scope?: RefinementScope;
+  selectedWeaknesses?: string[];
+  feedback?: string;
   updatedConstraints?: string;
 }): Promise<{
   refinedConcept: CollaborationConcept;
@@ -2124,6 +2775,9 @@ export async function refineConceptAndReevaluate(params: {
   strategicTradeOffs: string[];
   evidenceVsConceptChanges: string;
   newEvaluation: ConceptEvaluation;
+  partnerChanged: boolean;
+  scopeApplied: RefinementScope;
+  methodApplied: RefinementMethod;
   promptVersion: string;
 }> {
   const {
@@ -2131,15 +2785,25 @@ export async function refineConceptAndReevaluate(params: {
     brandProfile,
     concept,
     previousEvaluation,
-    feedback,
+    method = 'guided',
+    scope = 'optimize',
+    selectedWeaknesses = [],
+    feedback = '',
     updatedConstraints = '',
   } = params;
 
-  if (!feedback.trim() && !updatedConstraints.trim()) {
+  const validation = validateRefinementRequestInput({
+    method,
+    hasEvaluation: Boolean(previousEvaluation),
+    feedback,
+    selectedWeaknesses,
+    updatedConstraints,
+  });
+  if (!validation.valid) {
     throw new ApiWorkflowError(
       400,
       'VALIDATION_ERROR',
-      'Provide refinement feedback or updated constraints before running refinement.',
+      validation.message || 'Invalid refinement request parameters.',
       false
     );
   }
@@ -2165,11 +2829,28 @@ export async function refineConceptAndReevaluate(params: {
   const priorCritiqueSummary = previousEvaluation
     ? `PRIOR EVALUATION WEAKNESSES: ${previousEvaluation.strategicWeaknesses.join('; ')}
 ${
+  previousEvaluation.conditionalFeasibility?.largestUncertainties?.length
+    ? `FEASIBILITY UNCERTAINTIES: ${previousEvaluation.conditionalFeasibility.largestUncertainties.join('; ')}`
+    : ''
+}
+${
   previousEvaluation.devilsAdvocate
     ? `DEVIL'S ADVOCATE OBJECTIONS: ${previousEvaluation.devilsAdvocate.strongestArgumentsAgainst.join('; ')}`
     : ''
 }`
     : '';
+
+  const scopeRule =
+    scope === 'optimize'
+      ? `REFINEMENT SCOPE: "optimize" (MANDATORY PARTNER LOCK: Keep partnerBrand strictly as "${concept.partnerBrand}". Do NOT substitute partners. Sharpen execution, economics, value exchange, and validation realism.)`
+      : scope === 'reimagine'
+        ? `REFINEMENT SCOPE: "reimagine" (MANDATORY PARTNER LOCK: Keep partnerBrand strictly as "${concept.partnerBrand}". Do NOT change the partner brand, even while boldly rethinking format, channel mechanics, or consumer experience.)`
+        : `REFINEMENT SCOPE: "strategic-pivot" (Partner replacement is permitted ONLY if evidence demonstrates the current partner cannot fulfill the brief or feedback requests a new partner; otherwise keep "${concept.partnerBrand}" and pivot the business model/format.)`;
+
+  const methodInstruction =
+    method === 'auto'
+      ? 'REFINEMENT METHOD: Auto-Refine: systematically resolve the highest-impact evaluation weaknesses, low-rated subcriteria, and Devil’s Advocate objections without requiring manual user copy.'
+      : `REFINEMENT METHOD: Guided Refinement: prioritize the user’s selected focus weaknesses and explicit instructions.`;
 
   const refinePrompt = `${formatBriefForPrompt(brief)}
 
@@ -2180,77 +2861,130 @@ EXISTING CONCEPT (v${concept.versionNumber}):
 - Partner Brand: ${concept.partnerBrand}
 - Type: ${concept.collaborationType} | Tier: ${concept.riskTier}
 - Description: ${concept.description}
+- Objective Addressed: ${concept.businessObjectiveAddressed}
+- Consumer Problem/Opportunity: ${concept.consumerProblemOrOpportunity}
 - Primary Contribution: ${concept.primaryBrandContribution}
 - Partner Contribution: ${concept.partnerBrandContribution}
 - Creative Connection: ${concept.creativeConnectionExplanation}
 
 ${priorCritiqueSummary}
 
+${scopeRule}
+${methodInstruction}
+
+SELECTED WEAKNESSES TO ADDRESS:
+${selectedWeaknesses.length > 0 ? selectedWeaknesses.map((w) => `- ${w}`).join('\n') : 'None specifically selected; address top documented gaps.'}
+
 USER REFINEMENT FEEDBACK:
-${feedback || 'No free-text feedback supplied.'}
+${feedback.trim() || 'No free-text feedback supplied.'}
 
 UPDATED CONSTRAINTS:
-${updatedConstraints || 'None'}
+${updatedConstraints.trim() || 'None'}
 
 ${formatUserEvidenceForPrompt(brandProfile, concept)}
 
-Revise the concept thoughtfully, preserving its core creative proposition wherever possible while addressing the user's feedback and identified strategic gaps. Explicitly document strategic trade-offs.`;
+Revise the concept thoughtfully, obeying the exact REFINEMENT SCOPE above and explicitly documenting strategic trade-offs.`;
 
-  const { data } = await runStructuredJson<{
-    refinedConcept: CollaborationConcept;
-    changeSummary: string;
-    whyChanged: string;
-    strategicTradeOffs: string[];
-    evidenceVsConceptChanges: string;
-  }>(
-    refinePrompt,
-    SYSTEM_PROMPTS.refinement,
-    schema,
-    (raw) => {
-      const obj = raw as Record<string, unknown>;
-      const parsed = parseConceptItem(
-        obj.refinedConcept,
-        concept.sources,
-        concept.techniqueUsed
+  const runRefinementCall = async (extraDirective = '') =>
+    runStructuredJson<{
+      refinedConcept: CollaborationConcept;
+      changeSummary: string;
+      whyChanged: string;
+      strategicTradeOffs: string[];
+      evidenceVsConceptChanges: string;
+    }>(
+      extraDirective ? `${refinePrompt}\n\nSTRICT CORRECTION REQUIRED: ${extraDirective}` : refinePrompt,
+      SYSTEM_PROMPTS.refinement,
+      schema,
+      (raw) => {
+        const obj = raw as Record<string, unknown>;
+        const parsed = parseConceptItem(
+          obj.refinedConcept,
+          concept.sources,
+          concept.techniqueUsed,
+          undefined,
+          {
+            groundedResearchEnabled: true,
+            researchFailed: false,
+            totalSourcesCount: concept.sources.length,
+          }
+        );
+        parsed.id = concept.id;
+        parsed.sourceOrigin = concept.sourceOrigin;
+        parsed.ideationMode =
+          concept.ideationMode ||
+          (concept.sourceOrigin === 'human-supplied'
+            ? 'human-led'
+            : concept.sourceOrigin === 'collaborative'
+              ? 'collaborative'
+              : 'ai-led');
+        parsed.targetAudience = concept.targetAudience;
+        parsed.additionalInformation = concept.additionalInformation;
+        parsed.userEvidence = concept.userEvidence;
+        parsed.creativeIntentOriginal = concept.creativeIntentOriginal;
+        parsed.creativeIntentPreservationNote = concept.creativeIntentPreservationNote;
+        parsed.collaborativeChallenges = concept.collaborativeChallenges;
+        parsed.hasManualEdits = concept.hasManualEdits;
+        parsed.versionNumber = concept.versionNumber + 1;
+        parsed.selectedForEvaluation = true;
+        parsed.contributions = [
+          ...(concept.contributions || []),
+          {
+            id: `contrib-ref-${crypto.randomBytes(3).toString('hex')}`,
+            actor: 'ai',
+            mode: parsed.ideationMode,
+            action: `ai-refinement-${method}-${scope}`,
+            summary: asNonEmptyString(
+              obj.changeSummary,
+              `Refined via ${method} (${scope} scope).`
+            ),
+            timestamp: new Date().toISOString(),
+          },
+        ];
+
+        return {
+          refinedConcept: parsed,
+          changeSummary: asNonEmptyString(obj.changeSummary),
+          whyChanged: asNonEmptyString(obj.whyChanged),
+          strategicTradeOffs: asStringArray(obj.strategicTradeOffs),
+          evidenceVsConceptChanges: asNonEmptyString(
+            obj.evidenceVsConceptChanges,
+            'Score shifts reflect concept modifications evaluated against grounded market evidence.'
+          ),
+        };
+      },
+      'intelligent concept refinement',
+      ThinkingLevel.MEDIUM
+    );
+
+  let { data } = await runRefinementCall();
+  let scopeCheck = enforceRefinementPartnerScope({
+    scope,
+    originalPartner: concept.partnerBrand,
+    proposedPartner: data.refinedConcept.partnerBrand,
+  });
+
+  if (!scopeCheck.allowed) {
+    // One strict corrective pass locking the original partner brand before throwing
+    const retry = await runRefinementCall(
+      `Your previous draft replaced "${concept.partnerBrand}" with "${data.refinedConcept.partnerBrand}". Under "${scope}" scope, partnerBrand MUST remain "${concept.partnerBrand}". Rewrite the refinement keeping "${concept.partnerBrand}" strictly.`
+    );
+    data = retry.data;
+    scopeCheck = enforceRefinementPartnerScope({
+      scope,
+      originalPartner: concept.partnerBrand,
+      proposedPartner: data.refinedConcept.partnerBrand,
+    });
+    if (!scopeCheck.allowed) {
+      throw new ApiWorkflowError(
+        422,
+        'MALFORMED_AI_OUTPUT',
+        scopeCheck.reason ||
+          `Refinement under "${scope}" scope attempted an unauthorized partner substitution.`,
+        true
       );
-      parsed.id = concept.id;
-      parsed.sourceOrigin = concept.sourceOrigin;
-      parsed.ideationMode = concept.ideationMode || (concept.sourceOrigin === 'human-supplied' ? 'human-led' : concept.sourceOrigin === 'collaborative' ? 'collaborative' : 'ai-led');
-      parsed.targetAudience = concept.targetAudience;
-      parsed.additionalInformation = concept.additionalInformation;
-      parsed.userEvidence = concept.userEvidence;
-      parsed.creativeIntentOriginal = concept.creativeIntentOriginal;
-      parsed.creativeIntentPreservationNote = concept.creativeIntentPreservationNote;
-      parsed.collaborativeChallenges = concept.collaborativeChallenges;
-      parsed.hasManualEdits = concept.hasManualEdits;
-      parsed.versionNumber = concept.versionNumber + 1;
-      parsed.selectedForEvaluation = true;
-      parsed.contributions = [
-        ...(concept.contributions || []),
-        {
-          id: `contrib-ref-${crypto.randomBytes(3).toString('hex')}`,
-          actor: 'ai',
-          mode: parsed.ideationMode,
-          action: 'ai-refinement',
-          summary: asNonEmptyString(obj.changeSummary, 'Refined concept based on strategist feedback.'),
-          timestamp: new Date().toISOString(),
-        },
-      ];
-
-      return {
-        refinedConcept: parsed,
-        changeSummary: asNonEmptyString(obj.changeSummary),
-        whyChanged: asNonEmptyString(obj.whyChanged),
-        strategicTradeOffs: asStringArray(obj.strategicTradeOffs),
-        evidenceVsConceptChanges: asNonEmptyString(
-          obj.evidenceVsConceptChanges,
-          'Score shifts reflect concept modifications evaluated against grounded market evidence.'
-        ),
-      };
-    },
-    'intelligent concept refinement',
-    ThinkingLevel.MEDIUM
-  );
+    }
+  }
 
   // Run full independent re-evaluation on the revised concept using the exact same rubric
   const { evaluation: newEvaluation } = await evaluateConcept({
@@ -2280,6 +3014,9 @@ Revise the concept thoughtfully, preserving its core creative proposition wherev
   return {
     ...data,
     newEvaluation,
+    partnerChanged: scopeCheck.partnerChanged,
+    scopeApplied: scope,
+    methodApplied: method,
     promptVersion: PROMPT_VERSIONS.refinement,
   };
 }
@@ -2554,7 +3291,7 @@ ${
     : ''
 }
 
-Write a clear, sober 2–3 paragraph Executive Summary suitable for a senior brand leadership report.`;
+Write a clear, sober 2 to 3 paragraph Executive Summary suitable for a senior brand leadership report.`;
 
   const { data, modelUsed } = await runStructuredJson<string>(
     prompt,

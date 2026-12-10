@@ -25,7 +25,7 @@ import {
   apiDiscoveryQuestions,
   ApiClientError,
 } from '../../services/apiClient';
-import { AiLoadingPanel, ErrorBanner } from '../ErrorBanner';
+import { AiLoadingPanel, ApiEstimateNotice, ErrorBanner } from '../ErrorBanner';
 import { InlineSourceLinks, SourceCardList } from '../SourcePresentation';
 import { UserEvidenceManager } from '../UserEvidenceManager';
 import {
@@ -46,6 +46,7 @@ interface BrandIntelligenceModuleProps {
   onProceedToIdeation: () => void;
   onGoHome?: () => void;
   onLoadSampleBrief: () => void;
+  onLoadDemoSession?: () => void;
 }
 
 type ProfileTab = 'tensions' | 'capabilities' | 'evidence';
@@ -60,6 +61,7 @@ export function BrandIntelligenceModule({
   onProceedToIdeation,
   onGoHome,
   onLoadSampleBrief,
+  onLoadDemoSession,
 }: BrandIntelligenceModuleProps) {
   const [profileTab, setProfileTab] = useState<ProfileTab>('tensions');
   const [loadingStage, setLoadingStage] = useState<'questions' | 'research' | null>(null);
@@ -93,7 +95,7 @@ export function BrandIntelligenceModule({
       generatedAt: new Date().toISOString(),
       modelUsed: 'Human Strategist (Manual)',
       brandIdentity: brief.brandValuesAndConstraints
-        ? `${brief.primaryBrand || 'Focal Brand'} — ${brief.brandValuesAndConstraints}`
+        ? `${brief.primaryBrand || 'Focal Brand'}: ${brief.brandValuesAndConstraints}`
         : `Manual strategic profile for ${brief.primaryBrand || 'Focal Brand'}.`,
       productsAndServices: [],
       organizationalCapabilities: [],
@@ -187,6 +189,9 @@ export function BrandIntelligenceModule({
     brief.collaborationType === 'open' ? 'open format' : brief.collaborationType,
     brief.budgetRange.trim() ? brief.budgetRange.trim() : 'budget open',
   ];
+  if (brief.timeRequirements?.trim()) {
+    parametersSummaryParts.push(brief.timeRequirements.trim());
+  }
   if (brief.brandValuesAndConstraints.trim()) {
     parametersSummaryParts.push('guardrails set');
   }
@@ -211,14 +216,14 @@ export function BrandIntelligenceModule({
             <button
               type="button"
               onClick={onLoadSampleBrief}
-              className="border border-[#2C2A27] bg-[#1B1B1B] px-3.5 py-2 text-xs text-[#E4D4B5] hover:border-[#C6A66B] transition-colors whitespace-nowrap"
+              className="border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3.5 py-2 text-xs text-[var(--cf-gold-soft-text)] hover:border-[var(--cf-gold)] transition-colors whitespace-nowrap"
             >
               Load Aesop Sample
             </button>
             <button
               type="button"
               onClick={onProceedToIdeation}
-              className="inline-flex items-center gap-1.5 border border-[#2C2A27] bg-[#141414] px-3.5 py-2 text-xs text-[#A09D96] hover:text-[#F3F0E9] hover:border-[#C6A66B] transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3.5 py-2 text-xs text-[var(--cf-text-muted)] hover:text-[var(--cf-text)] hover:border-[var(--cf-gold)] transition-colors whitespace-nowrap"
             >
               Skip to Ideate
               <ArrowRight className="h-3.5 w-3.5" />
@@ -232,19 +237,20 @@ export function BrandIntelligenceModule({
           error={error}
           onRetry={handleRunGroundedResearch}
           onDismiss={() => setError(null)}
+          onLoadDemoSession={onLoadDemoSession}
         />
       )}
 
       {/* CONSOLIDATED BRIEF: Essential Mandate + Expandable Parameters & Guardrails */}
       <section
         aria-label="Strategic brief"
-        className="border border-[#2C2A27] bg-[#1B1B1B] p-5 sm:p-6 space-y-4"
+        className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5 sm:p-6 space-y-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-serif text-2xl font-medium text-[#F3F0E9]">
-            Brief & Strategic Mandate
+          <h2 className="font-serif text-2xl font-medium text-[var(--cf-text)]">
+            Brief &amp; Strategic Mandate
           </h2>
-          <span className="text-[11px] text-[#A09D96]">
+          <span className="text-[11px] text-[var(--cf-text-muted)]">
             Mark any field Unknown to keep gaps explicit rather than guessed.
           </span>
         </div>
@@ -254,7 +260,7 @@ export function BrandIntelligenceModule({
           <div className="space-y-1.5">
             <label
               htmlFor="primary-brand"
-              className="block text-xs font-medium text-[#E4D4B5]"
+              className="block text-xs font-medium text-[var(--cf-gold-soft-text)]"
             >
               Brand *
             </label>
@@ -264,7 +270,7 @@ export function BrandIntelligenceModule({
               value={brief.primaryBrand}
               onChange={(e) => setField('primaryBrand', e.target.value)}
               placeholder="e.g., Aesop, Patagonia, Leica"
-              className="w-full border border-[#2C2A27] bg-[#101010] px-3.5 py-2 text-sm text-[#F3F0E9] placeholder:text-[#A09D96]/50 focus:border-[#C6A66B] focus:outline-none"
+              className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3.5 py-2 text-sm text-[var(--cf-text)] placeholder:text-[var(--cf-text-muted)]/60 focus:border-[var(--cf-gold)] focus:outline-none"
             />
           </div>
 
@@ -273,7 +279,7 @@ export function BrandIntelligenceModule({
               <div className="flex items-center gap-1.5">
                 <label
                   htmlFor="preferred-partner"
-                  className="block text-xs font-medium text-[#E4D4B5]"
+                  className="block text-xs font-medium text-[var(--cf-gold-soft-text)]"
                 >
                   Preferred Partner (optional)
                 </label>
@@ -282,14 +288,14 @@ export function BrandIntelligenceModule({
                   detail="Leave blank for open cross-industry discovery, or name a specific brand you already have in mind."
                 />
               </div>
-              <label className="inline-flex items-center gap-1.5 text-[11px] text-[#A09D96] cursor-pointer">
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--cf-text-muted)] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={brief.preferredPartnerUnknown}
                   onChange={(e) =>
                     setField('preferredPartnerUnknown', e.target.checked)
                   }
-                  className="accent-[#C6A66B]"
+                  className="accent-[var(--cf-gold)]"
                 />
                 Open / Unknown
               </label>
@@ -301,7 +307,7 @@ export function BrandIntelligenceModule({
               value={brief.preferredPartnerUnknown ? '' : brief.preferredPartner}
               onChange={(e) => setField('preferredPartner', e.target.value)}
               placeholder="Leave blank for open discovery"
-              className="w-full border border-[#2C2A27] bg-[#101010] px-3.5 py-2 text-sm text-[#F3F0E9] placeholder:text-[#A09D96]/50 disabled:opacity-40 focus:border-[#C6A66B] focus:outline-none"
+              className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3.5 py-2 text-sm text-[var(--cf-text)] placeholder:text-[var(--cf-text-muted)]/60 disabled:opacity-45 focus:border-[var(--cf-gold)] focus:outline-none"
             />
           </div>
         </div>
@@ -310,7 +316,7 @@ export function BrandIntelligenceModule({
         <div className="space-y-1.5">
           <label
             htmlFor="business-objective"
-            className="block text-xs font-medium text-[#E4D4B5]"
+            className="block text-xs font-medium text-[var(--cf-gold-soft-text)]"
           >
             Business Goal *
           </label>
@@ -320,7 +326,7 @@ export function BrandIntelligenceModule({
             value={brief.businessObjective}
             onChange={(e) => setField('businessObjective', e.target.value)}
             placeholder="What strategic outcome should this partnership drive?"
-            className="w-full border border-[#2C2A27] bg-[#101010] px-3.5 py-2 text-sm leading-relaxed text-[#F3F0E9] placeholder:text-[#A09D96]/50 focus:border-[#C6A66B] focus:outline-none"
+            className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3.5 py-2 text-sm leading-relaxed text-[var(--cf-text)] placeholder:text-[var(--cf-text-muted)]/60 focus:border-[var(--cf-gold)] focus:outline-none"
           />
         </div>
 
@@ -330,18 +336,18 @@ export function BrandIntelligenceModule({
             <div className="flex items-center justify-between gap-2">
               <label
                 htmlFor="target-audience"
-                className="block text-xs font-medium text-[#E4D4B5]"
+                className="block text-xs font-medium text-[var(--cf-gold-soft-text)]"
               >
                 Target Audience
               </label>
-              <label className="inline-flex items-center gap-1.5 text-[11px] text-[#A09D96] cursor-pointer">
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--cf-text-muted)] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={brief.targetAudienceUnknown}
                   onChange={(e) =>
                     setField('targetAudienceUnknown', e.target.checked)
                   }
-                  className="accent-[#C6A66B]"
+                  className="accent-[var(--cf-gold)]"
                 />
                 Unknown
               </label>
@@ -353,7 +359,7 @@ export function BrandIntelligenceModule({
               value={brief.targetAudienceUnknown ? '' : brief.targetAudience}
               onChange={(e) => setField('targetAudience', e.target.value)}
               placeholder="Who is this partnership designed for?"
-              className="w-full border border-[#2C2A27] bg-[#101010] px-3.5 py-2 text-sm leading-relaxed text-[#F3F0E9] placeholder:text-[#A09D96]/50 disabled:opacity-40 focus:border-[#C6A66B] focus:outline-none"
+              className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3.5 py-2 text-sm leading-relaxed text-[var(--cf-text)] placeholder:text-[var(--cf-text-muted)]/60 disabled:opacity-45 focus:border-[var(--cf-gold)] focus:outline-none"
             />
           </div>
 
@@ -361,18 +367,18 @@ export function BrandIntelligenceModule({
             <div className="flex items-center justify-between gap-2">
               <label
                 htmlFor="geographic-market"
-                className="block text-xs font-medium text-[#E4D4B5]"
+                className="block text-xs font-medium text-[var(--cf-gold-soft-text)]"
               >
-                Markets & Regions
+                Markets &amp; Regions
               </label>
-              <label className="inline-flex items-center gap-1.5 text-[11px] text-[#A09D96] cursor-pointer">
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--cf-text-muted)] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={brief.geographicMarketUnknown}
                   onChange={(e) =>
                     setField('geographicMarketUnknown', e.target.checked)
                   }
-                  className="accent-[#C6A66B]"
+                  className="accent-[var(--cf-gold)]"
                 />
                 Unknown
               </label>
@@ -384,27 +390,27 @@ export function BrandIntelligenceModule({
               value={brief.geographicMarketUnknown ? '' : brief.geographicMarket}
               onChange={(e) => setField('geographicMarket', e.target.value)}
               placeholder="e.g., North America, Europe, Japan"
-              className="w-full border border-[#2C2A27] bg-[#101010] px-3.5 py-2 text-sm leading-relaxed text-[#F3F0E9] placeholder:text-[#A09D96]/50 disabled:opacity-40 focus:border-[#C6A66B] focus:outline-none"
+              className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3.5 py-2 text-sm leading-relaxed text-[var(--cf-text)] placeholder:text-[var(--cf-text-muted)]/60 disabled:opacity-45 focus:border-[var(--cf-gold)] focus:outline-none"
             />
           </div>
         </div>
 
-        {/* Expandable Guardrails, Budget & Advanced Parameters */}
+        {/* Expandable Guardrails, Budget, Timeline & Advanced Parameters */}
         <ExpandablePanel
           title="Budget, Risk Posture & Brand Guardrails"
           subtitle="Optional constraints and collaboration scope"
           rightSummary={
-            <span className="text-[11px] font-mono text-[#A09D96] hidden sm:inline">
+            <span className="text-[11px] font-mono text-[var(--cf-text-muted)] hidden sm:inline">
               {parametersSummaryParts.join(' · ')}
             </span>
           }
         >
           <div className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <div className="space-y-1.5">
                 <label
                   htmlFor="budget-range"
-                  className="block text-xs font-medium text-[#E4D4B5]"
+                  className="block text-xs font-medium text-[var(--cf-gold-soft-text)]"
                 >
                   Budget
                 </label>
@@ -414,14 +420,14 @@ export function BrandIntelligenceModule({
                   value={brief.budgetRange}
                   onChange={(e) => setField('budgetRange', e.target.value)}
                   placeholder="e.g., $250k pilot or Unknown"
-                  className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-xs text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
+                  className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-xs text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
                 />
               </div>
 
               <div className="space-y-1.5">
                 <label
                   htmlFor="budget-flexibility"
-                  className="block text-xs font-medium text-[#E4D4B5]"
+                  className="block text-xs font-medium text-[var(--cf-gold-soft-text)]"
                 >
                   Budget Flexibility
                 </label>
@@ -434,7 +440,7 @@ export function BrandIntelligenceModule({
                       e.target.value as BusinessBrief['budgetFlexibility']
                     )
                   }
-                  className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-xs text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
+                  className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-xs text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
                 >
                   <option value="strict">Strict ceiling</option>
                   <option value="moderate">Moderate (ROI-driven)</option>
@@ -444,10 +450,33 @@ export function BrandIntelligenceModule({
               </div>
 
               <div className="space-y-1.5">
-                <span className="block text-xs font-medium text-[#E4D4B5]">
+                <div className="flex items-center gap-1.5">
+                  <label
+                    htmlFor="time-requirements"
+                    className="block text-xs font-medium text-[var(--cf-gold-soft-text)]"
+                  >
+                    Timeline &amp; Launch Window
+                  </label>
+                  <ContextualHint
+                    label="Timeline hint"
+                    detail="Specify target launch windows, seasonal deadlines, or pilot durations so concepts are checked for schedule realism."
+                  />
+                </div>
+                <input
+                  id="time-requirements"
+                  type="text"
+                  value={brief.timeRequirements || ''}
+                  onChange={(e) => setField('timeRequirements', e.target.value)}
+                  placeholder="e.g., Q3 launch / 12-week pilot window"
+                  className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-xs text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="block text-xs font-medium text-[var(--cf-gold-soft-text)]">
                   Risk Posture
                 </span>
-                <div className="grid grid-cols-3 border border-[#2C2A27] bg-[#101010]">
+                <div className="grid grid-cols-3 border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)]">
                   {(['conservative', 'balanced', 'ambitious'] as RiskTolerance[]).map(
                     (r) => (
                       <button
@@ -456,8 +485,8 @@ export function BrandIntelligenceModule({
                         onClick={() => setField('riskTolerance', r)}
                         className={`py-2 px-2 text-xs capitalize transition-colors ${
                           brief.riskTolerance === r
-                            ? 'bg-[#C6A66B] text-[#101010] font-semibold'
-                            : 'text-[#A09D96] hover:text-[#F3F0E9]'
+                            ? 'bg-[var(--cf-gold)] text-[var(--cf-gold-on-bg)] font-semibold'
+                            : 'text-[var(--cf-text-muted)] hover:text-[var(--cf-text)]'
                         }`}
                       >
                         {r}
@@ -467,10 +496,10 @@ export function BrandIntelligenceModule({
                 </div>
               </div>
 
-              <div className="space-y-1.5">
+              <div className="space-y-1.5 sm:col-span-2">
                 <label
                   htmlFor="collaboration-type"
-                  className="block text-xs font-medium text-[#E4D4B5]"
+                  className="block text-xs font-medium text-[var(--cf-gold-soft-text)]"
                 >
                   Format Preference
                 </label>
@@ -483,7 +512,7 @@ export function BrandIntelligenceModule({
                       e.target.value as CollaborationType
                     )
                   }
-                  className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-xs text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
+                  className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-xs text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
                 >
                   <option value="open">Open Exploration</option>
                   <option value="product">Co-Developed Product</option>
@@ -498,9 +527,9 @@ export function BrandIntelligenceModule({
               <div className="space-y-1.5">
                 <label
                   htmlFor="brand-values"
-                  className="block text-xs font-medium text-[#E4D4B5]"
+                  className="block text-xs font-medium text-[var(--cf-gold-soft-text)]"
                 >
-                  Values & Non-Negotiables
+                  Values &amp; Non-Negotiables
                 </label>
                 <AutoGrowTextarea
                   id="brand-values"
@@ -510,14 +539,14 @@ export function BrandIntelligenceModule({
                     setField('brandValuesAndConstraints', e.target.value)
                   }
                   placeholder="Ethical boundaries, design restraint, prohibited categories"
-                  className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-xs leading-relaxed text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
+                  className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-xs leading-relaxed text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
                 />
               </div>
 
               <div className="space-y-1.5">
                 <label
                   htmlFor="additional-context"
-                  className="block text-xs font-medium text-[#E4D4B5]"
+                  className="block text-xs font-medium text-[var(--cf-gold-soft-text)]"
                 >
                   Additional Notes or Hypotheses
                 </label>
@@ -526,8 +555,8 @@ export function BrandIntelligenceModule({
                   minRows={1}
                   value={brief.additionalContext}
                   onChange={(e) => setField('additionalContext', e.target.value)}
-                  placeholder="Timing, internal priorities, or partner ideas to explore"
-                  className="w-full border border-[#2C2A27] bg-[#101010] px-3 py-2 text-xs leading-relaxed text-[#F3F0E9] focus:border-[#C6A66B] focus:outline-none"
+                  placeholder="Internal priorities, channel constraints, or partner ideas to explore"
+                  className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-xs leading-relaxed text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
                 />
               </div>
             </div>
@@ -535,13 +564,13 @@ export function BrandIntelligenceModule({
         </ExpandablePanel>
 
         {/* Primary Discovery Actions Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-[#2C2A27]/70">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--cf-border)]">
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               disabled={loadingStage !== null}
               onClick={handleRunGroundedResearch}
-              className="inline-flex items-center gap-2 bg-[#C6A66B] px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-[#101010] hover:bg-[#E4D4B5] disabled:opacity-50 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-2 bg-[var(--cf-gold)] px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)] disabled:opacity-50 transition-colors whitespace-nowrap"
             >
               <Search className="h-3.5 w-3.5" />
               {brandProfile ? 'Refresh Brand Research' : 'Research & Build Profile'}
@@ -551,9 +580,9 @@ export function BrandIntelligenceModule({
               type="button"
               disabled={loadingStage !== null}
               onClick={handleGenerateFollowUps}
-              className="inline-flex items-center gap-1.5 border border-[#2C2A27] bg-[#101010] px-4 py-2.5 text-xs text-[#E4D4B5] hover:border-[#C6A66B] disabled:opacity-50 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-4 py-2.5 text-xs text-[var(--cf-gold-soft-text)] hover:border-[var(--cf-gold)] disabled:opacity-50 transition-colors whitespace-nowrap"
             >
-              <HelpCircle className="h-3.5 w-3.5 text-[#C6A66B]" />
+              <HelpCircle className="h-3.5 w-3.5 text-[var(--cf-gold-text)]" />
               {discoveryQuestions.length > 0
                 ? 'Refresh Follow-Up Questions'
                 : 'Ask Clarifying Questions'}
@@ -562,9 +591,9 @@ export function BrandIntelligenceModule({
             <button
               type="button"
               onClick={handleCreateManualProfile}
-              className="inline-flex items-center gap-1.5 border border-[#2C2A27] bg-[#101010] px-4 py-2.5 text-xs text-[#A09D96] hover:text-[#F3F0E9] hover:border-[#C6A66B] transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-4 py-2.5 text-xs text-[var(--cf-text-muted)] hover:text-[var(--cf-text)] hover:border-[var(--cf-gold)] transition-colors whitespace-nowrap"
             >
-              <PencilLine className="h-3.5 w-3.5 text-[#C6A66B]" />
+              <PencilLine className="h-3.5 w-3.5 text-[var(--cf-gold-text)]" />
               Write Profile Manually
             </button>
           </div>
@@ -573,12 +602,17 @@ export function BrandIntelligenceModule({
             <button
               type="button"
               onClick={onProceedToIdeation}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#C6A66B] hover:text-[#E4D4B5] whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--cf-gold-text)] hover:underline whitespace-nowrap"
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
               Confirmed · Go to Ideate →
             </button>
           )}
+        </div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <ApiEstimateNotice action="brand-research" compact />
+          <span className="text-[var(--cf-border)] hidden sm:inline">·</span>
+          <ApiEstimateNotice action="discovery-questions" compact />
         </div>
       </section>
 
@@ -587,6 +621,7 @@ export function BrandIntelligenceModule({
         <AiLoadingPanel
           title="Analyzing Brief for Strategic Gaps"
           stageDescription="Identifying missing context or implicit tensions to suggest targeted clarifying questions."
+          activeStepIndex={0}
         />
       )}
 
@@ -596,7 +631,7 @@ export function BrandIntelligenceModule({
           title={`Clarifying Questions (${discoveryQuestions.length})`}
           subtitle="Contextually tailored to ambiguities or open variables in your brief."
           rightSummary={
-            <span className="font-mono text-[11px] text-[#E4D4B5]">
+            <span className="font-mono text-[11px] text-[var(--cf-gold-soft-text)]">
               {answeredCount}/{discoveryQuestions.length} answered
             </span>
           }
@@ -606,19 +641,19 @@ export function BrandIntelligenceModule({
               {discoveryQuestions.map((q, idx) => (
                 <div
                   key={q.id}
-                  className="border border-[#2C2A27] bg-[#101010] p-3.5 space-y-2"
+                  className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-3.5 space-y-2"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="space-y-0.5">
-                      <div className="text-[11px] text-[#C6A66B]">
+                      <div className="text-[11px] text-[var(--cf-gold-text)] font-medium">
                         Q{idx + 1} · {q.targetField}
                       </div>
-                      <p className="text-xs font-medium text-[#F3F0E9] leading-snug">
+                      <p className="text-xs font-medium text-[var(--cf-text)] leading-snug">
                         {q.question}
                       </p>
-                      <p className="text-[11px] text-[#A09D96]">{q.rationale}</p>
+                      <p className="text-[11px] text-[var(--cf-text-muted)]">{q.rationale}</p>
                     </div>
-                    <label className="inline-flex items-center gap-1 text-[11px] text-[#A09D96] cursor-pointer shrink-0">
+                    <label className="inline-flex items-center gap-1 text-[11px] text-[var(--cf-text-muted)] cursor-pointer shrink-0">
                       <input
                         type="checkbox"
                         checked={q.markedUnknown}
@@ -630,7 +665,7 @@ export function BrandIntelligenceModule({
                           );
                           onUpdateQuestions(updated);
                         }}
-                        className="accent-[#C6A66B]"
+                        className="accent-[var(--cf-gold)]"
                       />
                       Unknown
                     </label>
@@ -648,7 +683,7 @@ export function BrandIntelligenceModule({
                       onUpdateQuestions(updated);
                     }}
                     placeholder="Your response..."
-                    className="w-full border border-[#2C2A27] bg-[#1B1B1B] px-3 py-1.5 text-xs text-[#F3F0E9] disabled:opacity-40 focus:border-[#C6A66B] focus:outline-none"
+                    className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3 py-1.5 text-xs text-[var(--cf-text)] disabled:opacity-45 focus:border-[var(--cf-gold)] focus:outline-none"
                   />
                 </div>
               ))}
@@ -658,7 +693,7 @@ export function BrandIntelligenceModule({
               <button
                 type="button"
                 onClick={handleGenerateFollowUps}
-                className="inline-flex items-center gap-1.5 border border-[#2C2A27] px-3 py-1.5 text-xs text-[#A09D96] hover:text-[#F3F0E9]"
+                className="inline-flex items-center gap-1.5 border border-[var(--cf-border)] px-3 py-1.5 text-xs text-[var(--cf-text-muted)] hover:text-[var(--cf-text)]"
               >
                 <RefreshCw className="h-3 w-3" />
                 Regenerate Questions
@@ -666,7 +701,7 @@ export function BrandIntelligenceModule({
               <button
                 type="button"
                 onClick={handleRunGroundedResearch}
-                className="inline-flex items-center gap-1.5 bg-[#C6A66B] px-4 py-1.5 text-xs font-semibold text-[#101010] hover:bg-[#E4D4B5]"
+                className="inline-flex items-center gap-1.5 bg-[var(--cf-gold)] px-4 py-1.5 text-xs font-semibold text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)]"
               >
                 <Search className="h-3.5 w-3.5" />
                 {brandProfile
@@ -694,17 +729,17 @@ export function BrandIntelligenceModule({
       {brandProfile && loadingStage !== 'research' && (
         <section
           aria-label="Brand intelligence profile"
-          className="border border-[#2C2A27] bg-[#1B1B1B] p-5 sm:p-6 space-y-5"
+          className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5 sm:p-6 space-y-5"
         >
           {brandProfile.researchDisclosure && (
-            <div className="border border-[#8A6D3B] bg-[#1D1912] px-4 py-2.5 text-xs text-[#E4D4B5]">
+            <div className="border border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] px-4 py-2.5 text-xs text-[var(--cf-warn-text)]">
               {brandProfile.researchDisclosure}
             </div>
           )}
 
           {confirmOverwriteResearch && (
-            <div className="border border-[#C6A66B] bg-[#1D1912] p-4 flex flex-wrap items-center justify-between gap-4 text-xs">
-              <p className="text-[#E4D4B5]">
+            <div className="border border-[var(--cf-gold)] bg-[var(--cf-warn-bg)] p-4 flex flex-wrap items-center justify-between gap-4 text-xs">
+              <p className="text-[var(--cf-warn-text)]">
                 Manual edits detected on this profile. Overwrite synthesized fields
                 with fresh research? User-provided evidence will be preserved.
               </p>
@@ -712,14 +747,14 @@ export function BrandIntelligenceModule({
                 <button
                   type="button"
                   onClick={() => setConfirmOverwriteResearch(false)}
-                  className="border border-[#2C2A27] px-3 py-1.5 text-[#A09D96]"
+                  className="border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3 py-1.5 text-[var(--cf-text-muted)]"
                 >
                   Keep Manual Edits
                 </button>
                 <button
                   type="button"
                   onClick={() => void executeGroundedResearch()}
-                  className="bg-[#C6A66B] px-4 py-1.5 font-semibold text-[#101010]"
+                  className="bg-[var(--cf-gold)] px-4 py-1.5 font-semibold text-[var(--cf-gold-on-bg)]"
                 >
                   Confirm Refresh
                 </button>
@@ -728,9 +763,9 @@ export function BrandIntelligenceModule({
           )}
 
           {/* Profile Header + Confirm CTA Upfront */}
-          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#2C2A27] pb-4">
+          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--cf-border)] pb-4">
             <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-[#C6A66B]">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--cf-gold-text)] font-medium">
                 <span>
                   {brandProfile.origin === 'human-authored'
                     ? 'Manual Profile'
@@ -739,14 +774,14 @@ export function BrandIntelligenceModule({
                       : 'Grounded Brand Profile'}
                 </span>
                 <span aria-hidden="true">·</span>
-                <span className="text-[#A09D96]">{brandProfile.modelUsed}</span>
+                <span className="text-[var(--cf-text-muted)] font-normal">{brandProfile.modelUsed}</span>
                 <span aria-hidden="true">·</span>
-                <span className="font-mono text-[#E4D4B5]">
+                <span className="font-mono text-[var(--cf-gold-soft-text)]">
                   {brandProfile.sources.length} Web Sources ·{' '}
                   {(brandProfile.userEvidence || []).length} User Notes
                 </span>
               </div>
-              <h2 className="font-serif text-2xl sm:text-3xl font-medium text-[#F3F0E9]">
+              <h2 className="font-serif text-2xl sm:text-3xl font-medium text-[var(--cf-text)]">
                 {brief.primaryBrand || 'Brand Profile'}
               </h2>
             </div>
@@ -755,7 +790,7 @@ export function BrandIntelligenceModule({
               <button
                 type="button"
                 onClick={() => setEditingProfile((v) => !v)}
-                className="inline-flex items-center gap-1.5 border border-[#2C2A27] bg-[#101010] px-3 py-2 text-xs text-[#E4D4B5] hover:border-[#C6A66B] whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-xs text-[var(--cf-gold-soft-text)] hover:border-[var(--cf-gold)] whitespace-nowrap"
               >
                 <PencilLine className="h-3.5 w-3.5" />
                 {editingProfile ? 'Done Editing' : 'Edit'}
@@ -763,7 +798,7 @@ export function BrandIntelligenceModule({
               <button
                 type="button"
                 onClick={handleConfirmProfile}
-                className="inline-flex items-center gap-2 bg-[#C6A66B] px-5 py-2 text-xs font-semibold uppercase tracking-wider text-[#101010] hover:bg-[#E4D4B5] transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-2 bg-[var(--cf-gold)] px-5 py-2 text-xs font-semibold uppercase tracking-wider text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)] transition-colors whitespace-nowrap"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 {brandProfile.confirmed
@@ -775,9 +810,9 @@ export function BrandIntelligenceModule({
 
           {/* STRATEGIC SUMMARY FIRST */}
           <div className="grid gap-4 md:grid-cols-2">
-            <div className="border border-[#2C2A27] bg-[#141414] p-4 space-y-1.5">
-              <h3 className="text-[11px] uppercase tracking-wider text-[#C6A66B]">
-                Identity & Positioning
+            <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-1.5">
+              <h3 className="text-[11px] uppercase tracking-wider text-[var(--cf-gold-text)] font-medium">
+                Identity &amp; Positioning
               </h3>
               {editingProfile ? (
                 <AutoGrowTextarea
@@ -786,17 +821,17 @@ export function BrandIntelligenceModule({
                   onChange={(e) =>
                     applyManualProfileUpdate({ brandIdentity: e.target.value })
                   }
-                  className="w-full border border-[#2C2A27] bg-[#101010] p-2.5 text-xs text-[#F3F0E9]"
+                  className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface)] p-2.5 text-xs text-[var(--cf-text)]"
                 />
               ) : (
-                <p className="text-xs sm:text-sm leading-relaxed text-[#F3F0E9]">
+                <p className="text-xs sm:text-sm leading-relaxed text-[var(--cf-text)]">
                   {brandProfile.brandIdentity}
                 </p>
               )}
             </div>
 
-            <div className="border border-[#2C2A27] bg-[#141414] p-4 space-y-1.5">
-              <h3 className="text-[11px] uppercase tracking-wider text-[#C6A66B]">
+            <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-1.5">
+              <h3 className="text-[11px] uppercase tracking-wider text-[var(--cf-gold-text)] font-medium">
                 Target Consumers
               </h3>
               {editingProfile ? (
@@ -806,10 +841,10 @@ export function BrandIntelligenceModule({
                   onChange={(e) =>
                     applyManualProfileUpdate({ targetConsumers: e.target.value })
                   }
-                  className="w-full border border-[#2C2A27] bg-[#101010] p-2.5 text-xs text-[#F3F0E9]"
+                  className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface)] p-2.5 text-xs text-[var(--cf-text)]"
                 />
               ) : (
-                <p className="text-xs sm:text-sm leading-relaxed text-[#F3F0E9]">
+                <p className="text-xs sm:text-sm leading-relaxed text-[var(--cf-text)]">
                   {brandProfile.targetConsumers || 'No consumer details entered.'}
                 </p>
               )}
@@ -820,17 +855,17 @@ export function BrandIntelligenceModule({
           {(brandProfile.strategicContradictions.length > 0 ||
             brandProfile.assumptions.length > 0 ||
             brandProfile.uncertainties.length > 0) && (
-            <div className="flex flex-wrap items-center justify-between gap-3 border border-[#2C2A27] bg-[#141414] px-4 py-2.5 text-xs">
-              <div className="flex flex-wrap items-center gap-3 text-[#E4D4B5]">
+            <div className="flex flex-wrap items-center justify-between gap-3 border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-4 py-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-3 text-[var(--cf-gold-soft-text)]">
                 <span className="inline-flex items-center gap-1.5">
-                  <AlertCircle className="h-3.5 w-3.5 text-[#C6A66B]" />
+                  <AlertCircle className="h-3.5 w-3.5 text-[var(--cf-gold-text)]" />
                   {brandProfile.strategicContradictions.length} Strategic Tensions
                 </span>
-                <span aria-hidden="true" className="text-[#2C2A27]">
+                <span aria-hidden="true" className="text-[var(--cf-border)]">
                   ·
                 </span>
                 <span>{brandProfile.assumptions.length} Assumptions</span>
-                <span aria-hidden="true" className="text-[#2C2A27]">
+                <span aria-hidden="true" className="text-[var(--cf-border)]">
                   ·
                 </span>
                 <span>{brandProfile.uncertainties.length} Uncertainties</span>
@@ -839,9 +874,9 @@ export function BrandIntelligenceModule({
                 <button
                   type="button"
                   onClick={() => setProfileTab('tensions')}
-                  className="text-xs text-[#C6A66B] hover:underline"
+                  className="text-xs text-[var(--cf-gold-text)] hover:underline"
                 >
-                  Inspect Tensions & Uncertainties
+                  Inspect Tensions &amp; Uncertainties
                 </button>
               )}
             </div>
@@ -851,7 +886,7 @@ export function BrandIntelligenceModule({
           <div
             role="tablist"
             aria-label="Brand profile details"
-            className="flex flex-wrap border-b border-[#2C2A27]"
+            className="flex flex-wrap border-b border-[var(--cf-border)]"
           >
             {(
               [
@@ -882,8 +917,8 @@ export function BrandIntelligenceModule({
                   onClick={() => setProfileTab(t.id)}
                   className={`px-4 py-2 text-xs font-medium border-b-2 transition-colors whitespace-nowrap ${
                     active
-                      ? 'border-[#C6A66B] text-[#F3F0E9]'
-                      : 'border-transparent text-[#A09D96] hover:text-[#F3F0E9]'
+                      ? 'border-[var(--cf-gold)] text-[var(--cf-text)]'
+                      : 'border-transparent text-[var(--cf-text-muted)] hover:text-[var(--cf-text)]'
                   }`}
                 >
                   {t.label}
@@ -897,9 +932,15 @@ export function BrandIntelligenceModule({
               {(brandProfile.strategicContradictions.length > 0 || editingProfile) && (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs uppercase tracking-wider text-[#C6A66B]">
-                      Strategic Tensions & Creative Opportunities
-                    </h3>
+                    <div className="flex items-center gap-1.5">
+                      <h3 className="text-xs uppercase tracking-wider text-[var(--cf-gold-text)] font-medium">
+                        Strategic Tensions &amp; Creative Opportunities
+                      </h3>
+                      <ContextualHint
+                        label="Strategic contradictions hint"
+                        detail="Brand tensions highlight natural dualities (e.g., clinical precision vs. sensory warmth) that cross-industry partners can bridge."
+                      />
+                    </div>
                     {editingProfile && (
                       <button
                         type="button"
@@ -919,9 +960,9 @@ export function BrandIntelligenceModule({
                             ],
                           });
                         }}
-                        className="inline-flex items-center gap-1 border border-[#2C2A27] bg-[#101010] px-2.5 py-1 text-xs text-[#E4D4B5] hover:border-[#C6A66B]"
+                        className="inline-flex items-center gap-1 border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-2.5 py-1 text-xs text-[var(--cf-gold-soft-text)] hover:border-[var(--cf-gold)]"
                       >
-                        <Plus className="h-3 w-3 text-[#C6A66B]" />
+                        <Plus className="h-3 w-3 text-[var(--cf-gold-text)]" />
                         Add Tension
                       </button>
                     )}
@@ -931,7 +972,7 @@ export function BrandIntelligenceModule({
                     {brandProfile.strategicContradictions.map((tension, idx) => (
                       <div
                         key={tension.id}
-                        className="border border-[#2C2A27] bg-[#101010] p-4 space-y-2 text-xs"
+                        className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-2 text-xs"
                       >
                         {editingProfile ? (
                           <div className="space-y-2">
@@ -951,7 +992,7 @@ export function BrandIntelligenceModule({
                                     strategicContradictions: next,
                                   });
                                 }}
-                                className="flex-1 border border-[#2C2A27] bg-[#1B1B1B] px-2.5 py-1.5 text-xs text-[#E4D4B5]"
+                                className="flex-1 border border-[var(--cf-border)] bg-[var(--cf-surface)] px-2.5 py-1.5 text-xs text-[var(--cf-gold-soft-text)]"
                               />
                               <button
                                 type="button"
@@ -964,7 +1005,7 @@ export function BrandIntelligenceModule({
                                       ),
                                   })
                                 }
-                                className="p-1 text-[#A09D96] hover:text-[#E07A7A]"
+                                className="p-1 text-[var(--cf-text-muted)] hover:text-[var(--cf-danger-text)]"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
@@ -980,7 +1021,7 @@ export function BrandIntelligenceModule({
                                 );
                                 applyManualProfileUpdate({ strategicContradictions: next });
                               }}
-                              className="w-full border border-[#2C2A27] bg-[#1B1B1B] px-2.5 py-1.5 text-[#F3F0E9]"
+                              className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface)] px-2.5 py-1.5 text-[var(--cf-text)]"
                             />
                             <input
                               type="text"
@@ -993,7 +1034,7 @@ export function BrandIntelligenceModule({
                                 );
                                 applyManualProfileUpdate({ strategicContradictions: next });
                               }}
-                              className="w-full border border-[#2C2A27] bg-[#1B1B1B] px-2.5 py-1.5 text-[#F3F0E9]"
+                              className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface)] px-2.5 py-1.5 text-[var(--cf-text)]"
                             />
                             <input
                               type="text"
@@ -1008,20 +1049,23 @@ export function BrandIntelligenceModule({
                                 );
                                 applyManualProfileUpdate({ strategicContradictions: next });
                               }}
-                              className="w-full border border-[#2C2A27] bg-[#1B1B1B] px-2.5 py-1.5 text-[#E4D4B5]"
+                              className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface)] px-2.5 py-1.5 text-[var(--cf-gold-soft-text)]"
                             />
                           </div>
                         ) : (
                           <>
-                            <div className="font-serif text-lg font-medium text-[#E4D4B5]">
+                            <div className="font-serif text-lg font-medium text-[var(--cf-gold-soft-text)]">
                               {tension.tensionTitle}
                             </div>
-                            <div className="text-[#A09D96]">
-                              {tension.poleA} <span className="text-[#C6A66B]">vs</span>{' '}
+                            <div className="text-[var(--cf-text-muted)]">
+                              {tension.poleA}{' '}
+                              <span className="text-[var(--cf-gold-text)] font-medium">vs</span>{' '}
                               {tension.poleB}
                             </div>
-                            <p className="text-[#F3F0E9] leading-relaxed">
-                              <span className="text-[#C6A66B]">Opportunity:</span>{' '}
+                            <p className="text-[var(--cf-text)] leading-relaxed">
+                              <span className="text-[var(--cf-gold-text)] font-medium">
+                                Opportunity:
+                              </span>{' '}
                               {tension.creativeOpportunity}
                             </p>
                           </>
@@ -1034,26 +1078,26 @@ export function BrandIntelligenceModule({
 
               <div className="grid gap-4 lg:grid-cols-12">
                 <div className="lg:col-span-7 space-y-2">
-                  <h3 className="text-xs uppercase tracking-wider text-[#C6A66B]">
-                    Verified Claims & Classification
+                  <h3 className="text-xs uppercase tracking-wider text-[var(--cf-gold-text)] font-medium">
+                    Verified Claims &amp; Classification
                   </h3>
                   {brandProfile.claims.length === 0 ? (
-                    <p className="text-xs text-[#A09D96] border border-[#2C2A27] bg-[#101010] p-3.5">
-                      No automated claims recorded yet. Attach supporting evidence in Sources & User Notes.
+                    <p className="text-xs text-[var(--cf-text-muted)] border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-3.5">
+                      No automated claims recorded yet. Attach supporting evidence in Sources &amp; User Notes.
                     </p>
                   ) : (
-                    <div className="divide-y divide-[#2C2A27] border border-[#2C2A27] bg-[#101010]">
+                    <div className="divide-y divide-[var(--cf-border)] border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)]">
                       {brandProfile.claims.map((c, idx) => {
                         const citedSources = c.sourceIds
                           .map((sid) => brandProfile.sources.find((s) => s.id === sid))
                           .filter((s): s is NonNullable<typeof s> => Boolean(s));
                         return (
                           <div key={idx} className="p-3 space-y-1.5 text-xs">
-                            <div className="font-mono text-[11px] text-[#C6A66B]">
+                            <div className="font-mono text-[11px] text-[var(--cf-gold-text)]">
                               {c.classification}
                               {c.sourceIds.length > 0 && ` · ${c.sourceIds.join(', ')}`}
                             </div>
-                            <p className="text-[#F3F0E9] leading-relaxed">{c.claim}</p>
+                            <p className="text-[var(--cf-text)] leading-relaxed">{c.claim}</p>
                             {citedSources.length > 0 && (
                               <InlineSourceLinks
                                 sourceIds={c.sourceIds}
@@ -1068,8 +1112,8 @@ export function BrandIntelligenceModule({
                 </div>
 
                 <div className="lg:col-span-5 space-y-3">
-                  <div className="border border-[#2C2A27] bg-[#101010] p-3.5 space-y-1.5">
-                    <h3 className="text-[11px] uppercase tracking-wider text-[#C6A66B]">
+                  <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-3.5 space-y-1.5">
+                    <h3 className="text-[11px] uppercase tracking-wider text-[var(--cf-gold-text)] font-medium">
                       Explicit Assumptions
                     </h3>
                     {editingProfile ? (
@@ -1085,10 +1129,10 @@ export function BrandIntelligenceModule({
                               .filter(Boolean),
                           })
                         }
-                        className="w-full border border-[#2C2A27] bg-[#1B1B1B] p-2 text-xs text-[#F3F0E9]"
+                        className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface)] p-2 text-xs text-[var(--cf-text)]"
                       />
                     ) : (
-                      <ul className="space-y-1 text-xs text-[#A09D96]">
+                      <ul className="space-y-1 text-xs text-[var(--cf-text-muted)]">
                         {brandProfile.assumptions.length > 0 ? (
                           brandProfile.assumptions.map((a, i) => <li key={i}>· {a}</li>)
                         ) : (
@@ -1098,8 +1142,8 @@ export function BrandIntelligenceModule({
                     )}
                   </div>
 
-                  <div className="border border-[#2C2A27] bg-[#101010] p-3.5 space-y-1.5">
-                    <h3 className="text-[11px] uppercase tracking-wider text-[#C6A66B]">
+                  <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-3.5 space-y-1.5">
+                    <h3 className="text-[11px] uppercase tracking-wider text-[var(--cf-gold-text)] font-medium">
                       Open Uncertainties
                     </h3>
                     {editingProfile ? (
@@ -1115,10 +1159,10 @@ export function BrandIntelligenceModule({
                               .filter(Boolean),
                           })
                         }
-                        className="w-full border border-[#2C2A27] bg-[#1B1B1B] p-2 text-xs text-[#F3F0E9]"
+                        className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface)] p-2 text-xs text-[var(--cf-text)]"
                       />
                     ) : (
-                      <ul className="space-y-1 text-xs text-[#A09D96]">
+                      <ul className="space-y-1 text-xs text-[var(--cf-text-muted)]">
                         {brandProfile.uncertainties.length > 0 ? (
                           brandProfile.uncertainties.map((u, i) => <li key={i}>· {u}</li>)
                         ) : (
@@ -1135,7 +1179,7 @@ export function BrandIntelligenceModule({
           {profileTab === 'capabilities' && (
             <div className="grid gap-5 md:grid-cols-2 text-xs">
               <div className="space-y-2">
-                <h3 className="uppercase tracking-wider text-[#C6A66B]">
+                <h3 className="uppercase tracking-wider text-[var(--cf-gold-text)] font-medium">
                   Core Capabilities
                 </h3>
                 {editingProfile ? (
@@ -1151,24 +1195,24 @@ export function BrandIntelligenceModule({
                           .filter(Boolean),
                       })
                     }
-                    className="w-full border border-[#2C2A27] bg-[#101010] p-2.5 text-[#F3F0E9]"
+                    className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-2.5 text-[var(--cf-text)]"
                   />
                 ) : (
-                  <ul className="space-y-1 text-[#F3F0E9]">
+                  <ul className="space-y-1 text-[var(--cf-text)]">
                     {brandProfile.organizationalCapabilities.length > 0 ? (
                       brandProfile.organizationalCapabilities.map((cap, i) => (
                         <li key={i}>· {cap}</li>
                       ))
                     ) : (
-                      <li className="text-[#A09D96]">None listed.</li>
+                      <li className="text-[var(--cf-text-muted)]">None listed.</li>
                     )}
                   </ul>
                 )}
               </div>
 
               <div className="space-y-2">
-                <h3 className="uppercase tracking-wider text-[#C6A66B]">
-                  Products & Services
+                <h3 className="uppercase tracking-wider text-[var(--cf-gold-text)] font-medium">
+                  Products &amp; Services
                 </h3>
                 {editingProfile ? (
                   <AutoGrowTextarea
@@ -1183,23 +1227,23 @@ export function BrandIntelligenceModule({
                           .filter(Boolean),
                       })
                     }
-                    className="w-full border border-[#2C2A27] bg-[#101010] p-2.5 text-[#F3F0E9]"
+                    className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-2.5 text-[var(--cf-text)]"
                   />
                 ) : (
-                  <ul className="space-y-1 text-[#F3F0E9]">
+                  <ul className="space-y-1 text-[var(--cf-text)]">
                     {brandProfile.productsAndServices.length > 0 ? (
                       brandProfile.productsAndServices.map((item, i) => (
                         <li key={i}>· {item}</li>
                       ))
                     ) : (
-                      <li className="text-[#A09D96]">None listed.</li>
+                      <li className="text-[var(--cf-text-muted)]">None listed.</li>
                     )}
                   </ul>
                 )}
               </div>
 
               <div className="space-y-2">
-                <h3 className="uppercase tracking-wider text-[#C6A66B]">
+                <h3 className="uppercase tracking-wider text-[var(--cf-gold-text)] font-medium">
                   Previous Collaborations
                 </h3>
                 {editingProfile ? (
@@ -1215,10 +1259,10 @@ export function BrandIntelligenceModule({
                           .filter(Boolean),
                       })
                     }
-                    className="w-full border border-[#2C2A27] bg-[#101010] p-2.5 text-[#F3F0E9]"
+                    className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-2.5 text-[var(--cf-text)]"
                   />
                 ) : (
-                  <ul className="space-y-1 text-[#A09D96]">
+                  <ul className="space-y-1 text-[var(--cf-text-muted)]">
                     {brandProfile.previousCollaborations.length > 0 ? (
                       brandProfile.previousCollaborations.map((c, i) => (
                         <li key={i}>· {c}</li>
@@ -1231,8 +1275,8 @@ export function BrandIntelligenceModule({
               </div>
 
               <div className="space-y-2">
-                <h3 className="uppercase tracking-wider text-[#C6A66B]">
-                  Competitors & Market Trends
+                <h3 className="uppercase tracking-wider text-[var(--cf-gold-text)] font-medium">
+                  Competitors &amp; Market Trends
                 </h3>
                 {editingProfile ? (
                   <div className="space-y-2">
@@ -1248,7 +1292,7 @@ export function BrandIntelligenceModule({
                             .filter(Boolean),
                         })
                       }
-                      className="w-full border border-[#2C2A27] bg-[#101010] px-2.5 py-1.5 text-[#F3F0E9]"
+                      className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-2.5 py-1.5 text-[var(--cf-text)]"
                     />
                     <AutoGrowTextarea
                       minRows={2}
@@ -1262,18 +1306,18 @@ export function BrandIntelligenceModule({
                             .filter(Boolean),
                         })
                       }
-                      className="w-full border border-[#2C2A27] bg-[#101010] p-2.5 text-[#F3F0E9]"
+                      className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-2.5 text-[var(--cf-text)]"
                     />
                   </div>
                 ) : (
                   <>
-                    <p className="text-[#A09D96]">
+                    <p className="text-[var(--cf-text-muted)]">
                       Competitors:{' '}
-                      <span className="text-[#F3F0E9]">
+                      <span className="text-[var(--cf-text)]">
                         {brandProfile.competitors.join(', ') || 'None specified'}
                       </span>
                     </p>
-                    <ul className="space-y-1 text-[#F3F0E9]">
+                    <ul className="space-y-1 text-[var(--cf-text)]">
                       {brandProfile.marketTrends.map((t, i) => (
                         <li key={i}>· {t}</li>
                       ))}
@@ -1299,12 +1343,12 @@ export function BrandIntelligenceModule({
                 subheading="Kept distinct from Google Search grounding."
               />
 
-              <div className="space-y-2.5 border-t border-[#2C2A27] pt-4">
-                <h3 className="text-xs uppercase tracking-wider text-[#C6A66B]">
+              <div className="space-y-2.5 border-t border-[var(--cf-border)] pt-4">
+                <h3 className="text-xs uppercase tracking-wider text-[var(--cf-gold-text)] font-medium">
                   Google Search Grounding Sources ({brandProfile.sources.length})
                 </h3>
                 {brandProfile.sources.length === 0 ? (
-                  <p className="text-xs text-[#A09D96]">
+                  <p className="text-xs text-[var(--cf-text-muted)]">
                     No web grounding sources attached yet.
                   </p>
                 ) : (

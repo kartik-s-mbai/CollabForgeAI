@@ -1,5 +1,14 @@
-import { ArrowRight, CheckCircle2, Compass, ShieldAlert, Sparkles, User, Users } from 'lucide-react';
+import {
+  ArrowRight,
+  CheckCircle2,
+  Compass,
+  ShieldAlert,
+  Sparkles,
+  User,
+  Users,
+} from 'lucide-react';
 import { IDEATION_MODE_METADATA, TECHNIQUE_METADATA } from '../../core/rubric';
+import { CHANGELOG_RELEASES, PLATFORM_LABEL, PLATFORM_VERSION } from '../../core/version';
 import { WorkflowStageHeader } from '../WorkflowChrome';
 
 interface MethodologyResourceViewProps {
@@ -43,22 +52,22 @@ export function MethodologyResourceView({
   return (
     <div className="space-y-8">
       <WorkflowStageHeader
-        stageLabel="Resource · Epistemic & Creative Architecture"
-        title="Methodology"
-        description="How CollabForgeAI combines live web grounding, flexible human–AI authorship, structured creativity heuristics, and adversarial challenge without fabricating evidence."
+        stageLabel={`Resource · ${PLATFORM_LABEL} Architecture`}
+        title="Methodology & V2.0 Changelog"
+        description="How CollabForgeAI combines live Google Search grounding, flexible human-AI authorship, Partner Replacement & Creative Diversity checks, and adversarial evaluation without fabricating evidence."
         rightControls={
           <>
             <button
               type="button"
               onClick={onGoToScoringRubric}
-              className="border border-[#2C2A27] bg-[#1B1B1B] px-4 py-2 text-xs text-[#E4D4B5] hover:border-[#C6A66B] transition-colors whitespace-nowrap"
+              className="border border-[var(--cf-border)] bg-[var(--cf-surface)] px-4 py-2 text-xs text-[var(--cf-gold-soft-text)] hover:border-[var(--cf-gold)] transition-colors whitespace-nowrap"
             >
               View Scoring Rubric
             </button>
             <button
               type="button"
               onClick={onGoToIdeate}
-              className="inline-flex items-center gap-2 bg-[#C6A66B] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#101010] hover:bg-[#E4D4B5] transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-2 bg-[var(--cf-gold)] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)] transition-colors whitespace-nowrap"
             >
               Open Ideate
               <ArrowRight className="h-3.5 w-3.5" />
@@ -70,10 +79,10 @@ export function MethodologyResourceView({
       {/* Three Ideation Modes */}
       <section className="space-y-4">
         <div className="space-y-1">
-          <h2 className="font-serif text-2xl font-medium text-[#F3F0E9]">
+          <h2 className="font-serif text-2xl font-medium text-[var(--cf-text)]">
             Three Equal-Standing Ideation Pathways
           </h2>
-          <p className="text-xs text-[#A09D96]">
+          <p className="text-xs text-[var(--cf-text-secondary)]">
             Human-authored, collaborative, and AI-generated concepts coexist in the same portfolio and undergo identical, origin-blind evaluation.
           </p>
         </div>
@@ -86,13 +95,13 @@ export function MethodologyResourceView({
             return (
               <div
                 key={mode}
-                className="border border-[#2C2A27] bg-[#1B1B1B] p-6 space-y-2.5"
+                className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-6 space-y-2.5"
               >
-                <div className="flex items-center gap-2 text-xs uppercase tracking-wider text-[#C6A66B]">
+                <div className="flex items-center gap-2 text-xs uppercase tracking-wider font-semibold text-[var(--cf-gold-text)]">
                   <Icon className="h-3.5 w-3.5" />
                   {meta.label}
                 </div>
-                <p className="text-xs leading-relaxed text-[#A09D96]">
+                <p className="text-xs leading-relaxed text-[var(--cf-text-secondary)]">
                   {meta.description}
                 </p>
               </div>
@@ -102,13 +111,13 @@ export function MethodologyResourceView({
       </section>
 
       {/* Four Structured Creativity Methodologies */}
-      <section className="space-y-4 border-t border-[#2C2A27] pt-8">
+      <section className="space-y-4 border-t border-[var(--cf-border)] pt-8">
         <div className="space-y-1">
-          <h2 className="font-serif text-2xl font-medium text-[#F3F0E9]">
+          <h2 className="font-serif text-2xl font-medium text-[var(--cf-text)]">
             Four Structured Creativity Methodologies
           </h2>
-          <p className="text-xs text-[#A09D96]">
-            Applied individually or dynamically blended by the Adaptive Engine across Safe, Balanced, and Bold tiers.
+          <p className="text-xs text-[var(--cf-text-secondary)]">
+            Applied individually or dynamically blended by the Adaptive Engine across Safe, Balanced, and Bold tiers, verified by portfolio-level creative diversity checks.
           </p>
         </div>
 
@@ -118,18 +127,22 @@ export function MethodologyResourceView({
             return (
               <div
                 key={card.id}
-                className="border border-[#2C2A27] bg-[#1B1B1B] p-6 space-y-2"
+                className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-6 space-y-2"
               >
                 <div className="flex items-baseline gap-2.5">
-                  <span className="font-mono text-xs text-[#C6A66B]">{card.num}.</span>
-                  <h3 className="font-serif text-xl font-medium text-[#F3F0E9]">
+                  <span className="font-mono text-xs text-[var(--cf-gold-text)]">
+                    {card.num}.
+                  </span>
+                  <h3 className="font-serif text-xl font-medium text-[var(--cf-text)]">
                     {meta.label}
                   </h3>
                 </div>
-                <p className="text-xs leading-relaxed text-[#E4D4B5]">
+                <p className="text-xs leading-relaxed text-[var(--cf-gold-soft-text)]">
                   {meta.description}
                 </p>
-                <p className="text-xs leading-relaxed text-[#A09D96]">{card.summary}</p>
+                <p className="text-xs leading-relaxed text-[var(--cf-text-secondary)]">
+                  {card.summary}
+                </p>
               </div>
             );
           })}
@@ -137,50 +150,96 @@ export function MethodologyResourceView({
       </section>
 
       {/* Epistemic Safeguards */}
-      <section className="grid gap-4 md:grid-cols-3 border-t border-[#2C2A27] pt-8">
-        <div className="border border-[#2C2A27] bg-[#1B1B1B] p-5 space-y-2">
-          <div className="flex items-center gap-2 text-xs uppercase tracking-wider text-[#C6A66B]">
+      <section className="grid gap-4 md:grid-cols-3 border-t border-[var(--cf-border)] pt-8">
+        <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5 space-y-2">
+          <div className="flex items-center gap-2 text-xs uppercase tracking-wider font-semibold text-[var(--cf-gold-text)]">
             <Compass className="h-3.5 w-3.5" />
-            Provenance Separation
+            Provenance & Demo Separation
           </div>
-          <p className="text-xs leading-relaxed text-[#A09D96]">
-            User-supplied insights, briefs, and links are always kept clearly distinct from independently retrieved Google Search sources. Every claim is tagged Source-supported, Inferred, Assumed, or Unknown.
+          <p className="text-xs leading-relaxed text-[var(--cf-text-secondary)]">
+            User-supplied insights, saved demonstration fixtures, and live Google Search grounding URLs are strictly distinguished. Claims are labeled Source-supported, Inferred, Assumed, or Unknown.
           </p>
         </div>
 
-        <div className="border border-[#2C2A27] bg-[#1B1B1B] p-5 space-y-2">
-          <div className="flex items-center gap-2 text-xs uppercase tracking-wider text-[#C6A66B]">
+        <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5 space-y-2">
+          <div className="flex items-center gap-2 text-xs uppercase tracking-wider font-semibold text-[var(--cf-gold-text)]">
             <ShieldAlert className="h-3.5 w-3.5" />
-            Devil’s Advocate Pass
+            Partner Replacement & Devil’s Advocate
           </div>
-          <p className="text-xs leading-relaxed text-[#A09D96]">
-            A separate adversarial pass probes brand dilution, capability gaps (with licensing or pilot mitigations), consumer rejection, and unverified GEO claims.
+          <p className="text-xs leading-relaxed text-[var(--cf-text-secondary)]">
+            Every concept tests whether either partner could be replaced by a generic alternative, and undergoes adversarial scrutiny for brand dilution, capability gaps, and unverified GEO claims.
           </p>
         </div>
 
-        <div className="border border-[#2C2A27] bg-[#1B1B1B] p-5 space-y-2">
-          <div className="flex items-center gap-2 text-xs uppercase tracking-wider text-[#C6A66B]">
+        <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5 space-y-2">
+          <div className="flex items-center gap-2 text-xs uppercase tracking-wider font-semibold text-[var(--cf-gold-text)]">
             <CheckCircle2 className="h-3.5 w-3.5" />
-            Version & Reassessment Guard
+            Comparability & Reassessment Guard
           </div>
-          <p className="text-xs leading-relaxed text-[#A09D96]">
-            Manual edits preserve full version snapshots and automatically mark prior evaluations as requiring reassessment so scores never masquerade as current.
+          <p className="text-xs leading-relaxed text-[var(--cf-text-secondary)]">
+            Manual edits and refinements preserve full snapshots, suppress misleading overall score deltas when rubric N/A coverage changes, and require reassessment before trusting stale scores.
           </p>
         </div>
       </section>
 
-      <div className="flex justify-end gap-3 border-t border-[#2C2A27] pt-6">
+      {/* Changelog & Platform Release History */}
+      <section className="space-y-4 border-t border-[var(--cf-border)] pt-8">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <h2 className="font-serif text-2xl font-medium text-[var(--cf-text)]">
+              Version History & Known Limitations
+            </h2>
+            <p className="text-xs text-[var(--cf-text-secondary)]">
+              Current runtime specification: CollabForgeAI v{PLATFORM_VERSION}.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid gap-4 md:grid-cols-2">
+          {CHANGELOG_RELEASES.map((release) => (
+            <div
+              key={release.version}
+              className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5 space-y-2.5"
+            >
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-xs font-semibold text-[var(--cf-gold-text)]">
+                  {release.version}
+                </span>
+                <span className="text-xs font-medium text-[var(--cf-text)]">
+                  · {release.title}
+                </span>
+              </div>
+              <ul className="space-y-1.5 text-xs text-[var(--cf-text-secondary)]">
+                {release.highlights.map((h, i) => (
+                  <li key={i}>· {h}</li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+
+        <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 text-xs text-[var(--cf-text-secondary)] space-y-1">
+          <div className="font-semibold text-[var(--cf-text)]">
+            Known Academic Prototype Limitations
+          </div>
+          <p>
+            Generated concepts, conditional feasibility notes, and GEO opportunities are hypothetical strategic analyses, never guaranteed market forecasts or measured AI visibility metrics. Saved Demonstration sessions illustrate the complete CollabForgeAI V2.0 workflow locally using synthetic/demonstration fixtures rather than live Google Search results.
+          </p>
+        </div>
+      </section>
+
+      <div className="flex justify-end gap-3 border-t border-[var(--cf-border)] pt-6">
         <button
           type="button"
           onClick={onGoToDiscover}
-          className="border border-[#2C2A27] bg-[#141414] px-4 py-2.5 text-xs text-[#E4D4B5] hover:border-[#C6A66B] whitespace-nowrap"
+          className="border border-[var(--cf-border)] bg-[var(--cf-surface)] px-4 py-2.5 text-xs text-[var(--cf-gold-soft-text)] hover:border-[var(--cf-gold)] whitespace-nowrap"
         >
           Go to Discover
         </button>
         <button
           type="button"
           onClick={onGoToIdeate}
-          className="inline-flex items-center gap-2 bg-[#C6A66B] px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-[#101010] hover:bg-[#E4D4B5] whitespace-nowrap"
+          className="inline-flex items-center gap-2 bg-[var(--cf-gold)] px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)] whitespace-nowrap"
         >
           Continue to Ideate
           <ArrowRight className="h-3.5 w-3.5" />

@@ -31,6 +31,8 @@ import type {
   CreativityTechniqueId,
   CriterionId,
   DiscoveryQuestion,
+  RefinementMethod,
+  RefinementScope,
   RiskTier,
 } from '../src/core/types.ts';
 
@@ -274,6 +276,15 @@ export function createApiApp(): express.Express {
       const brandProfile = (req.body?.brandProfile || null) as BrandIntelligenceProfile | null;
       const concept = req.body?.concept as CollaborationConcept | undefined;
       const previousEvaluation = req.body?.previousEvaluation as ConceptEvaluation | undefined;
+      const method: RefinementMethod =
+        req.body?.method === 'auto' || req.body?.method === 'manual' ? req.body.method : 'guided';
+      const scope: RefinementScope =
+        req.body?.scope === 'reimagine' || req.body?.scope === 'strategic-pivot'
+          ? req.body.scope
+          : 'optimize';
+      const selectedWeaknesses = Array.isArray(req.body?.selectedWeaknesses)
+        ? (req.body.selectedWeaknesses as string[]).filter((s) => typeof s === 'string')
+        : [];
       const feedback = typeof req.body?.feedback === 'string' ? req.body.feedback : '';
       const updatedConstraints =
         typeof req.body?.updatedConstraints === 'string' ? req.body.updatedConstraints : '';
@@ -292,6 +303,9 @@ export function createApiApp(): express.Express {
         brandProfile,
         concept,
         previousEvaluation,
+        method,
+        scope,
+        selectedWeaknesses,
         feedback,
         updatedConstraints,
       });

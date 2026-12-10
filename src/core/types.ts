@@ -54,6 +54,42 @@ export type CriterionId =
 
 export type SubcriterionRating = 0 | 1 | 2 | 3 | 4 | null;
 
+export type SourceTypeCategory =
+  | 'Academic and peer-reviewed research'
+  | 'Government and institutional publications'
+  | 'Official company publications'
+  | 'Established media and trade publications'
+  | 'Specialist blogs and publications'
+  | 'Forums and social media'
+  | 'Unclassified or insufficient information';
+
+export type EvidenceQualityRating =
+  | 'Strong'
+  | 'Moderate'
+  | 'Weak'
+  | 'Insufficient';
+
+export interface ClaimEvidenceQuality {
+  sourceAuthority: EvidenceQualityRating;
+  relevance: EvidenceQualityRating;
+  independenceAndBias: EvidenceQualityRating;
+  recency: EvidenceQualityRating;
+  corroboration: EvidenceQualityRating;
+  directness: EvidenceQualityRating;
+  overallStrength: EvidenceQualityRating;
+  summary: string;
+  highScoreCappedByEvidence?: boolean;
+}
+
+export interface OriginalityPrecedentCheck {
+  closestComparable: string;
+  supportingSource?: string;
+  similarities: string;
+  meaningfulDifferences: string;
+  remainingUncertainty: string;
+  searchStatus: 'precedents-found' | 'no-precedent-found' | 'search-unavailable';
+}
+
 export interface GroundedSource {
   id: string;
   title: string;
@@ -62,6 +98,7 @@ export interface GroundedSource {
   publisher?: string;
   publicationDate?: string;
   snippet?: string;
+  sourceCategory?: SourceTypeCategory;
 }
 
 export interface UserEvidenceItem {
@@ -99,6 +136,7 @@ export interface BusinessBrief {
   geographicMarketUnknown: boolean;
   budgetRange: string;
   budgetFlexibility: 'strict' | 'moderate' | 'flexible' | 'unknown';
+  timeRequirements?: string;
   riskTolerance: RiskTolerance;
   collaborationType: CollaborationType;
   brandValuesAndConstraints: string;
@@ -147,6 +185,26 @@ export interface BrandIntelligenceProfile {
   researchDisclosure?: string;
 }
 
+export interface PartnerReplacementCheck {
+  primaryDistinctiveValue: string;
+  partnerDistinctiveValue: string;
+  combinedEnablement: string;
+  substitutabilityAssessment: string;
+  isPrimarilyDistributionArrangement: boolean;
+  assessmentSummary: string;
+}
+
+export interface BriefConflictItem {
+  constraint: string;
+  tension: string;
+  approvalRequired: boolean;
+}
+
+export interface BriefAlignmentCheck {
+  aligned: boolean;
+  conflicts: BriefConflictItem[];
+}
+
 export interface CollaborationConcept {
   id: string;
   isHypothetical: true;
@@ -164,10 +222,16 @@ export interface CollaborationConcept {
   primaryBrandContribution: string;
   partnerBrandContribution: string;
   techniqueUsed: CreativityTechniqueId;
+  creativeMechanismTag?: string;
+  techniqueInfluenceDetail?: string;
+  partnerReplacementCheck?: PartnerReplacementCheck;
+  briefAlignmentCheck?: BriefAlignmentCheck;
+  briefConflictsAcknowledged?: boolean;
   creativeConnectionExplanation: string;
   potentialStrategicValue: string;
   preliminaryRisksAndAssumptions: string[];
   comparableExistingCollaborations: string[];
+  originalityAssessment?: OriginalityPrecedentCheck;
   sources: GroundedSource[];
   userEvidence?: UserEvidenceItem[];
   creativeIntentOriginal?: string;
@@ -178,6 +242,8 @@ export interface CollaborationConcept {
   rejected?: boolean;
   rejectionReason?: string;
   selectedForEvaluation?: boolean;
+  branchedFromConceptId?: string;
+  branchedFromVersion?: number;
   versionNumber: number;
   createdAt: string;
 }
@@ -190,6 +256,7 @@ export interface SubcriterionAssessment {
   explanation: string;
   supportingEvidence: string;
   evidenceClassification: EvidenceClassification;
+  evidenceQuality?: ClaimEvidenceQuality;
   sourceIds: string[];
   contradictoryEvidence: string;
   materialAssumptions: string[];
@@ -207,6 +274,37 @@ export interface ConfidenceAssessment {
   level: ConfidenceLevel;
   explanation: string;
   evidenceQualityNotes: string;
+}
+
+export interface ConditionalFeasibilityAssessment {
+  majorCostCategories: string[];
+  resourceAndCapabilityNeeds: string[];
+  largestUncertainties: string[];
+  implementationBarriers: string[];
+  partnerAssumptions: string[];
+  verifiedVsProposedCapabilities: string;
+  budgetFitNote: string;
+}
+
+export interface StrategicValidationPlan {
+  materialAssumptions: string[];
+  lowCostValidationTests: Array<{
+    assumption: string;
+    testMethod: string;
+    expectedSignal: string;
+  }>;
+  successThresholdNote: string;
+}
+
+export interface BusinessOutcomeFramework {
+  awarenessMetrics: string[];
+  participationMetrics: string[];
+  productTrialMetrics: string[];
+  engagementMetrics: string[];
+  storeVisitMetrics: string[];
+  purchaseConversionMetrics: string[];
+  repeatPurchaseMetrics: string[];
+  funnelDisciplineNote: string;
 }
 
 export interface DevilsAdvocateCritique {
@@ -242,6 +340,9 @@ export interface ConceptEvaluation {
   strategicStrengths: string[];
   strategicWeaknesses: string[];
   recommendedValidationSteps: string[];
+  conditionalFeasibility?: ConditionalFeasibilityAssessment;
+  strategicValidationPlan?: StrategicValidationPlan;
+  businessOutcomeFramework?: BusinessOutcomeFramework;
   sources: GroundedSource[];
   userEvidenceUsed?: UserEvidenceItem[];
   researchLimitedDisclosure?: string;
@@ -285,11 +386,16 @@ export interface OverallScoreSummary {
   }>;
 }
 
+export type RefinementMethod = 'auto' | 'guided' | 'manual';
+export type RefinementScope = 'optimize' | 'reimagine' | 'strategic-pivot';
+
 export interface ConceptVersion {
   versionNumber: number;
   timestamp: string;
   actor?: 'human' | 'ai';
   editType?: 'initial' | 'ai-refinement' | 'human-edit' | 'collaborative-expansion';
+  refinementMethod?: RefinementMethod;
+  refinementScope?: RefinementScope;
   feedbackApplied?: string;
   changeSummary?: string;
   whyChanged?: string;
@@ -359,6 +465,14 @@ export interface ConceptPrototype {
   geoOpportunities: GeoOpportunityPlan;
 }
 
+export type AcademicHumanCriterionId =
+  | 'originality'
+  | 'practicality'
+  | 'integrativeDepth'
+  | 'briefRelevance';
+
+export type HumanAcademicRatings = Record<AcademicHumanCriterionId, SubcriterionRating>;
+
 export interface HumanBlindEvaluation {
   id: string;
   evaluatorAlias: string;
@@ -366,19 +480,35 @@ export interface HumanBlindEvaluation {
   blindToTechnique: boolean;
   techniqueRevealedAtEvaluation: boolean;
   criterionRatings: Record<CriterionId, SubcriterionRating>;
+  academicRatings?: HumanAcademicRatings;
+  academicJustifications?: Partial<Record<AcademicHumanCriterionId, string>>;
   writtenFeedback: string;
   outcomeAssessment: 'successful' | 'mixed' | 'unsuccessful';
 }
 
+export type ExperimentScope = 'prompt-only-pilot' | 'full-platform';
+
 export interface ExperimentRun {
   id: string;
   createdAt: string;
+  status?: 'success' | 'failed';
+  errorMessage?: string;
+  durationMs?: number;
+  experimentScope?: ExperimentScope;
+  comparableConditionNotes?: string;
   ideationMode?: IdeationMode;
   technique: CreativityTechniqueId;
   modelIdentifier: string;
   promptVersion: string;
+  rubricVersion?: string;
   groundedResearchEnabled: boolean;
   ideaCountRequested: number;
+  repeatGroupId?: string;
+  repeatIndex?: number;
+  repeatTotal?: number;
+  briefId?: string;
+  briefVersion?: string;
+  rawOutputSnapshot?: string;
   briefSnapshot: BusinessBrief;
   concepts: CollaborationConcept[];
   aiEvaluations?: Record<string, ConceptEvaluation>;
@@ -389,10 +519,136 @@ export interface ExperimentRun {
   prototypeVersion: string;
 }
 
+export interface StandardizedExperimentalBrief {
+  schemaVersion: 'collabforgeai-standardized-brief-v1';
+  briefId: string;
+  version: string;
+  title: string;
+  notes?: string;
+  updatedAt: string;
+  brief: BusinessBrief;
+}
+
+export interface AnonymizedConceptItem {
+  anonId: string;
+  conceptName: string;
+  partnerBrand: string;
+  collaborationType: Exclude<CollaborationType, 'open'>;
+  description: string;
+  businessObjectiveAddressed: string;
+  consumerProblemOrOpportunity: string;
+  primaryBrandContribution: string;
+  partnerBrandContribution: string;
+  targetAudience?: string;
+  potentialStrategicValue: string;
+  preliminaryRisksAndAssumptions: string[];
+}
+
+export interface AnonymizedRatingPack {
+  schemaVersion: 'collabforgeai-anonymized-rating-pack-v1';
+  packId: string;
+  createdAt: string;
+  packTitle: string;
+  evaluatorInstructions: string;
+  briefId?: string;
+  briefVersion?: string;
+  briefSnapshot: BusinessBrief;
+  academicRubricVersion: string;
+  concepts: AnonymizedConceptItem[];
+}
+
+export interface OrganizerConceptConditionRecord {
+  anonId: string;
+  runId: string;
+  originalConceptId: string;
+  ideationMode: IdeationMode;
+  technique: CreativityTechniqueId;
+  sourceOrigin: 'ai-generated' | 'human-supplied' | 'collaborative';
+  modelIdentifier: string;
+  promptVersion: string;
+  rubricVersion?: string;
+  groundedResearchEnabled: boolean;
+  experimentScope: ExperimentScope;
+  repeatGroupId?: string;
+  briefId?: string;
+  briefVersion?: string;
+}
+
+export interface OrganizerConditionMapping {
+  schemaVersion: 'collabforgeai-organizer-mapping-v1';
+  packId: string;
+  createdAt: string;
+  records: OrganizerConceptConditionRecord[];
+}
+
+export interface AnonymizedReviewerRatingEntry {
+  submissionId: string;
+  anonId: string;
+  evaluatedAt: string;
+  academicRatings: HumanAcademicRatings;
+  academicJustifications?: Partial<Record<AcademicHumanCriterionId, string>>;
+  writtenFeedback: string;
+  outcomeAssessment: 'successful' | 'mixed' | 'unsuccessful';
+}
+
+export interface CompletedAnonymizedRatingsExport {
+  schemaVersion: 'collabforgeai-completed-anonymized-ratings-v1';
+  packId: string;
+  exportedAt: string;
+  evaluatorAlias: string;
+  ratings: AnonymizedReviewerRatingEntry[];
+}
+
+export interface ConceptDispersionStats {
+  anonId: string;
+  conceptName: string;
+  partnerBrand: string;
+  n: number;
+  meanOverall: number | null;
+  minOverall: number | null;
+  maxOverall: number | null;
+  rangeOverall: number | null;
+  stdDevOverall: number | null;
+  criterionMeans: Record<AcademicHumanCriterionId, number | null>;
+  conditionRecord?: OrganizerConceptConditionRecord;
+}
+
+export interface ConditionDispersionStats {
+  conditionKey: string;
+  conditionLabel: string;
+  ideationMode: IdeationMode;
+  technique: CreativityTechniqueId;
+  conceptCount: number;
+  ratingCount: number;
+  meanOverall: number | null;
+  minOverall: number | null;
+  maxOverall: number | null;
+  rangeOverall: number | null;
+  stdDevOverall: number | null;
+}
+
+export interface MergedRatingPackAnalysis {
+  packId: string;
+  packTitle: string;
+  totalSubmissions: number;
+  uniqueEvaluators: string[];
+  duplicatesSkipped: number;
+  perConcept: ConceptDispersionStats[];
+  perCondition: ConditionDispersionStats[];
+  conditionDifferenceRange: number | null;
+  dispersionNote: string;
+  inferenceCaveat: string;
+}
+
 export interface SessionState {
   schemaVersion: string;
   lastUpdated: string;
   activeModule: ModuleId;
+  activeStandardizedBrief?: {
+    briefId: string;
+    version: string;
+    title: string;
+  };
   brief: BusinessBrief;
   discoveryQuestions: DiscoveryQuestion[];
   brandProfile: BrandIntelligenceProfile | null;
@@ -407,6 +663,9 @@ export interface SessionState {
   prototypes: Record<string, ConceptPrototype>;
   experimentRuns: ExperimentRun[];
   reportSummary: string | null;
+  isDemoSession?: boolean;
+  demoLabel?: string;
+  demoGeneratedAt?: string;
 }
 
 export interface ApiErrorPayload {

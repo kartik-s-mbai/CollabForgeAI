@@ -1,9 +1,22 @@
-import { ArrowRight, BookOpen, FlaskConical, Layers, ShieldAlert } from 'lucide-react';
+import React, { useRef } from 'react';
+import {
+  ArrowRight,
+  BookOpen,
+  FlaskConical,
+  Layers,
+  PlayCircle,
+  ShieldAlert,
+  Upload,
+} from 'lucide-react';
+import { PLATFORM_LABEL } from '../core/version';
 import { BrandLogo } from './BrandLogo';
+import { ThemeToggle } from './ThemeToggle';
 
 interface LandingViewProps {
   onStartWorkspace: () => void;
   onLoadSampleBrief: () => void;
+  onLoadDemoSession: () => void;
+  onImportSessionJson: (raw: string) => void;
   onOpenExperimentLab: () => void;
   hasExistingSession: boolean;
   onResumeSession: () => void;
@@ -12,58 +25,85 @@ interface LandingViewProps {
 export function LandingView({
   onStartWorkspace,
   onLoadSampleBrief,
+  onLoadDemoSession,
+  onImportSessionJson,
   onOpenExperimentLab,
   hasExistingSession,
   onResumeSession,
 }: LandingViewProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onImportSessionJson(reader.result);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
   return (
-    <div className="min-h-screen bg-[#101010] text-[#F3F0E9] flex flex-col">
-      {/* Top Bar Contract: 3 zones separated by gap-8 */}
-      <header className="border-b border-[#2C2A27] bg-[#101010]/95 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-8 px-6 py-5">
+    <div className="min-h-screen bg-[var(--cf-bg)] text-[var(--cf-text)] flex flex-col">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="application/json,.json"
+        onChange={handleFileChange}
+        className="hidden"
+        aria-label="Import saved session JSON file"
+      />
+
+      {/* Top Bar */}
+      <header className="border-b border-[var(--cf-border)] bg-[var(--cf-bg)]/95 backdrop-blur-sm">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 sm:gap-8 px-6 py-4">
           <div className="flex items-center gap-3 shrink-0">
             <BrandLogo size={28} />
-            <span className="font-serif text-2xl font-semibold tracking-tight text-[#F3F0E9] whitespace-nowrap shrink-0">
+            <span className="font-serif text-2xl font-semibold tracking-tight text-[var(--cf-text)] whitespace-nowrap shrink-0">
               CollabForgeAI
             </span>
           </div>
 
           <nav
             aria-label="Primary landing navigation"
-            className="hidden md:flex items-center gap-7 text-sm text-[#A09D96]"
+            className="hidden md:flex items-center gap-7 text-sm text-[var(--cf-text-secondary)]"
           >
             <a
               href="#methodology"
-              className="hover:text-[#F3F0E9] transition-colors whitespace-nowrap shrink-0"
+              className="hover:text-[var(--cf-text)] transition-colors whitespace-nowrap shrink-0"
             >
               Methodology
             </a>
             <a
               href="#evaluation"
-              className="hover:text-[#F3F0E9] transition-colors whitespace-nowrap shrink-0"
+              className="hover:text-[var(--cf-text)] transition-colors whitespace-nowrap shrink-0"
             >
               Scoring Rubric
             </a>
             <a
               href="#architecture"
-              className="hover:text-[#F3F0E9] transition-colors whitespace-nowrap shrink-0"
+              className="hover:text-[var(--cf-text)] transition-colors whitespace-nowrap shrink-0"
             >
               Studio & Lab
             </a>
             <button
               type="button"
               onClick={onOpenExperimentLab}
-              className="hover:text-[#F3F0E9] transition-colors whitespace-nowrap shrink-0"
+              className="hover:text-[var(--cf-text)] transition-colors whitespace-nowrap shrink-0"
             >
               Experiment Lab
             </button>
           </nav>
 
-          <div className="shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <ThemeToggle compact />
             <button
               type="button"
               onClick={hasExistingSession ? onResumeSession : onStartWorkspace}
-              className="inline-flex items-center gap-2 border border-[#C6A66B] bg-[#C6A66B] px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-[#101010] transition-colors hover:bg-[#E4D4B5] whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 border border-[var(--cf-gold)] bg-[var(--cf-gold)] px-4 sm:px-5 py-2 text-xs font-semibold uppercase tracking-wider text-[var(--cf-gold-on-bg)] transition-colors hover:bg-[var(--cf-gold-hover)] whitespace-nowrap shrink-0"
             >
               {hasExistingSession ? 'Resume Session' : 'Start Discovery'}
               <ArrowRight className="h-3.5 w-3.5" />
@@ -74,96 +114,120 @@ export function LandingView({
 
       <main className="flex-1">
         {/* Hero Section */}
-        <section className="mx-auto max-w-6xl px-6 pt-20 pb-16 border-b border-[#2C2A27]">
+        <section className="mx-auto max-w-6xl px-6 pt-16 pb-14 border-b border-[var(--cf-border)]">
           <div className="grid gap-12 lg:grid-cols-12 items-stretch">
-            <div className="lg:col-span-7 flex flex-col justify-between space-y-8">
-              <div className="space-y-6">
-                <p className="text-xs uppercase tracking-[0.2em] text-[#C6A66B]">
-                  Strategic Brand Collaboration Intelligence
+            <div className="lg:col-span-7 flex flex-col justify-between space-y-7">
+              <div className="space-y-5">
+                <p className="text-xs uppercase tracking-[0.2em] text-[var(--cf-gold-text)] font-medium">
+                  {PLATFORM_LABEL} · Strategic Brand Collaboration Intelligence
                 </p>
                 <h1
                   style={{ textWrap: 'balance' }}
-                  className="font-serif text-5xl sm:text-6xl font-medium leading-[1.06] text-[#F3F0E9]"
+                  className="font-serif text-5xl sm:text-6xl font-medium leading-[1.06] text-[var(--cf-text)]"
                 >
                   Extraordinary brands. Unexpected possibilities.
                 </h1>
-                <p className="max-w-2xl text-base leading-relaxed text-[#A09D96]">
+                <p className="max-w-2xl text-base leading-relaxed text-[var(--cf-text-secondary)]">
                   CollabForgeAI is an evidence-based partnership ideation and
                   strategic evaluation consultancy platform. Grounded in live
                   market research, four structured creativity methodologies,
                   deterministic 18-subcriterion scoring, and adversarial
-                  critique—every recommendation shows its evidence, assumptions,
-                  and trade-offs.
+                  critique, every recommendation clearly shows its evidence,
+                  assumptions, and trade-offs.
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-4 pt-2">
-                <button
-                  type="button"
-                  onClick={onStartWorkspace}
-                  className="inline-flex items-center gap-2.5 bg-[#C6A66B] px-6 py-3.5 text-sm font-semibold text-[#101010] transition-colors hover:bg-[#E4D4B5] whitespace-nowrap shrink-0"
-                >
-                  Begin Brand Discovery
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={onLoadSampleBrief}
-                  className="inline-flex items-center gap-2 border border-[#2C2A27] bg-[#1B1B1B] px-5 py-3.5 text-sm font-medium text-[#E4D4B5] transition-colors hover:border-[#C6A66B] whitespace-nowrap shrink-0"
-                >
-                  Load Sample Brief (Aesop)
-                </button>
-                {hasExistingSession && (
+              <div className="space-y-3 pt-1">
+                <div className="flex flex-wrap items-center gap-3">
                   <button
                     type="button"
-                    onClick={onResumeSession}
-                    className="inline-flex items-center gap-2 px-3 py-3.5 text-sm text-[#A09D96] underline underline-offset-4 hover:text-[#F3F0E9] whitespace-nowrap shrink-0"
+                    onClick={onStartWorkspace}
+                    className="inline-flex items-center gap-2.5 bg-[var(--cf-gold)] px-6 py-3.5 text-sm font-semibold text-[var(--cf-gold-on-bg)] transition-colors hover:bg-[var(--cf-gold-hover)] whitespace-nowrap shrink-0"
                   >
-                    Continue Saved Workspace
+                    Begin Brand Discovery
+                    <ArrowRight className="h-4 w-4" />
                   </button>
-                )}
+                  <button
+                    type="button"
+                    onClick={onLoadSampleBrief}
+                    className="inline-flex items-center gap-2 border border-[var(--cf-border)] bg-[var(--cf-surface)] px-5 py-3.5 text-sm font-medium text-[var(--cf-text)] transition-colors hover:border-[var(--cf-gold)] whitespace-nowrap shrink-0"
+                  >
+                    Load Sample Brief (Aesop)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onLoadDemoSession}
+                    className="inline-flex items-center gap-2 border border-[var(--cf-gold)]/70 bg-[var(--cf-gold-soft-bg)] px-4 py-3.5 text-sm font-medium text-[var(--cf-gold-soft-text)] transition-colors hover:border-[var(--cf-gold)] whitespace-nowrap shrink-0"
+                  >
+                    <PlayCircle className="h-4 w-4 text-[var(--cf-gold-text)]" />
+                    Load Saved Demo Session
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 text-xs text-[var(--cf-text-secondary)]">
+                  {hasExistingSession && (
+                    <button
+                      type="button"
+                      onClick={onResumeSession}
+                      className="inline-flex items-center gap-1.5 text-[var(--cf-text)] underline underline-offset-4 hover:text-[var(--cf-gold-text)] whitespace-nowrap"
+                    >
+                      Continue Saved Workspace
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 text-[var(--cf-text-secondary)] hover:text-[var(--cf-text)] underline underline-offset-4 whitespace-nowrap"
+                  >
+                    <Upload className="h-3.5 w-3.5 text-[var(--cf-gold-text)]" />
+                    Import Saved Session JSON
+                  </button>
+                  <span className="text-[var(--cf-text-muted)]">
+                    Demo session uses illustrative preloaded data (no fabricated web citations).
+                  </span>
+                </div>
               </div>
             </div>
 
             {/* Right Architectural Summary Panel */}
-            <div className="lg:col-span-5 border border-[#2C2A27] bg-[#1B1B1B] p-8 flex flex-col justify-between space-y-6">
-              <div className="space-y-2 border-b border-[#2C2A27] pb-5">
-                <span className="text-xs uppercase tracking-[0.16em] text-[#C6A66B]">
-                  Non-Negotiable Epistemic Standard
+            <div className="lg:col-span-5 border border-[var(--cf-border)] bg-[var(--cf-surface)] p-7 sm:p-8 flex flex-col justify-between space-y-6">
+              <div className="space-y-2 border-b border-[var(--cf-border)] pb-5">
+                <span className="text-xs uppercase tracking-[0.16em] text-[var(--cf-gold-text)] font-medium">
+                  Our commitment to credible intelligence
                 </span>
-                <h2 className="font-serif text-2xl font-medium text-[#F3F0E9]">
-                  Zero Fabricated Evidence. Deterministic Math.
+                <h2 className="font-serif text-2xl font-medium text-[var(--cf-text)]">
+                  Evidence-based research. Transparent scoring.
                 </h2>
               </div>
 
               <dl className="space-y-4 text-sm">
-                <div className="flex items-baseline justify-between gap-4 border-b border-[#2C2A27]/70 pb-3">
-                  <dt className="text-[#A09D96]">Grounded Research</dt>
-                  <dd className="text-right font-medium text-[#F3F0E9]">
+                <div className="flex items-baseline justify-between gap-4 border-b border-[var(--cf-border)]/70 pb-3">
+                  <dt className="text-[var(--cf-text-secondary)]">Grounded Research</dt>
+                  <dd className="text-right font-medium text-[var(--cf-text)]">
                     Live Google Search Citations
                   </dd>
                 </div>
-                <div className="flex items-baseline justify-between gap-4 border-b border-[#2C2A27]/70 pb-3">
-                  <dt className="text-[#A09D96] whitespace-nowrap">Rubric Scale</dt>
-                  <dd className="text-right font-mono tabular-nums text-[#E4D4B5] whitespace-nowrap">
+                <div className="flex items-baseline justify-between gap-4 border-b border-[var(--cf-border)]/70 pb-3">
+                  <dt className="text-[var(--cf-text-secondary)] whitespace-nowrap">Rubric Scale</dt>
+                  <dd className="text-right font-mono tabular-nums text-[var(--cf-gold-soft-text)] whitespace-nowrap">
                     6 Criteria · 18 Subcriteria
                   </dd>
                 </div>
-                <div className="flex items-baseline justify-between gap-4 border-b border-[#2C2A27]/70 pb-3">
-                  <dt className="text-[#A09D96]">Missing Evidence Rule</dt>
-                  <dd className="text-right font-medium text-[#F3F0E9]">
+                <div className="flex items-baseline justify-between gap-4 border-b border-[var(--cf-border)]/70 pb-3">
+                  <dt className="text-[var(--cf-text-secondary)]">Missing Evidence Rule</dt>
+                  <dd className="text-right font-medium text-[var(--cf-text)]">
                     Never Converted to Zero
                   </dd>
                 </div>
                 <div className="flex items-baseline justify-between gap-4">
-                  <dt className="text-[#A09D96]">Critical Challenge</dt>
-                  <dd className="text-right font-medium text-[#F3F0E9]">
+                  <dt className="text-[var(--cf-text-secondary)]">Critical Challenge</dt>
+                  <dd className="text-right font-medium text-[var(--cf-text)]">
                     Separate Devil’s Advocate Pass
                   </dd>
                 </div>
               </dl>
 
-              <p className="text-xs leading-relaxed text-[#A09D96]">
+              <p className="text-xs leading-relaxed text-[var(--cf-text-muted)]">
                 All generated partnerships are explicitly labeled as hypothetical
                 strategic concepts requiring real-world commercial and consumer
                 validation.
@@ -173,12 +237,12 @@ export function LandingView({
         </section>
 
         {/* Methodology Section */}
-        <section id="methodology" className="mx-auto max-w-6xl px-6 py-16 border-b border-[#2C2A27]">
+        <section id="methodology" className="mx-auto max-w-6xl px-6 py-16 border-b border-[var(--cf-border)]">
           <div className="mb-10 max-w-2xl space-y-2">
-            <span className="text-xs uppercase tracking-[0.18em] text-[#C6A66B]">
+            <span className="text-xs uppercase tracking-[0.18em] text-[var(--cf-gold-text)] font-medium">
               Structured Creativity Engine
             </span>
-            <h2 className="font-serif text-3xl font-medium text-[#F3F0E9]">
+            <h2 className="font-serif text-3xl font-medium text-[var(--cf-text)]">
               Four Complementary Ideation Methodologies
             </h2>
           </div>
@@ -188,7 +252,7 @@ export function LandingView({
               {
                 num: '01.',
                 title: 'Strategic Forced Association',
-                desc: 'Identifies unexpected brands across distant industries with complementary assets, cultural values, or rituals—forging non-obvious yet commercially defensible connections.',
+                desc: 'Identifies unexpected brands across distant industries with complementary assets, cultural values, or rituals, forging non-obvious yet commercially defensible connections.',
               },
               {
                 num: '02.',
@@ -208,39 +272,39 @@ export function LandingView({
             ].map((item) => (
               <div
                 key={item.num}
-                className="border border-[#2C2A27] bg-[#1B1B1B] p-7 space-y-3"
+                className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-7 space-y-3"
               >
                 <div className="flex items-baseline gap-3">
-                  <span className="font-mono text-sm text-[#C6A66B]">{item.num}</span>
-                  <h3 className="font-serif text-2xl font-medium text-[#F3F0E9]">
+                  <span className="font-mono text-sm text-[var(--cf-gold-text)]">{item.num}</span>
+                  <h3 className="font-serif text-2xl font-medium text-[var(--cf-text)]">
                     {item.title}
                   </h3>
                 </div>
-                <p className="text-sm leading-relaxed text-[#A09D96]">{item.desc}</p>
+                <p className="text-sm leading-relaxed text-[var(--cf-text-secondary)]">{item.desc}</p>
               </div>
             ))}
           </div>
         </section>
 
         {/* Evaluation Architecture */}
-        <section id="evaluation" className="mx-auto max-w-6xl px-6 py-16 border-b border-[#2C2A27]">
+        <section id="evaluation" className="mx-auto max-w-6xl px-6 py-16 border-b border-[var(--cf-border)]">
           <div className="grid gap-10 lg:grid-cols-12">
             <div className="lg:col-span-5 space-y-4">
-              <span className="text-xs uppercase tracking-[0.18em] text-[#C6A66B]">
+              <span className="text-xs uppercase tracking-[0.18em] text-[var(--cf-gold-text)] font-medium">
                 Evidence-Based Evaluation
               </span>
-              <h2 className="font-serif text-3xl font-medium text-[#F3F0E9]">
+              <h2 className="font-serif text-3xl font-medium text-[var(--cf-text)]">
                 Transparent Weighted Scoring & Confidence Separation
               </h2>
-              <p className="text-sm leading-relaxed text-[#A09D96]">
+              <p className="text-sm leading-relaxed text-[var(--cf-text-secondary)]">
                 The AI never invents arbitrary overall percentages. It assigns
-                anchor-calibrated ordinal ratings (0–4 or N/A) per subcriterion,
+                anchor-calibrated ordinal ratings (0 to 4 or N/A) per subcriterion,
                 classifies every claim as Source-supported, Inferred, Assumed, or
                 Unknown, and delegates all numerical aggregation to deterministic
                 application math.
               </p>
             </div>
-            <div className="lg:col-span-7 border border-[#2C2A27] bg-[#1B1B1B] divide-y divide-[#2C2A27]">
+            <div className="lg:col-span-7 border border-[var(--cf-border)] bg-[var(--cf-surface)] divide-y divide-[var(--cf-border)]">
               {[
                 { name: 'Brand Compatibility', weight: '25%', detail: 'Identity alignment · Capability complementarity · Audience fit' },
                 { name: 'Originality', weight: '20%', detail: 'Precedent differentiation · Combination novelty · Creative value' },
@@ -254,10 +318,10 @@ export function LandingView({
                   className="flex flex-wrap items-center justify-between gap-4 px-6 py-4"
                 >
                   <div>
-                    <div className="text-sm font-medium text-[#F3F0E9]">{row.name}</div>
-                    <div className="text-xs text-[#A09D96]">{row.detail}</div>
+                    <div className="text-sm font-medium text-[var(--cf-text)]">{row.name}</div>
+                    <div className="text-xs text-[var(--cf-text-secondary)]">{row.detail}</div>
                   </div>
-                  <div className="font-mono text-sm tabular-nums text-[#C6A66B]">
+                  <div className="font-mono text-sm tabular-nums text-[var(--cf-gold-text)] font-medium">
                     {row.weight}
                   </div>
                 </div>
@@ -269,52 +333,52 @@ export function LandingView({
         {/* Architecture Overview */}
         <section id="architecture" className="mx-auto max-w-6xl px-6 py-16">
           <div className="mb-10 space-y-2">
-            <span className="text-xs uppercase tracking-[0.18em] text-[#C6A66B]">
+            <span className="text-xs uppercase tracking-[0.18em] text-[var(--cf-gold-text)] font-medium">
               End-to-End Platform
             </span>
-            <h2 className="font-serif text-3xl font-medium text-[#F3F0E9]">
+            <h2 className="font-serif text-3xl font-medium text-[var(--cf-text)]">
               Seven Integrated Strategy & Research Modules
             </h2>
           </div>
 
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="border border-[#2C2A27] bg-[#1B1B1B] p-6 space-y-3">
-              <BookOpen className="h-5 w-5 text-[#C6A66B]" />
-              <h3 className="font-serif text-xl font-medium text-[#F3F0E9]">
+            <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-6 space-y-3">
+              <BookOpen className="h-5 w-5 text-[var(--cf-gold-text)]" />
+              <h3 className="font-serif text-xl font-medium text-[var(--cf-text)]">
                 Intelligence & Ideation
               </h3>
-              <p className="text-xs leading-relaxed text-[#A09D96]">
-                Progressive discovery, strategic contradiction detection, and
+              <p className="text-xs leading-relaxed text-[var(--cf-text-secondary)]">
+                Progressive discovery, Partner Replacement checks, and
                 Safe/Balanced/Bold portfolios plus human-authored ideas.
               </p>
             </div>
-            <div className="border border-[#2C2A27] bg-[#1B1B1B] p-6 space-y-3">
-              <ShieldAlert className="h-5 w-5 text-[#C6A66B]" />
-              <h3 className="font-serif text-xl font-medium text-[#F3F0E9]">
+            <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-6 space-y-3">
+              <ShieldAlert className="h-5 w-5 text-[var(--cf-gold-text)]" />
+              <h3 className="font-serif text-xl font-medium text-[var(--cf-text)]">
                 Evaluation & Devil’s Advocate
               </h3>
-              <p className="text-xs leading-relaxed text-[#A09D96]">
-                Radar diagnostics, custom criterion weights, side-by-side matrices,
+              <p className="text-xs leading-relaxed text-[var(--cf-text-secondary)]">
+                Conditional feasibility, validation plans, outcome funnel stages,
                 and adversarial critique of dilution and capability gaps.
               </p>
             </div>
-            <div className="border border-[#2C2A27] bg-[#1B1B1B] p-6 space-y-3">
-              <Layers className="h-5 w-5 text-[#C6A66B]" />
-              <h3 className="font-serif text-xl font-medium text-[#F3F0E9]">
+            <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-6 space-y-3">
+              <Layers className="h-5 w-5 text-[var(--cf-gold-text)]" />
+              <h3 className="font-serif text-xl font-medium text-[var(--cf-text)]">
                 Refinement & Concept Studio
               </h3>
-              <p className="text-xs leading-relaxed text-[#A09D96]">
-                Versioned before-and-after trade-off tracking, interactive Service
+              <p className="text-xs leading-relaxed text-[var(--cf-text-secondary)]">
+                Auto, Guided, and Manual refinement with scope locks, Service
                 Blueprints, and hypothetical GEO discovery plans.
               </p>
             </div>
-            <div className="border border-[#2C2A27] bg-[#1B1B1B] p-6 space-y-3">
-              <FlaskConical className="h-5 w-5 text-[#C6A66B]" />
-              <h3 className="font-serif text-xl font-medium text-[#F3F0E9]">
+            <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-6 space-y-3">
+              <FlaskConical className="h-5 w-5 text-[var(--cf-gold-text)]" />
+              <h3 className="font-serif text-xl font-medium text-[var(--cf-text)]">
                 Report & Experiment Lab
               </h3>
-              <p className="text-xs leading-relaxed text-[#A09D96]">
-                Print-ready strategic consulting reports and blind human–AI
+              <p className="text-xs leading-relaxed text-[var(--cf-text-secondary)]">
+                Executive strategy dossiers and blind academic human and AI
                 creativity benchmarking with CSV and JSON exports.
               </p>
             </div>
@@ -322,9 +386,9 @@ export function LandingView({
         </section>
       </main>
 
-      <footer className="border-t border-[#2C2A27] bg-[#101010]">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-6 text-xs text-[#A09D96]">
-          <span>CollabForgeAI · V1 Strategic Brand Collaboration Prototype</span>
+      <footer className="border-t border-[var(--cf-border)] bg-[var(--cf-bg)]">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-6 text-xs text-[var(--cf-text-muted)]">
+          <span>CollabForgeAI · {PLATFORM_LABEL} Strategic Brand Collaboration Platform</span>
           <span>Browser-local session storage · Powered by Gemini API</span>
         </div>
       </footer>
