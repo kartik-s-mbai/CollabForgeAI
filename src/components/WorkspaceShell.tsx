@@ -21,7 +21,6 @@ import {
   X,
 } from 'lucide-react';
 import type { ModuleId, SessionState } from '../core/types';
-import { PLATFORM_VERSION } from '../core/version';
 import { BrandLogo } from './BrandLogo';
 import { ThemeToggle } from './ThemeToggle';
 
@@ -312,9 +311,6 @@ export function WorkspaceShell({
                 CollabForgeAI
               </span>
             </button>
-            <span className="font-mono text-[10px] text-[var(--cf-text-muted)]">
-              v{PLATFORM_VERSION}
-            </span>
           </div>
 
           {/* Compact Progress Summary */}

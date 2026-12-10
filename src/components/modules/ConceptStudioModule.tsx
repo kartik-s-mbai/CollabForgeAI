@@ -20,10 +20,16 @@ import type {
   ConceptPrototype,
 } from '../../core/types';
 import {
+  condenseToBullet,
+  condenseToShortSummary,
+} from '../../core/presentation';
+import {
   apiGeneratePrototype,
   ApiClientError,
 } from '../../services/apiClient';
 import { AiLoadingPanel, ApiEstimateNotice, ErrorBanner } from '../ErrorBanner';
+import { ExpandableFindingList } from '../ExpandableFinding';
+import { BrandLogoPair } from '../PartnerBrandLogo';
 import {
   AutoGrowTextarea,
   BriefContextStrip,
@@ -191,7 +197,7 @@ export function ConceptStudioModule({
   const [editDraft, setEditDraft] = useState<ConceptPrototype | null>(null);
   const [expandedProtoSections, setExpandedProtoSections] = useState<
     Record<string, boolean>
-  >({ features: true });
+  >({});
 
   const activeConcepts = concepts.filter((c) => !c.rejected);
   const selectedConcept =
@@ -403,15 +409,21 @@ export function ConceptStudioModule({
 
       {!prototype && !editDraft && !loading && selectedConcept && (
         <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-10 text-center space-y-4">
-          <Layers className="h-7 w-7 text-[var(--cf-gold-text)] mx-auto" />
+          <div className="flex justify-center">
+            <BrandLogoPair
+              primaryBrand={brief.primaryBrand || 'Focal Brand'}
+              partnerBrand={selectedConcept.partnerBrand}
+              sources={selectedConcept.sources}
+              size="md"
+              showDisclaimerHint
+            />
+          </div>
           <h2 className="font-serif text-2xl font-medium text-[var(--cf-text)]">
-            {selectedConcept.conceptName} ({brief.primaryBrand} ×{' '}
-            {selectedConcept.partnerBrand})
+            {selectedConcept.conceptName}
           </h2>
           <p className="mx-auto max-w-xl text-sm text-[var(--cf-text-muted)]">
-            Generate a concrete operational prototype with a visual 5-stage
-            Customer Journey &amp; Service Blueprint using AI, or author the
-            prototype blueprint manually from scratch.
+            Generate an operational partial prototype with a 5-stage Service Blueprint,
+            or author one manually from scratch.
           </p>
           <div className="flex flex-wrap justify-center gap-3">
             <button
@@ -762,17 +774,22 @@ export function ConceptStudioModule({
         <div className="space-y-5">
           {/* Concept Hero & Target Persona */}
           <section className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--cf-text-muted)] border-b border-[var(--cf-border)] pb-3">
-              <span>
-                Hypothetical Partial Prototype · {brief.primaryBrand} ×{' '}
-                {selectedConcept.partnerBrand} · v{prototype.versionNumber}
-                {prototype.hasManualEdits && ' · Manually Edited'}
-              </span>
-              <span>Model: {prototype.modelUsed}</span>
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--cf-border)] pb-3">
+              <BrandLogoPair
+                primaryBrand={brief.primaryBrand || 'Focal Brand'}
+                partnerBrand={selectedConcept.partnerBrand}
+                sources={selectedConcept.sources}
+                size="md"
+                showDisclaimerHint
+              />
+              <div className="text-xs text-[var(--cf-text-muted)] font-mono">
+                Partial Prototype · v{prototype.versionNumber}
+                {prototype.hasManualEdits && ' · Manually Edited'} · {prototype.modelUsed}
+              </div>
             </div>
 
             <div className="grid gap-6 lg:grid-cols-12">
-              <div className="lg:col-span-7 space-y-3">
+              <div className="lg:col-span-7 space-y-2.5">
                 <h2 className="font-serif text-3xl font-medium text-[var(--cf-text)]">
                   {prototype.conceptName}
                 </h2>
@@ -780,7 +797,7 @@ export function ConceptStudioModule({
                   {prototype.valueProposition}
                 </p>
                 <p className="text-sm text-[var(--cf-text-secondary)] leading-relaxed">
-                  {prototype.offeringDescription}
+                  {condenseToShortSummary(prototype.offeringDescription, 2, 260)}
                 </p>
               </div>
 
@@ -1062,42 +1079,70 @@ export function ConceptStudioModule({
                 </div>
               </ExpandablePanel>
 
-              {/* Upfront Summary Cards for Partner Contributions, Major Risks & Validation Methods */}
+              {/* Upfront Summary Cards: Partner Roles, Individually Expandable Risks & Validation */}
               <div className="grid gap-4 md:grid-cols-3 text-xs">
-                <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5 space-y-2">
-                  <div className="text-[11px] uppercase tracking-wider text-[var(--cf-gold-text)] font-medium">
-                    Partner Contributions
-                  </div>
-                  <div className="space-y-1.5 text-[var(--cf-text-secondary)]">
-                    <p>
-                      <strong className="text-[var(--cf-text)]">{brief.primaryBrand}:</strong>{' '}
-                      {prototype.partnerRoles.primaryBrandContributions.join(' · ')}
-                    </p>
-                    <p>
-                      <strong className="text-[var(--cf-text)]">{selectedConcept.partnerBrand}:</strong>{' '}
-                      {prototype.partnerRoles.partnerBrandContributions.join(' · ')}
-                    </p>
-                  </div>
+                <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5">
+                  <ExpandableFindingList
+                    title="Partner Contributions"
+                    findings={[
+                      {
+                        id: 'proto-primary-role',
+                        categoryLabel: brief.primaryBrand || 'Focal Brand',
+                        severity: 'info',
+                        summary: condenseToBullet(
+                          prototype.partnerRoles.primaryBrandContributions[0] || '',
+                          18
+                        ),
+                        reasoning: prototype.partnerRoles.primaryBrandContributions.join(' · '),
+                        supportingEvidence:
+                          prototype.partnerRoles.primaryBrandBenefits.length > 0
+                            ? `Receives: ${prototype.partnerRoles.primaryBrandBenefits.join('; ')}`
+                            : undefined,
+                      },
+                      {
+                        id: 'proto-partner-role',
+                        categoryLabel: selectedConcept.partnerBrand,
+                        severity: 'info',
+                        summary: condenseToBullet(
+                          prototype.partnerRoles.partnerBrandContributions[0] || '',
+                          18
+                        ),
+                        reasoning: prototype.partnerRoles.partnerBrandContributions.join(' · '),
+                        supportingEvidence:
+                          prototype.partnerRoles.partnerBrandBenefits.length > 0
+                            ? `Receives: ${prototype.partnerRoles.partnerBrandBenefits.join('; ')}`
+                            : undefined,
+                      },
+                    ]}
+                  />
                 </div>
-                <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5 space-y-2">
-                  <div className="text-[11px] uppercase tracking-wider text-[var(--cf-danger-text)] font-medium">
-                    Major Risks &amp; Assumptions
-                  </div>
-                  <ul className="space-y-1 text-[var(--cf-text-muted)]">
-                    {prototype.risksAndAssumptions.slice(0, 3).map((r, i) => (
-                      <li key={i}>· {r}</li>
-                    ))}
-                  </ul>
+                <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5">
+                  <ExpandableFindingList
+                    title="Major Risks & Assumptions"
+                    tone="risk"
+                    findings={prototype.risksAndAssumptions.slice(0, 3).map((r, i) => ({
+                      id: `proto-risk-${i}`,
+                      severity: 'warning',
+                      summary: condenseToBullet(r, 18),
+                      reasoning: r,
+                    }))}
+                    emptyText="No major risks noted."
+                  />
                 </div>
-                <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5 space-y-2">
-                  <div className="text-[11px] uppercase tracking-wider text-[var(--cf-gold-text)] font-medium">
-                    Validation Methods
-                  </div>
-                  <ul className="space-y-1 text-[var(--cf-text-secondary)]">
-                    {prototype.recommendedValidationMethods.slice(0, 3).map((m, i) => (
-                      <li key={i}>· {m}</li>
-                    ))}
-                  </ul>
+                <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5">
+                  <ExpandableFindingList
+                    title="Validation Methods"
+                    tone="positive"
+                    findings={prototype.recommendedValidationMethods
+                      .slice(0, 3)
+                      .map((m, i) => ({
+                        id: `proto-val-${i}`,
+                        severity: 'positive',
+                        summary: condenseToBullet(m, 18),
+                        reasoning: m,
+                      }))}
+                    emptyText="No validation methods listed."
+                  />
                 </div>
               </div>
             </div>

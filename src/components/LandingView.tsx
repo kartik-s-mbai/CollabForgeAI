@@ -8,7 +8,6 @@ import {
   ShieldAlert,
   Upload,
 } from 'lucide-react';
-import { PLATFORM_LABEL } from '../core/version';
 import { BrandLogo } from './BrandLogo';
 import { ThemeToggle } from './ThemeToggle';
 
@@ -119,7 +118,7 @@ export function LandingView({
             <div className="lg:col-span-7 flex flex-col justify-between space-y-7">
               <div className="space-y-5">
                 <p className="text-xs uppercase tracking-[0.2em] text-[var(--cf-gold-text)] font-medium">
-                  {PLATFORM_LABEL} · Strategic Brand Collaboration Intelligence
+                  Strategic Brand Collaboration Intelligence
                 </p>
                 <h1
                   style={{ textWrap: 'balance' }}
@@ -388,7 +387,7 @@ export function LandingView({
 
       <footer className="border-t border-[var(--cf-border)] bg-[var(--cf-bg)]">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-6 text-xs text-[var(--cf-text-muted)]">
-          <span>CollabForgeAI · {PLATFORM_LABEL} Strategic Brand Collaboration Platform</span>
+          <span>CollabForgeAI · Strategic Brand Collaboration Platform</span>
           <span>Browser-local session storage · Powered by Gemini API</span>
         </div>
       </footer>

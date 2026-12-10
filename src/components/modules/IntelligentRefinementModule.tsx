@@ -35,8 +35,14 @@ import type {
   RefinementScope,
   RiskTier,
 } from '../../core/types';
+import {
+  condenseToBullet,
+  condenseToShortSummary,
+} from '../../core/presentation';
 import { apiRefineConcept, ApiClientError } from '../../services/apiClient';
 import { AiLoadingPanel, ApiEstimateNotice, ErrorBanner } from '../ErrorBanner';
+import { ExpandableFindingList } from '../ExpandableFinding';
+import { BrandLogoPair } from '../PartnerBrandLogo';
 import {
   AutoGrowTextarea,
   BriefContextStrip,
@@ -619,23 +625,28 @@ export function IntelligentRefinementModule({
       {/* Refinement Input Workspace */}
       {selectedConcept && !loading && (
         <section className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--cf-border)] pb-3.5">
-            <div>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--cf-gold-text)]">
-                <span>
-                  Current Version v{selectedConcept.versionNumber} ·{' '}
-                  {selectedConcept.partnerBrand} ·{' '}
+          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--cf-border)] pb-3.5">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-3">
+                <BrandLogoPair
+                  primaryBrand={brief.primaryBrand || 'Focal Brand'}
+                  partnerBrand={selectedConcept.partnerBrand}
+                  sources={selectedConcept.sources}
+                  size="sm"
+                />
+                <span className="text-xs text-[var(--cf-text-muted)]">
+                  v{selectedConcept.versionNumber} ·{' '}
                   {IDEATION_MODE_METADATA[inferConceptIdeationMode(selectedConcept)].shortLabel}{' '}
                   · H:{countContributionsByActor(selectedConcept).human} / AI:
                   {countContributionsByActor(selectedConcept).ai}
                 </span>
                 {selectedConcept.branchedFromConceptId && (
-                  <span className="border border-[var(--cf-gold)]/50 bg-[var(--cf-gold)]/10 px-2 py-0.5 text-[10px] font-medium">
+                  <span className="border border-[var(--cf-gold)]/50 bg-[var(--cf-gold)]/10 px-2 py-0.5 text-[10px] font-medium text-[var(--cf-gold-text)]">
                     Linked Pivot Branch
                   </span>
                 )}
               </div>
-              <h2 className="font-serif text-2xl font-medium text-[var(--cf-text)] mt-0.5">
+              <h2 className="font-serif text-2xl font-medium text-[var(--cf-text)]">
                 {selectedConcept.conceptName}
               </h2>
             </div>
@@ -934,52 +945,83 @@ export function IntelligentRefinementModule({
                       </div>
                     )}
 
-                    {/* Before vs After Concept Text */}
+                    {/* Before vs After Concept Comparison with Partner Logos */}
                     <div className="grid gap-4 md:grid-cols-2 text-xs">
-                      <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-4 space-y-1.5">
-                        <div className="text-[11px] uppercase tracking-wider text-[var(--cf-text-muted)]">
-                          Before · v{selectedConcept.versionNumber} ({selectedConcept.partnerBrand})
+                      <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-4 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--cf-border)] pb-2">
+                          <span className="text-[11px] uppercase tracking-wider text-[var(--cf-text-muted)]">
+                            Original · v{selectedConcept.versionNumber}
+                          </span>
+                          <BrandLogoPair
+                            primaryBrand={brief.primaryBrand || 'Focal Brand'}
+                            partnerBrand={selectedConcept.partnerBrand}
+                            sources={selectedConcept.sources}
+                            size="xs"
+                          />
                         </div>
                         <p className="text-[var(--cf-text-muted)] leading-relaxed">
-                          {selectedConcept.description}
+                          {condenseToShortSummary(selectedConcept.description, 2, 240)}
                         </p>
                       </div>
-                      <div className="border border-[var(--cf-gold)]/70 bg-[var(--cf-surface)] p-4 space-y-1.5">
-                        <div className="text-[11px] uppercase tracking-wider text-[var(--cf-gold-text)]">
-                          Proposed · ({stagedAiRevision.refinedConcept.partnerBrand})
+                      <div className="border border-[var(--cf-gold)]/70 bg-[var(--cf-surface)] p-4 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--cf-border)] pb-2">
+                          <span className="text-[11px] uppercase tracking-wider text-[var(--cf-gold-text)]">
+                            Proposed · v{stagedAiRevision.refinedConcept.versionNumber}
+                          </span>
+                          <BrandLogoPair
+                            primaryBrand={brief.primaryBrand || 'Focal Brand'}
+                            partnerBrand={stagedAiRevision.refinedConcept.partnerBrand}
+                            sources={stagedAiRevision.refinedConcept.sources}
+                            size="xs"
+                          />
                         </div>
                         <p className="text-[var(--cf-text)] leading-relaxed">
-                          {stagedAiRevision.refinedConcept.description}
+                          {condenseToShortSummary(
+                            stagedAiRevision.refinedConcept.description,
+                            2,
+                            240
+                          )}
                         </p>
                       </div>
                     </div>
 
                     <div className="grid gap-4 md:grid-cols-2 text-xs">
-                      <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-4 space-y-1.5">
-                        <div className="text-[var(--cf-gold-text)] font-medium">
-                          What Changed &amp; Why
-                        </div>
-                        <p className="text-[var(--cf-text)]">
-                          {stagedAiRevision.changeSummary}
-                        </p>
-                        <p className="text-[var(--cf-text-muted)]">
-                          {stagedAiRevision.whyChanged}
-                        </p>
-                        {stagedAiRevision.evidenceVsConceptChanges && (
-                          <p className="text-[var(--cf-text-muted)] border-t border-[var(--cf-border)] pt-1.5">
-                            {stagedAiRevision.evidenceVsConceptChanges}
-                          </p>
-                        )}
+                      <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-4">
+                        <ExpandableFindingList
+                          title="Change Summary & Expected Benefits"
+                          tone="positive"
+                          findings={[
+                            {
+                              id: 'staged-change',
+                              categoryLabel: 'Summary of Change',
+                              severity: 'positive',
+                              summary: condenseToBullet(stagedAiRevision.changeSummary, 20),
+                              reasoning: stagedAiRevision.changeSummary,
+                            },
+                            {
+                              id: 'staged-why',
+                              categoryLabel: 'Expected Benefit',
+                              severity: 'info',
+                              summary: condenseToBullet(stagedAiRevision.whyChanged, 20),
+                              reasoning: stagedAiRevision.whyChanged,
+                              supportingEvidence: stagedAiRevision.evidenceVsConceptChanges || undefined,
+                            },
+                          ]}
+                        />
                       </div>
-                      <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-4 space-y-1.5">
-                        <div className="text-[var(--cf-text)] font-medium">
-                          Surfaced Strategic Trade-Offs
-                        </div>
-                        <ul className="space-y-1 text-[var(--cf-text-muted)]">
-                          {stagedAiRevision.strategicTradeOffs.map((t, i) => (
-                            <li key={i}>· {t}</li>
-                          ))}
-                        </ul>
+                      <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-4">
+                        <ExpandableFindingList
+                          title="New Risks & Strategic Trade-Offs"
+                          tone="risk"
+                          findings={stagedAiRevision.strategicTradeOffs.map((t, i) => ({
+                            id: `staged-tradeoff-${i}`,
+                            categoryLabel: 'Trade-Off',
+                            severity: 'warning',
+                            summary: condenseToBullet(t, 20),
+                            reasoning: t,
+                          }))}
+                          emptyText="No explicit trade-offs noted."
+                        />
                       </div>
                     </div>
 

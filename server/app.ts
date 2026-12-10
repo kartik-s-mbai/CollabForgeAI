@@ -7,6 +7,7 @@ import {
   verifyTeamPasscode,
 } from './auth.ts';
 import { ApiWorkflowError } from './geminiClient.ts';
+import { resolveBrandLogoServer } from './brandLogo.ts';
 import { PROMPT_VERSIONS } from './prompts.ts';
 import { CRITERION_IDS } from '../src/core/scoring.ts';
 import {
@@ -57,6 +58,15 @@ export function createApiApp(): express.Express {
     res.json({
       protected: isTeamProtectionEnabled(),
     });
+  });
+
+  app.get('/api/brand-logo', async (req, res) => {
+    const name = typeof req.query.name === 'string' ? req.query.name.slice(0, 120) : '';
+    const domain =
+      typeof req.query.domain === 'string' ? req.query.domain.slice(0, 120) : undefined;
+    const resolution = await resolveBrandLogoServer(name, domain);
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.json(resolution);
   });
 
   app.post('/api/auth/verify', (req, res) => {

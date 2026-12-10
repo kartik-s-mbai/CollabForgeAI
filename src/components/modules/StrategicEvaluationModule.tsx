@@ -56,7 +56,14 @@ import {
   ApiClientError,
 } from '../../services/apiClient';
 import { useTheme } from '../../contexts/ThemeContext';
+import {
+  buildDevilsAdvocateFindings,
+  buildEvaluationOverviewFindings,
+  condenseToBullet,
+} from '../../core/presentation';
 import { AiLoadingPanel, ApiEstimateNotice, ErrorBanner } from '../ErrorBanner';
+import { ExpandableFindingList } from '../ExpandableFinding';
+import { BrandLogoPair } from '../PartnerBrandLogo';
 import { InlineSourceLinks, SourceCardList } from '../SourcePresentation';
 import { UserEvidenceManager } from '../UserEvidenceManager';
 import {
@@ -174,12 +181,6 @@ export function StrategicEvaluationModule({
   const [expandedCriteria, setExpandedCriteria] = useState<Record<string, boolean>>({});
   const [expandedSubDetails, setExpandedSubDetails] = useState<Record<string, boolean>>({});
   const [showConfidenceDetail, setShowConfidenceDetail] = useState(false);
-  const [expandedTakeaways, setExpandedTakeaways] = useState<{
-    strengths: boolean;
-    weaknesses: boolean;
-    actions: boolean;
-  }>({ strengths: false, weaknesses: false, actions: false });
-  const [expandAllAdvocate, setExpandAllAdvocate] = useState(false);
 
   // Per-criterion inline evidence drafts inside "What's needed to complete this assessment?"
   const [criterionEvidenceDrafts, setCriterionEvidenceDrafts] = useState<
@@ -207,6 +208,16 @@ export function StrategicEvaluationModule({
       return null;
     }
   }, [currentEval, weights]);
+
+  const overviewFindings = useMemo(() => {
+    if (!currentEval) return { strengths: [], risks: [], actions: [] };
+    return buildEvaluationOverviewFindings(currentEval);
+  }, [currentEval]);
+
+  const devilsAdvocateFindings = useMemo(() => {
+    if (!currentEval?.devilsAdvocate) return [];
+    return buildDevilsAdvocateFindings(currentEval.devilsAdvocate);
+  }, [currentEval]);
 
   const evaluatedComparisons = useMemo(() => {
     return activeConcepts
@@ -580,8 +591,16 @@ export function StrategicEvaluationModule({
       {/* Pre-Evaluation Empty State */}
       {!currentEval && loadingMode !== 'evaluate' && selectedConcept && (
         <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-10 text-center space-y-4">
-          <div className="text-xs text-[var(--cf-gold-text)]">
-            {brief.primaryBrand || 'Focal Brand'} × {selectedConcept.partnerBrand} ·{' '}
+          <div className="flex justify-center">
+            <BrandLogoPair
+              primaryBrand={brief.primaryBrand || 'Focal Brand'}
+              partnerBrand={selectedConcept.partnerBrand}
+              sources={selectedConcept.sources}
+              size="md"
+              showDisclaimerHint
+            />
+          </div>
+          <div className="text-xs text-[var(--cf-text-muted)]">
             {selectedConcept.riskTier} Tier ·{' '}
             {IDEATION_MODE_METADATA[inferConceptIdeationMode(selectedConcept)].shortLabel}
           </div>
@@ -658,13 +677,17 @@ export function StrategicEvaluationModule({
             {/* Left: Provisional / Overall Index + Transparent Metrics */}
             <div className="lg:col-span-5 border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5 flex flex-col justify-between space-y-4">
               <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--cf-text-muted)] border-b border-[var(--cf-border)] pb-3">
-                  <div>
-                    {brief.primaryBrand || 'Focal Brand'} × {selectedConcept.partnerBrand}{' '}
-                    · v{selectedConcept.versionNumber}
-                  </div>
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--cf-border)] pb-3">
+                  <BrandLogoPair
+                    primaryBrand={brief.primaryBrand || 'Focal Brand'}
+                    partnerBrand={selectedConcept.partnerBrand}
+                    sources={[...(selectedConcept.sources || []), ...(currentEval.sources || [])]}
+                    size="sm"
+                    showDisclaimerHint
+                  />
                   <div className="inline-flex items-center gap-1.5 font-mono text-[11px] text-[var(--cf-gold-soft-text)]">
                     <span>
+                      v{selectedConcept.versionNumber} ·{' '}
                       {IDEATION_MODE_METADATA[inferConceptIdeationMode(selectedConcept)].shortLabel}{' '}
                       · H:{countContributionsByActor(selectedConcept).human} / AI:
                       {countContributionsByActor(selectedConcept).ai}
@@ -1078,79 +1101,38 @@ export function StrategicEvaluationModule({
             </div>
           </section>
 
-          {/* Summary-First 3-Column Takeaways (Max 3 points upfront + Expand toggle) */}
+          {/* Summary-First 3-Column Individually Expandable Findings */}
           {hasCriterionRatings && (
-            <div className="grid gap-5 md:grid-cols-3 border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5">
-              {[
-                {
-                  key: 'strengths' as const,
-                  title: 'Key Strategic Strengths',
-                  titleColor: 'text-[var(--cf-gold-text)]',
-                  textColor: 'text-[var(--cf-text)]',
-                  items: currentEval.strategicStrengths,
-                },
-                {
-                  key: 'weaknesses' as const,
-                  title: 'Major Risks & Weaknesses',
-                  titleColor: 'text-[var(--cf-danger-text)]',
-                  textColor: 'text-[var(--cf-text-muted)]',
-                  items: currentEval.strategicWeaknesses,
-                },
-                {
-                  key: 'actions' as const,
-                  title: 'Recommended Next Actions',
-                  titleColor: 'text-[var(--cf-gold-text)]',
-                  textColor: 'text-[var(--cf-text-secondary)]',
-                  items: currentEval.recommendedValidationSteps,
-                },
-              ].map((col) => {
-                const isOpen = expandedTakeaways[col.key];
-                const visible = isOpen ? col.items : col.items.slice(0, 3);
-                const hiddenCount = Math.max(0, col.items.length - 3);
-                return (
-                  <div key={col.key} className="space-y-2">
-                    <h3 className={`text-xs uppercase tracking-wider ${col.titleColor}`}>
-                      {col.title}
-                    </h3>
-                    {col.items.length === 0 ? (
-                      <p className="text-xs text-[var(--cf-text-muted)]">None noted.</p>
-                    ) : (
-                      <>
-                        <ul className={`space-y-1.5 text-xs leading-relaxed ${col.textColor}`}>
-                          {visible.map((item, i) => (
-                            <li key={i}>· {item}</li>
-                          ))}
-                        </ul>
-                        {hiddenCount > 0 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExpandedTakeaways((prev) => ({
-                                ...prev,
-                                [col.key]: !prev[col.key],
-                              }))
-                            }
-                            className="text-[11px] text-[var(--cf-gold-text)] hover:underline underline-offset-4"
-                          >
-                            {isOpen
-                              ? 'Show fewer'
-                              : `Show ${hiddenCount} more`}
-                          </button>
-                        )}
-                      </>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+            <section
+              aria-label="Key Evaluation Findings"
+              className="grid gap-6 md:grid-cols-3 border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5"
+            >
+              <ExpandableFindingList
+                title="Key Strategic Strengths"
+                findings={overviewFindings.strengths}
+                tone="positive"
+                emptyText="No strengths noted."
+              />
+              <ExpandableFindingList
+                title="Major Risks & Weaknesses"
+                findings={overviewFindings.risks}
+                tone="risk"
+                emptyText="No major risks noted."
+              />
+              <ExpandableFindingList
+                title="Recommended Next Actions"
+                findings={overviewFindings.actions}
+                tone="neutral"
+                emptyText="No next actions noted."
+              />
+            </section>
           )}
 
           {/* V2 Structured Section 1: Conditional Feasibility & Commercial Realism */}
           {currentEval.conditionalFeasibility && (
             <ExpandablePanel
               title="Conditional Feasibility & Commercial Realism"
-              subtitle="Separates verified partner capabilities from proposed partnership assumptions, budget fit, and operational uncertainties."
-              defaultOpen
+              subtitle="Budget fit, verified vs. proposed capabilities, cost drivers, and execution assumptions."
               rightSummary={
                 <span className="font-mono text-[11px] text-[var(--cf-gold-text)]">
                   {currentEval.conditionalFeasibility.majorCostCategories.length} cost drivers
@@ -1225,8 +1207,7 @@ export function StrategicEvaluationModule({
           {currentEval.strategicValidationPlan && (
             <ExpandablePanel
               title="Strategic Validation Plan & Assumption Tests"
-              subtitle="Material assumptions paired with concrete low-cost validation tests and non-standard score calibration context."
-              defaultOpen
+              subtitle="Material assumptions paired with concrete low-cost validation tests."
               rightSummary={
                 <span className="font-mono text-[11px] text-[var(--cf-gold-text)]">
                   {currentEval.strategicValidationPlan.lowCostValidationTests.length} tests
@@ -1297,8 +1278,7 @@ export function StrategicEvaluationModule({
           {currentEval.businessOutcomeFramework && (
             <ExpandablePanel
               title="Business Outcome Funnel Matrix (7 Stages)"
-              subtitle="Separates awareness, participation, product trial, engagement, store visits, purchase conversion, and repeat purchase indicators."
-              defaultOpen
+              subtitle="Leading awareness and trial signals separated from lagging conversion and repeat indicators."
               rightSummary={
                 <span className="font-mono text-[11px] text-[var(--cf-gold-text)]">
                   7 funnel stages
@@ -2095,42 +2075,38 @@ export function StrategicEvaluationModule({
           {activeTab === 'advocate' && (
             <section className="border border-[var(--cf-danger-border)] bg-[var(--cf-surface)] p-6 sm:p-8 space-y-6">
               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--cf-border)] pb-4">
-                <div className="space-y-1">
-                  <span className="text-xs uppercase tracking-[0.18em] text-[var(--cf-danger-text)]">
-                    Separate Adversarial Challenge Pass
-                  </span>
-                  <h2 className="font-serif text-3xl font-medium text-[var(--cf-text)]">
-                    Strategic Devil’s Advocate Critique
-                  </h2>
+                <div className="space-y-2">
+                  <BrandLogoPair
+                    primaryBrand={brief.primaryBrand || 'Focal Brand'}
+                    partnerBrand={selectedConcept.partnerBrand}
+                    sources={currentEval.devilsAdvocate?.sources || selectedConcept.sources}
+                    size="sm"
+                  />
+                  <div>
+                    <span className="text-[11px] uppercase tracking-[0.16em] text-[var(--cf-danger-text)]">
+                      Adversarial Risk Critique
+                    </span>
+                    <h2 className="font-serif text-2xl sm:text-3xl font-medium text-[var(--cf-text)]">
+                      Strategic Devil’s Advocate Critique
+                    </h2>
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  {currentEval.devilsAdvocate && (
-                    <button
-                      type="button"
-                      onClick={() => setExpandAllAdvocate((v) => !v)}
-                      className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-xs text-[var(--cf-gold-soft-text)] hover:border-[var(--cf-gold)]"
-                    >
-                      {expandAllAdvocate ? 'Collapse Long Lists' : 'Expand All Risks'}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={handleRunDevilsAdvocate}
-                    disabled={loadingMode !== null}
-                    className="border border-[var(--cf-danger-border)] bg-[var(--cf-danger-bg)] px-4 py-2 text-xs font-medium text-[var(--cf-danger-text)] hover:bg-[var(--cf-danger-hover)]"
-                  >
-                    {currentEval.devilsAdvocate
-                      ? 'Re-Run Adversarial Critique'
-                      : 'Run Devil’s Advocate Pass'}
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={handleRunDevilsAdvocate}
+                  disabled={loadingMode !== null}
+                  className="border border-[var(--cf-danger-border)] bg-[var(--cf-danger-bg)] px-4 py-2 text-xs font-medium text-[var(--cf-danger-text)] hover:bg-[var(--cf-danger-hover)]"
+                >
+                  {currentEval.devilsAdvocate
+                    ? 'Re-Run Adversarial Critique'
+                    : 'Run Devil’s Advocate Pass'}
+                </button>
               </div>
 
               {!currentEval.devilsAdvocate ? (
                 <p className="text-sm text-[var(--cf-text-muted)]">
-                  Run a distinct adversarial pass to actively challenge brand
-                  dilution, capability gaps (with licensing/outsourcing pathways),
-                  commercial weaknesses, and unsupported GEO claims.
+                  Run a distinct adversarial pass to probe brand dilution, capability gaps,
+                  consumer rejection triggers, and unsupported GEO claims.
                 </p>
               ) : (
                 <div className="space-y-6">
@@ -2138,115 +2114,51 @@ export function StrategicEvaluationModule({
                     {currentEval.devilsAdvocate.disclaimer}
                   </p>
 
-                  <div className="grid gap-6 md:grid-cols-2">
-                    <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-5 space-y-2">
-                      <h3 className="text-xs uppercase tracking-wider text-[var(--cf-gold-text)]">
-                        Strongest Arguments FOR Proceeding
-                      </h3>
-                      <ul className="space-y-1.5 text-xs leading-relaxed text-[var(--cf-text)]">
-                        {(expandAllAdvocate
-                          ? currentEval.devilsAdvocate.strongestArgumentsFor
-                          : currentEval.devilsAdvocate.strongestArgumentsFor.slice(0, 3)
-                        ).map((arg, i) => (
-                          <li key={i}>· {arg}</li>
-                        ))}
-                      </ul>
-                    </div>
-
-                    <div className="border border-[var(--cf-danger-border)] bg-[var(--cf-danger-bg)] p-5 space-y-2">
-                      <h3 className="text-xs uppercase tracking-wider text-[var(--cf-danger-text)]">
-                        Strongest Arguments AGAINST Proceeding
-                      </h3>
-                      <ul className="space-y-1.5 text-xs leading-relaxed text-[var(--cf-text)]">
-                        {(expandAllAdvocate
-                          ? currentEval.devilsAdvocate.strongestArgumentsAgainst
-                          : currentEval.devilsAdvocate.strongestArgumentsAgainst.slice(
-                              0,
-                              3
-                            )
-                        ).map((arg, i) => (
-                          <li key={i}>· {arg}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  </div>
-
-                  <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 text-xs">
-                    {[
-                      {
-                        title: 'Brand Dilution Risks',
-                        items: currentEval.devilsAdvocate.brandDilutionRisks,
-                      },
-                      {
-                        title: 'Consumer Rejection Risks',
-                        items: currentEval.devilsAdvocate.consumerRejectionRisks,
-                      },
-                      {
-                        title: 'Strategic Contradictions',
-                        items: currentEval.devilsAdvocate.strategicContradictions,
-                      },
-                      {
-                        title: 'Implementation & Reputational Barriers',
-                        items: [
-                          ...currentEval.devilsAdvocate.implementationBarriers,
-                          ...currentEval.devilsAdvocate.reputationalRisks,
-                        ],
-                      },
-                      {
-                        title: 'Commercial Weaknesses',
-                        items: currentEval.devilsAdvocate.commercialWeaknesses,
-                      },
-                      {
-                        title: 'Unsupported GEO Assumptions',
-                        items: currentEval.devilsAdvocate.unsupportedGeoAssumptions,
-                      },
-                    ].map((block) => (
-                      <ExpandablePanel
-                        key={block.title}
-                        title={block.title}
-                        open={expandAllAdvocate ? true : undefined}
-                        rightSummary={
-                          <span className="font-mono text-[11px] text-[var(--cf-text-muted)]">
-                            {block.items.length}
-                          </span>
-                        }
-                      >
-                        <ul className="space-y-1.5 text-xs text-[var(--cf-text-muted)] leading-relaxed">
-                          {block.items.length === 0 ? (
-                            <li>None noted.</li>
-                          ) : (
-                            block.items.map((item, idx) => <li key={idx}>· {item}</li>)
-                          )}
-                        </ul>
-                      </ExpandablePanel>
-                    ))}
-                  </div>
-
-                  {currentEval.devilsAdvocate.capabilityGapsAndMitigationPaths
-                    .length > 0 && (
-                    <div className="border-t border-[var(--cf-border)] pt-5 space-y-3">
-                      <h3 className="text-xs uppercase tracking-wider text-[var(--cf-gold-text)]">
-                        Capability Gaps & Realistic Mitigation Pathways
-                      </h3>
-                      <div className="grid gap-3 md:grid-cols-2">
-                        {currentEval.devilsAdvocate.capabilityGapsAndMitigationPaths.map(
-                          (g, i) => (
-                            <div
-                              key={i}
-                              className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 text-xs space-y-1"
-                            >
-                              <div className="font-medium text-[var(--cf-text)]">
-                                Gap: {g.gap}
-                              </div>
-                              <div className="text-[var(--cf-text-muted)]">
-                                Mitigation: {g.mitigationOptions}
-                              </div>
-                            </div>
-                          )
+                  {/* Concise Arguments FOR vs AGAINST */}
+                  <div className="grid gap-5 md:grid-cols-2">
+                    <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4">
+                      <ExpandableFindingList
+                        title="Strongest Arguments FOR Proceeding"
+                        tone="positive"
+                        findings={currentEval.devilsAdvocate.strongestArgumentsFor.map(
+                          (arg, i) => ({
+                            id: `da-for-${i}`,
+                            severity: 'positive',
+                            summary: condenseToBullet(arg, 20),
+                            reasoning: arg,
+                          })
                         )}
-                      </div>
+                        emptyText="None noted."
+                      />
                     </div>
-                  )}
+
+                    <div className="border border-[var(--cf-danger-border)] bg-[var(--cf-danger-bg)] p-4">
+                      <ExpandableFindingList
+                        title="Strongest Arguments AGAINST Proceeding"
+                        tone="risk"
+                        findings={currentEval.devilsAdvocate.strongestArgumentsAgainst.map(
+                          (arg, i) => ({
+                            id: `da-against-${i}`,
+                            severity: 'risk',
+                            summary: condenseToBullet(arg, 20),
+                            reasoning: arg,
+                          })
+                        )}
+                        emptyText="None noted."
+                      />
+                    </div>
+                  </div>
+
+                  {/* Individually Expandable Adversarial Risk Findings */}
+                  <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-5">
+                    <ExpandableFindingList
+                      title={`Risk Findings & Capability Gaps (${devilsAdvocateFindings.length})`}
+                      subtitle="Click any risk bullet to inspect full rationale, mitigation options, and linked citations."
+                      findings={devilsAdvocateFindings}
+                      tone="risk"
+                      emptyText="No adversarial risks listed."
+                    />
+                  </div>
 
                   {currentEval.devilsAdvocate.researchDisclosure && (
                     <div className="border border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] px-4 py-2.5 text-xs text-[var(--cf-warn-text)]">
@@ -2254,11 +2166,10 @@ export function StrategicEvaluationModule({
                     </div>
                   )}
 
-                  <div className="border-t border-[var(--cf-border)] pt-5 space-y-2.5">
-                    <h3 className="text-xs uppercase tracking-wider text-[var(--cf-gold-text)]">
-                      Adversarial Web Grounding Sources (
-                      {currentEval.devilsAdvocate.sources.length})
-                    </h3>
+                  <ExpandablePanel
+                    title={`Adversarial Web Grounding Sources (${currentEval.devilsAdvocate.sources.length})`}
+                    subtitle="External citations surfaced specifically during the adversarial challenge pass."
+                  >
                     {currentEval.devilsAdvocate.sources.length === 0 ? (
                       <p className="text-xs text-[var(--cf-text-muted)]">
                         No external web URLs retrieved for this adversarial challenge pass.
@@ -2269,7 +2180,7 @@ export function StrategicEvaluationModule({
                         compact
                       />
                     )}
-                  </div>
+                  </ExpandablePanel>
                 </div>
               )}
             </section>
@@ -2391,13 +2302,24 @@ export function StrategicEvaluationModule({
                       onClick={() => onSelectActiveConcept(concept.id)}
                     >
                       <td className="py-3 pr-4">
-                        <div className="font-medium text-[var(--cf-text)]">
-                          {concept.conceptName}
-                        </div>
-                        <div className="text-[var(--cf-text-muted)]">
-                          {concept.partnerBrand} · {summary.ratedSubcriteriaCount}/18
-                          assessed
-                          {evaluation.needsReassessment && ' · Reassessment Needed'}
+                        <div className="flex items-center gap-2.5">
+                          <BrandLogoPair
+                            primaryBrand={brief.primaryBrand || 'Focal Brand'}
+                            partnerBrand={concept.partnerBrand}
+                            sources={concept.sources}
+                            size="xs"
+                            showNames={false}
+                          />
+                          <div>
+                            <div className="font-medium text-[var(--cf-text)]">
+                              {concept.conceptName}
+                            </div>
+                            <div className="text-[var(--cf-text-muted)]">
+                              {concept.partnerBrand} · {summary.ratedSubcriteriaCount}/18
+                              assessed
+                              {evaluation.needsReassessment && ' · Reassessment Needed'}
+                            </div>
+                          </div>
                         </div>
                       </td>
                       {summary.criterionResults.map((cr) => (

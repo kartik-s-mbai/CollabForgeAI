@@ -46,7 +46,15 @@ import {
   apiGenerateCollaborations,
   ApiClientError,
 } from '../../services/apiClient';
+import {
+  condenseToBullet,
+  condenseToShortSummary,
+  deriveConceptKeyFindings,
+} from '../../core/presentation';
 import { AiLoadingPanel, ApiEstimateNotice, ErrorBanner } from '../ErrorBanner';
+import { ConceptCardDetailsAccordion } from '../ConceptCardDetailsAccordion';
+import { ExpandableFindingList } from '../ExpandableFinding';
+import { BrandLogoPair } from '../PartnerBrandLogo';
 import { InlineSourceLinks, SourceCardList } from '../SourcePresentation';
 import { UserEvidenceManager } from '../UserEvidenceManager';
 import {
@@ -139,7 +147,9 @@ export function CollaborationEngineModule({
   onLoadDemoSession,
 }: CollaborationEngineModuleProps) {
   const [activeMode, setActiveMode] = useState<IdeationMode>('ai-led');
-  const [studioOpen, setStudioOpen] = useState<boolean>(true);
+  const [studioOpen, setStudioOpen] = useState<boolean>(
+    () => concepts.filter((c) => !c.rejected).length === 0
+  );
   const [loadingMode, setLoadingMode] = useState<
     'portfolio' | 'collab-questions' | 'collab-expand' | string | null
   >(null);
@@ -161,6 +171,23 @@ export function CollaborationEngineModule({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+
+  const toggleCompareConcept = (conceptId: string) => {
+    setCompareIds((prev) => {
+      if (prev.includes(conceptId)) return prev.filter((id) => id !== conceptId);
+      if (prev.length >= 3) return [...prev.slice(1), conceptId];
+      return [...prev, conceptId];
+    });
+  };
+
+  const comparedConcepts = useMemo(
+    () =>
+      compareIds
+        .map((id) => concepts.find((c) => c.id === id && !c.rejected))
+        .filter((c): c is CollaborationConcept => Boolean(c)),
+    [compareIds, concepts]
+  );
 
   // Human-Led Ideation Form State (synced cleanly from Brief unless edited)
   const [humanPartner, setHumanPartner] = useState('');
@@ -981,48 +1008,64 @@ export function CollaborationEngineModule({
             </div>
           </div>
         ) : (
-          /* Read View: Summary-First Upfront + Progressive Disclosure */
+          /* Read View: Redesigned Summary-First Card (Levels 1 & 2 Upfront + 8 Separate Level 3 Sections) */
           <>
             <div className="space-y-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--cf-text-muted)] border-b border-[var(--cf-border)] pb-3">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="font-medium text-[var(--cf-gold-text)]">
-                    {concept.riskTier} Tier
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="capitalize">{concept.collaborationType}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="inline-flex items-center gap-1">
-                    {concept.creativeMechanismTag ||
-                      TECHNIQUE_METADATA[concept.techniqueUsed]?.shortLabel ||
-                      concept.techniqueUsed}
-                    <ContextualHint
-                      label={`Creativity technique: ${TECHNIQUE_METADATA[concept.techniqueUsed]?.label || concept.techniqueUsed}`}
-                      detail={
-                        concept.techniqueInfluenceDetail ||
-                        TECHNIQUE_METADATA[concept.techniqueUsed]?.description ||
-                        'Structured creative mechanism used to originate this partnership.'
-                      }
-                    />
-                  </span>
-                  {concept.branchedFromConceptId && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="border border-[var(--cf-gold)]/50 bg-[var(--cf-gold-soft-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--cf-gold-text)]">
-                        Pivot Branch (from v{concept.branchedFromVersion || 1})
-                      </span>
-                    </>
-                  )}
+              {/* Top Brand Pairing Row + Unboxed Metadata */}
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--cf-border)] pb-3">
+                <BrandLogoPair
+                  primaryBrand={brief.primaryBrand || 'Focal Brand'}
+                  partnerBrand={concept.partnerBrand}
+                  sources={concept.sources}
+                  size="md"
+                  showNames
+                />
+                <div className="text-right space-y-0.5 shrink-0">
+                  <div className="font-mono text-[11px] text-[var(--cf-gold-soft-text)]">
+                    {originLabel} · v{concept.versionNumber}
+                  </div>
+                  <div className="text-[11px] text-[var(--cf-text-muted)]">
+                    H:{contribs.human}/AI:{contribs.ai}
+                  </div>
                 </div>
-                <span className="font-mono text-[11px] text-[var(--cf-gold-soft-text)]">
-                  {originLabel} · v{concept.versionNumber} · H:{contribs.human}/AI:{contribs.ai}
-                </span>
               </div>
 
+              {/* Clean Unboxed Classification Line */}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--cf-text-muted)]">
+                <span className="font-semibold text-[var(--cf-gold-text)]">
+                  {concept.riskTier}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="capitalize">{concept.collaborationType}</span>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1">
+                  {concept.creativeMechanismTag ||
+                    TECHNIQUE_METADATA[concept.techniqueUsed]?.shortLabel ||
+                    concept.techniqueUsed}
+                  <ContextualHint
+                    label={`Creativity technique: ${TECHNIQUE_METADATA[concept.techniqueUsed]?.label || concept.techniqueUsed}`}
+                    detail={
+                      concept.techniqueInfluenceDetail ||
+                      TECHNIQUE_METADATA[concept.techniqueUsed]?.description ||
+                      'Structured creative mechanism used to originate this partnership.'
+                    }
+                  />
+                </span>
+                {concept.branchedFromConceptId && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-[11px] font-medium text-[var(--cf-gold-text)]">
+                      Pivot Branch (from v{concept.branchedFromVersion || 1})
+                    </span>
+                  </>
+                )}
+              </div>
+
+              {/* Always-Visible Critical Warnings */}
               {needsReassessment && (
                 <div className="border border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] px-3.5 py-2 text-xs text-[var(--cf-warn-text)] flex items-center justify-between gap-3">
                   <span>
-                    Reassessment Required: concept edited after last evaluation.
+                    Reassessment Required: edited after last evaluation.
                   </span>
                   <button
                     type="button"
@@ -1035,16 +1078,16 @@ export function CollaborationEngineModule({
               )}
 
               {hasConflicts && concept.briefAlignmentCheck && (
-                <div className="border border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] px-3.5 py-2.5 text-xs space-y-1.5">
+                <div className="border border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] px-3.5 py-2 text-xs space-y-1">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 font-medium text-[var(--cf-warn-text)]">
-                      <AlertTriangle className="h-3.5 w-3.5 text-[var(--cf-gold-text)]" />
-                      Brief Constraint Tension ({concept.briefAlignmentCheck.conflicts.length})
+                      <AlertTriangle className="h-3.5 w-3.5 text-[var(--cf-gold-text)] shrink-0" />
+                      Brief Tension ({concept.briefAlignmentCheck.conflicts.length})
                     </span>
                     {concept.briefConflictsAcknowledged ? (
                       <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--cf-ok-text)]">
                         <CheckCircle2 className="h-3 w-3" />
-                        Trade-Off Acknowledged
+                        Acknowledged
                       </span>
                     ) : (
                       <button
@@ -1058,309 +1101,43 @@ export function CollaborationEngineModule({
                             )
                           )
                         }
-                        className="border border-[var(--cf-warn-border)] bg-[var(--cf-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--cf-warn-text)] hover:border-[var(--cf-gold)]"
+                        className="border border-[var(--cf-warn-border)] bg-[var(--cf-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--cf-warn-text)] hover:border-[var(--cf-gold)]"
                       >
-                        Acknowledge Trade-Off
+                        Acknowledge
                       </button>
                     )}
                   </div>
-                  <ul className="space-y-1 text-[11px] text-[var(--cf-warn-text)]">
-                    {concept.briefAlignmentCheck.conflicts.map((conf, cIdx) => (
-                      <li key={cIdx}>
-                        <strong>{conf.constraint}:</strong> {conf.tension}
-                      </li>
-                    ))}
-                  </ul>
+                  <p className="text-[11px] text-[var(--cf-warn-text)]">
+                    {concept.briefAlignmentCheck.conflicts
+                      .map((conf) => `${conf.constraint}: ${condenseToBullet(conf.tension, 14)}`)
+                      .join(' · ')}
+                  </p>
                 </div>
               )}
 
-              <div>
-                <div className="text-xs text-[var(--cf-gold-soft-text)] font-medium">
-                  {brief.primaryBrand || 'Focal Brand'} × {concept.partnerBrand}
-                </div>
-                <h3 className="font-serif text-2xl font-medium text-[var(--cf-text)] mt-0.5">
+              {/* Level 1: Title + 1-2 Sentence Concept Summary */}
+              <div className="space-y-1.5">
+                <h3 className="font-serif text-xl sm:text-2xl font-medium text-[var(--cf-text)] leading-snug">
                   {concept.conceptName}
                 </h3>
+                <p className="text-xs sm:text-sm leading-relaxed text-[var(--cf-text-secondary)]">
+                  {condenseToShortSummary(concept.description, 2, 220)}
+                </p>
               </div>
 
-              <p className="text-sm leading-relaxed text-[var(--cf-text)]">
-                {concept.description}
-              </p>
+              {/* Level 2: Up to 3 Individually Expandable Key Strategic Findings */}
+              <ExpandableFindingList
+                title="Key Strategic Findings"
+                findings={deriveConceptKeyFindings(concept)}
+                showExpandAllToggle={false}
+              />
 
-              <div className="grid gap-3 sm:grid-cols-2 border-t border-[var(--cf-border)] pt-3 text-xs">
-                <div>
-                  <div className="text-[var(--cf-gold-text)] font-medium mb-1">
-                    {brief.primaryBrand || 'Primary Brand'} Contribution
-                  </div>
-                  <p className="text-[var(--cf-text-secondary)] leading-relaxed">
-                    {concept.primaryBrandContribution}
-                  </p>
-                </div>
-                <div>
-                  <div className="text-[var(--cf-gold-text)] font-medium mb-1">
-                    {concept.partnerBrand} Contribution
-                  </div>
-                  <p className="text-[var(--cf-text-secondary)] leading-relaxed">
-                    {concept.partnerBrandContribution}
-                  </p>
-                </div>
-              </div>
-
-              <ExpandablePanel
-                title="Partner Replacement, Originality & Sources"
-                open={Boolean(expandedConceptDetails[concept.id])}
-                onOpenChange={(next) =>
-                  setExpandedConceptDetails((prev) => ({
-                    ...prev,
-                    [concept.id]: next,
-                  }))
-                }
-                rightSummary={
-                  <span className="font-mono text-[11px] text-[var(--cf-text-muted)]">
-                    {concept.preliminaryRisksAndAssumptions.length} risks ·{' '}
-                    {concept.sources.length + (concept.userEvidence?.length || 0)} sources
-                  </span>
-                }
-              >
-                <div className="space-y-3 text-xs">
-                  {concept.partnerReplacementCheck && (
-                    <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-3.5 space-y-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-medium uppercase tracking-wider text-[11px] text-[var(--cf-gold-text)]">
-                          Partner Replacement Check
-                        </span>
-                        {concept.partnerReplacementCheck.isPrimarilyDistributionArrangement && (
-                          <span className="border border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] px-2 py-0.5 text-[10px] font-medium text-[var(--cf-warn-text)]">
-                            Primarily Distribution Arrangement
-                          </span>
-                        )}
-                      </div>
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        <div>
-                          <span className="text-[var(--cf-gold-soft-text)] font-medium">
-                            {brief.primaryBrand || 'Primary'} Distinctive Value:{' '}
-                          </span>
-                          <span className="text-[var(--cf-text-secondary)]">
-                            {concept.partnerReplacementCheck.primaryDistinctiveValue}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-[var(--cf-gold-soft-text)] font-medium">
-                            {concept.partnerBrand} Distinctive Value:{' '}
-                          </span>
-                          <span className="text-[var(--cf-text-secondary)]">
-                            {concept.partnerReplacementCheck.partnerDistinctiveValue}
-                          </span>
-                        </div>
-                      </div>
-                      <div>
-                        <span className="text-[var(--cf-gold-soft-text)] font-medium">
-                          Combined Enablement:{' '}
-                        </span>
-                        <span className="text-[var(--cf-text)]">
-                          {concept.partnerReplacementCheck.combinedEnablement}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-[var(--cf-gold-soft-text)] font-medium">
-                          Generic Substitute Test:{' '}
-                        </span>
-                        <span className="text-[var(--cf-text-secondary)]">
-                          {concept.partnerReplacementCheck.substitutabilityAssessment}
-                        </span>
-                      </div>
-                      <p className="text-[var(--cf-text-muted)] italic">
-                        {concept.partnerReplacementCheck.assessmentSummary}
-                      </p>
-                    </div>
-                  )}
-
-                  {concept.techniqueInfluenceDetail && (
-                    <div>
-                      <span className="text-[var(--cf-gold-soft-text)] font-medium">
-                        Creativity Technique Influence:{' '}
-                      </span>
-                      <span className="text-[var(--cf-text-secondary)]">
-                        {concept.techniqueInfluenceDetail}
-                      </span>
-                    </div>
-                  )}
-
-                  <div>
-                    <span className="text-[var(--cf-gold-soft-text)] font-medium">
-                      Strategic Rationale:{' '}
-                    </span>
-                    <span className="text-[var(--cf-text-secondary)]">
-                      {concept.creativeConnectionExplanation}
-                    </span>
-                  </div>
-                  {concept.targetAudience && (
-                    <div>
-                      <span className="text-[var(--cf-gold-soft-text)] font-medium">
-                        Target Audience:{' '}
-                      </span>
-                      <span className="text-[var(--cf-text-secondary)]">
-                        {concept.targetAudience}
-                      </span>
-                    </div>
-                  )}
-                  <div>
-                    <span className="text-[var(--cf-gold-soft-text)] font-medium">
-                      Consumer Opportunity:{' '}
-                    </span>
-                    <span className="text-[var(--cf-text-secondary)]">
-                      {concept.consumerProblemOrOpportunity}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[var(--cf-gold-soft-text)] font-medium">
-                      Strategic Value:{' '}
-                    </span>
-                    <span className="text-[var(--cf-text-secondary)]">
-                      {concept.potentialStrategicValue}
-                    </span>
-                  </div>
-                  {concept.additionalInformation && (
-                    <div>
-                      <span className="text-[var(--cf-gold-soft-text)] font-medium">
-                        Additional Notes:{' '}
-                      </span>
-                      <span className="text-[var(--cf-text-secondary)]">
-                        {concept.additionalInformation}
-                      </span>
-                    </div>
-                  )}
-                  {concept.creativeIntentPreservationNote && (
-                    <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-3 space-y-1">
-                      <div className="text-[var(--cf-gold-text)] font-medium">
-                        Collaborative Creative Intent Note
-                      </div>
-                      <p className="text-[var(--cf-text-secondary)]">
-                        {concept.creativeIntentPreservationNote}
-                      </p>
-                    </div>
-                  )}
-                  {(concept.originalityAssessment ||
-                    concept.comparableExistingCollaborations.length > 0) && (
-                    <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-3.5 space-y-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-medium uppercase tracking-wider text-[11px] text-[var(--cf-gold-text)]">
-                          Originality &amp; Precedent Check
-                        </span>
-                        {concept.originalityAssessment && (
-                          <span
-                            className={`border px-2 py-0.5 text-[10px] font-medium ${
-                              concept.originalityAssessment.searchStatus === 'precedents-found'
-                                ? 'border-[var(--cf-gold)]/50 bg-[var(--cf-gold-soft-bg)] text-[var(--cf-gold-soft-text)]'
-                                : concept.originalityAssessment.searchStatus === 'no-precedent-found'
-                                  ? 'border-[var(--cf-border)] bg-[var(--cf-surface)] text-[var(--cf-text-secondary)]'
-                                  : 'border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] text-[var(--cf-warn-text)]'
-                            }`}
-                          >
-                            {concept.originalityAssessment.searchStatus === 'precedents-found'
-                              ? 'Comparable Precedents Found'
-                              : concept.originalityAssessment.searchStatus === 'no-precedent-found'
-                                ? 'No Precedent in Search Results'
-                                : 'Precedent Search Unavailable'}
-                          </span>
-                        )}
-                      </div>
-
-                      {concept.originalityAssessment ? (
-                        <div className="space-y-1.5 text-[var(--cf-text-secondary)]">
-                          {concept.originalityAssessment.searchStatus === 'no-precedent-found' && (
-                            <p className="text-[var(--cf-text)] font-medium">
-                              No comparable precedent found in the available search results.{' '}
-                              <span className="font-normal text-[var(--cf-text-muted)]">
-                                (Absence of search hits does not by itself prove absolute novelty.)
-                              </span>
-                            </p>
-                          )}
-                          {concept.originalityAssessment.searchStatus === 'search-unavailable' && (
-                            <p className="text-[var(--cf-warn-text)]">
-                              Live web precedent search was unavailable during generation; external novelty remains unverified.
-                            </p>
-                          )}
-                          {concept.originalityAssessment.closestComparable && (
-                            <div>
-                              <span className="text-[var(--cf-gold-soft-text)] font-medium">
-                                Closest Comparable:{' '}
-                              </span>
-                              <span>{concept.originalityAssessment.closestComparable}</span>
-                            </div>
-                          )}
-                          {concept.originalityAssessment.supportingSource && (
-                            <div>
-                              <span className="text-[var(--cf-gold-soft-text)] font-medium">
-                                Precedent Reference:{' '}
-                              </span>
-                              <span className="break-all">{concept.originalityAssessment.supportingSource}</span>
-                            </div>
-                          )}
-                          {concept.originalityAssessment.similarities && (
-                            <div>
-                              <span className="text-[var(--cf-gold-soft-text)] font-medium">
-                                Shared Elements:{' '}
-                              </span>
-                              <span>{concept.originalityAssessment.similarities}</span>
-                            </div>
-                          )}
-                          {concept.originalityAssessment.meaningfulDifferences && (
-                            <div>
-                              <span className="text-[var(--cf-gold-soft-text)] font-medium">
-                                Meaningful Differences:{' '}
-                              </span>
-                              <span>{concept.originalityAssessment.meaningfulDifferences}</span>
-                            </div>
-                          )}
-                          {concept.originalityAssessment.remainingUncertainty && (
-                            <p className="text-[var(--cf-text-muted)] italic">
-                              Remaining Uncertainty: {concept.originalityAssessment.remainingUncertainty}
-                            </p>
-                          )}
-                        </div>
-                      ) : null}
-
-                      {concept.comparableExistingCollaborations.length > 0 && (
-                        <div className="text-[var(--cf-text-secondary)] pt-1 border-t border-[var(--cf-border)]/60">
-                          <span className="text-[var(--cf-gold-soft-text)] font-medium">
-                            Researched Precedents:{' '}
-                          </span>
-                          {concept.comparableExistingCollaborations.join(' · ')}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                  {concept.preliminaryRisksAndAssumptions.length > 0 && (
-                    <div className="text-[var(--cf-text-secondary)]">
-                      <span className="text-[var(--cf-gold-soft-text)] font-medium">
-                        Preliminary Risks:{' '}
-                      </span>
-                      {concept.preliminaryRisksAndAssumptions.join(' · ')}
-                    </div>
-                  )}
-                  {concept.userEvidence && concept.userEvidence.length > 0 && (
-                    <div className="border-t border-[var(--cf-border)] pt-2 space-y-1">
-                      <div className="text-[var(--cf-gold-soft-text)] font-medium">
-                        User-Provided Evidence ({concept.userEvidence.length}):
-                      </div>
-                      {concept.userEvidence.map((ue) => (
-                        <div key={ue.id} className="text-[var(--cf-text-secondary)]">
-                          · [{ue.insightType}] {ue.title}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  {concept.sources.length > 0 && (
-                    <div className="border-t border-[var(--cf-border)] pt-2 space-y-1">
-                      <div className="text-[var(--cf-gold-text)] font-medium">
-                        Concept Grounding Sources ({concept.sources.length}):
-                      </div>
-                      <InlineSourceLinks sources={concept.sources} />
-                    </div>
-                  )}
-                </div>
-              </ExpandablePanel>
+              {/* Level 3: 8 Separate Expandable Supporting Analysis Sections */}
+              <ConceptCardDetailsAccordion
+                primaryBrand={brief.primaryBrand || 'Focal Brand'}
+                concept={concept}
+                forceExpandedAll={Boolean(expandedConceptDetails[concept.id])}
+              />
 
               {concept.rejected && concept.rejectionReason && (
                 <div className="border border-[var(--cf-danger-border)] bg-[var(--cf-danger-bg)] p-3 text-xs text-[var(--cf-danger-text)]">
@@ -1455,48 +1232,61 @@ export function CollaborationEngineModule({
                 </div>
               </div>
             ) : (
-              <div className="border-t border-[var(--cf-border)] pt-4 space-y-3">
+              <div className="border-t border-[var(--cf-border)] pt-4 space-y-2.5">
+                {/* One Clear Primary Action */}
                 {!concept.rejected && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onSelectForEvaluation(concept.id)}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 bg-[var(--cf-gold)] px-3.5 py-2 text-xs font-semibold text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)] transition-colors whitespace-nowrap"
-                    >
-                      <BarChart3 className="h-3.5 w-3.5" />
-                      {isEvaluated
-                        ? needsReassessment
-                          ? 'Reassess & Audit'
-                          : 'View Evaluation'
-                        : 'Evaluate & Research'}
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onSelectForRefinement(concept.id)}
-                      className="inline-flex items-center gap-1 border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-xs text-[var(--cf-gold-soft-text)] hover:border-[var(--cf-gold)] whitespace-nowrap"
-                    >
-                      <GitBranch className="h-3 w-3 text-[var(--cf-gold-text)]" />
-                      Refine
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onSelectForStudio(concept.id)}
-                      className="inline-flex items-center gap-1 border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-xs text-[var(--cf-gold-soft-text)] hover:border-[var(--cf-gold)] whitespace-nowrap"
-                    >
-                      <Layers className="h-3 w-3 text-[var(--cf-gold-text)]" />
-                      Prototype
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onSelectForEvaluation(concept.id)}
+                    className="w-full inline-flex items-center justify-center gap-1.5 bg-[var(--cf-gold)] px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)] transition-colors whitespace-nowrap"
+                  >
+                    <BarChart3 className="h-3.5 w-3.5" />
+                    {isEvaluated
+                      ? needsReassessment
+                        ? 'Reassess & Audit'
+                        : 'View Evaluation'
+                      : 'Evaluate Concept'}
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
                 )}
 
-                <div className="flex flex-wrap items-center gap-2">
+                {/* Compact Secondary Controls Preserving Full User Autonomy */}
+                <div className="flex flex-wrap items-center gap-1.5">
                   {!concept.rejected && (
                     <>
                       <button
                         type="button"
+                        onClick={() => toggleCompareConcept(concept.id)}
+                        aria-pressed={compareIds.includes(concept.id)}
+                        className={`inline-flex items-center gap-1 border px-2.5 py-1.5 text-xs transition-colors whitespace-nowrap ${
+                          compareIds.includes(concept.id)
+                            ? 'border-[var(--cf-gold)] bg-[var(--cf-gold-soft-bg)] text-[var(--cf-gold-text)] font-medium'
+                            : 'border-[var(--cf-border)] text-[var(--cf-text-secondary)] hover:border-[var(--cf-gold)]'
+                        }`}
+                      >
+                        <Check className="h-3 w-3" />
+                        {compareIds.includes(concept.id) ? 'Comparing' : 'Compare'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSelectForRefinement(concept.id)}
+                        className="inline-flex items-center gap-1 border border-[var(--cf-border)] px-2.5 py-1.5 text-xs text-[var(--cf-text-secondary)] hover:text-[var(--cf-text)] hover:border-[var(--cf-gold)] whitespace-nowrap"
+                      >
+                        <GitBranch className="h-3 w-3 text-[var(--cf-gold-text)]" />
+                        Refine
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSelectForStudio(concept.id)}
+                        className="inline-flex items-center gap-1 border border-[var(--cf-border)] px-2.5 py-1.5 text-xs text-[var(--cf-text-secondary)] hover:text-[var(--cf-text)] hover:border-[var(--cf-gold)] whitespace-nowrap"
+                      >
+                        <Layers className="h-3 w-3 text-[var(--cf-gold-text)]" />
+                        Prototype
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => openEditorForConcept(concept)}
-                        className="inline-flex items-center gap-1.5 border border-[var(--cf-border)] px-2.5 py-1.5 text-xs text-[var(--cf-gold-soft-text)] hover:border-[var(--cf-gold)] whitespace-nowrap"
+                        className="inline-flex items-center gap-1 border border-[var(--cf-border)] px-2.5 py-1.5 text-xs text-[var(--cf-text-secondary)] hover:text-[var(--cf-text)] hover:border-[var(--cf-gold)] whitespace-nowrap"
                       >
                         <Edit3 className="h-3 w-3 text-[var(--cf-gold-text)]" />
                         Edit
@@ -1505,7 +1295,7 @@ export function CollaborationEngineModule({
                         type="button"
                         onClick={() => handleRequestReplace(concept)}
                         disabled={loadingMode !== null}
-                        className="inline-flex items-center gap-1.5 border border-[var(--cf-border)] px-2.5 py-1.5 text-xs text-[var(--cf-text-muted)] hover:text-[var(--cf-text)] hover:border-[var(--cf-gold)] disabled:opacity-50 whitespace-nowrap"
+                        className="inline-flex items-center gap-1 border border-[var(--cf-border)] px-2.5 py-1.5 text-xs text-[var(--cf-text-muted)] hover:text-[var(--cf-text)] hover:border-[var(--cf-gold)] disabled:opacity-50 whitespace-nowrap"
                       >
                         <RefreshCw
                           className={`h-3 w-3 ${isRegenerating ? 'animate-spin' : ''}`}
@@ -1515,7 +1305,7 @@ export function CollaborationEngineModule({
                       <button
                         type="button"
                         onClick={() => setRejectingId(concept.id)}
-                        className="inline-flex items-center gap-1.5 border border-[var(--cf-border)] px-2.5 py-1.5 text-xs text-[var(--cf-text-muted)] hover:text-[var(--cf-danger-text)] whitespace-nowrap"
+                        className="inline-flex items-center gap-1 border border-[var(--cf-border)] px-2.5 py-1.5 text-xs text-[var(--cf-text-muted)] hover:text-[var(--cf-danger-text)] whitespace-nowrap"
                       >
                         <ThumbsDown className="h-3 w-3" />
                         Reject
@@ -2684,6 +2474,101 @@ export function CollaborationEngineModule({
             </button>
           </div>
         </div>
+      )}
+
+      {/* Side-by-Side Collaboration Comparison Panel */}
+      {comparedConcepts.length >= 2 && (
+        <section
+          aria-label="Collaboration comparison"
+          className="border border-[var(--cf-gold)]/70 bg-[var(--cf-surface)] p-4 sm:p-5 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--cf-border)] pb-3">
+            <div>
+              <h2 className="font-serif text-xl font-medium text-[var(--cf-text)]">
+                Side-by-Side Collaboration Comparison ({comparedConcepts.length})
+              </h2>
+              <p className="text-xs text-[var(--cf-text-muted)]">
+                Comparing partner distinctiveness, strategic value, and brief alignment across selected concepts.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCompareIds([])}
+              className="border border-[var(--cf-border)] px-3 py-1.5 text-xs text-[var(--cf-text-secondary)] hover:border-[var(--cf-gold)] whitespace-nowrap"
+            >
+              Clear Comparison
+            </button>
+          </div>
+
+          <div
+            className={`grid gap-4 ${
+              comparedConcepts.length === 2 ? 'md:grid-cols-2' : 'md:grid-cols-3'
+            }`}
+          >
+            {comparedConcepts.map((c) => {
+              const conflicts = c.briefAlignmentCheck?.conflicts?.length || 0;
+              return (
+                <div
+                  key={c.id}
+                  className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 flex flex-col justify-between space-y-3 text-xs"
+                >
+                  <div className="space-y-2.5">
+                    <BrandLogoPair
+                      primaryBrand={brief.primaryBrand || 'Focal Brand'}
+                      partnerBrand={c.partnerBrand}
+                      sources={c.sources}
+                      size="sm"
+                      showNames
+                    />
+                    <div>
+                      <div className="font-serif text-base font-medium text-[var(--cf-text)]">
+                        {c.conceptName}
+                      </div>
+                      <div className="text-[11px] text-[var(--cf-text-muted)] mt-0.5">
+                        {c.riskTier} · <span className="capitalize">{c.collaborationType}</span> ·{' '}
+                        {c.creativeMechanismTag ||
+                          TECHNIQUE_METADATA[c.techniqueUsed]?.shortLabel}
+                      </div>
+                    </div>
+                    <p className="text-[var(--cf-text-secondary)] leading-relaxed">
+                      {condenseToShortSummary(c.description, 1, 150)}
+                    </p>
+                    <ul className="space-y-1.5 border-t border-[var(--cf-border)] pt-2 text-[var(--cf-text-secondary)]">
+                      <li>
+                        <strong className="font-medium text-[var(--cf-text)]">Value:</strong>{' '}
+                        {condenseToBullet(c.potentialStrategicValue, 14)}
+                      </li>
+                      {c.partnerReplacementCheck && (
+                        <li>
+                          <strong className="font-medium text-[var(--cf-text)]">Partner Check:</strong>{' '}
+                          {condenseToBullet(c.partnerReplacementCheck.assessmentSummary, 14)}
+                        </li>
+                      )}
+                      <li>
+                        <strong className="font-medium text-[var(--cf-text)]">Brief Fit:</strong>{' '}
+                        {conflicts > 0 ? (
+                          <span className="text-[var(--cf-warn-text)]">
+                            {conflicts} tension{conflicts === 1 ? '' : 's'} flagged
+                          </span>
+                        ) : (
+                          <span className="text-[var(--cf-ok-text)]">Aligned</span>
+                        )}
+                      </li>
+                    </ul>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onSelectForEvaluation(c.id)}
+                    className="w-full bg-[var(--cf-gold)] px-3 py-2 text-xs font-semibold text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)]"
+                  >
+                    Evaluate Concept
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {/* Concept Cards: Grouped by Safe / Balanced / Bold when viewing Active ('All') */}

@@ -1,0 +1,461 @@
+import { useEffect, useState } from 'react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
+import { TECHNIQUE_METADATA } from '../core/rubric';
+import type { CollaborationConcept } from '../core/types';
+import { InlineSourceLinks } from './SourcePresentation';
+
+interface ConceptCardDetailsAccordionProps {
+  primaryBrand: string;
+  concept: CollaborationConcept;
+  forceExpandedAll?: boolean;
+}
+
+type SectionKey =
+  | 'contributions'
+  | 'rationale'
+  | 'replacement'
+  | 'methodology'
+  | 'alignment'
+  | 'originality'
+  | 'risks'
+  | 'evidence';
+
+/**
+ * Separate, individually expandable Level-3 analytical sections for a Collaboration Card.
+ * Keeps all 8 detailed dimensions collapsed by default until the user chooses to inspect
+ * a specific dimension (or toggles Expand All).
+ */
+export function ConceptCardDetailsAccordion({
+  primaryBrand,
+  concept,
+  forceExpandedAll = false,
+}: ConceptCardDetailsAccordionProps) {
+  const [openSections, setOpenSections] = useState<Partial<Record<SectionKey, boolean>>>({});
+
+  useEffect(() => {
+    if (forceExpandedAll) {
+      setOpenSections({
+        contributions: true,
+        rationale: true,
+        replacement: true,
+        methodology: true,
+        alignment: true,
+        originality: true,
+        risks: true,
+        evidence: true,
+      });
+    } else {
+      setOpenSections({});
+    }
+  }, [forceExpandedAll]);
+
+  const toggle = (key: SectionKey) => {
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const sourceTotal =
+    (concept.sources?.length || 0) + (concept.userEvidence?.length || 0);
+  const conflictCount = concept.briefAlignmentCheck?.conflicts?.length || 0;
+  const origStatus = concept.originalityAssessment?.searchStatus;
+
+  const sections: Array<{
+    key: SectionKey;
+    label: string;
+    meta: string;
+    available: boolean;
+    render: () => React.ReactNode;
+  }> = [
+    {
+      key: 'contributions',
+      label: 'Partner Contributions',
+      meta: `${primaryBrand || 'Primary'} & ${concept.partnerBrand}`,
+      available: Boolean(
+        concept.primaryBrandContribution || concept.partnerBrandContribution
+      ),
+      render: () => (
+        <div className="grid gap-3 sm:grid-cols-2 text-xs">
+          <div>
+            <div className="font-medium text-[var(--cf-gold-text)] mb-1">
+              {primaryBrand || 'Primary Brand'}
+            </div>
+            <p className="text-[var(--cf-text-secondary)] leading-relaxed">
+              {concept.primaryBrandContribution}
+            </p>
+          </div>
+          <div>
+            <div className="font-medium text-[var(--cf-gold-text)] mb-1">
+              {concept.partnerBrand}
+            </div>
+            <p className="text-[var(--cf-text-secondary)] leading-relaxed">
+              {concept.partnerBrandContribution}
+            </p>
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'rationale',
+      label: 'Strategic Rationale',
+      meta: concept.targetAudience ? 'Objective & audience' : 'Strategic value',
+      available: Boolean(
+        concept.creativeConnectionExplanation ||
+          concept.potentialStrategicValue ||
+          concept.consumerProblemOrOpportunity
+      ),
+      render: () => (
+        <div className="space-y-2 text-xs text-[var(--cf-text-secondary)]">
+          {concept.creativeConnectionExplanation && (
+            <div>
+              <span className="font-medium text-[var(--cf-text)]">Connection: </span>
+              <span>{concept.creativeConnectionExplanation}</span>
+            </div>
+          )}
+          {concept.consumerProblemOrOpportunity && (
+            <div>
+              <span className="font-medium text-[var(--cf-text)]">
+                Consumer Opportunity:{' '}
+              </span>
+              <span>{concept.consumerProblemOrOpportunity}</span>
+            </div>
+          )}
+          {concept.potentialStrategicValue && (
+            <div>
+              <span className="font-medium text-[var(--cf-text)]">
+                Strategic Value:{' '}
+              </span>
+              <span>{concept.potentialStrategicValue}</span>
+            </div>
+          )}
+          {concept.targetAudience && (
+            <div>
+              <span className="font-medium text-[var(--cf-text)]">
+                Target Audience:{' '}
+              </span>
+              <span>{concept.targetAudience}</span>
+            </div>
+          )}
+          {concept.additionalInformation && (
+            <div>
+              <span className="font-medium text-[var(--cf-text)]">
+                Additional Notes:{' '}
+              </span>
+              <span>{concept.additionalInformation}</span>
+            </div>
+          )}
+          {concept.creativeIntentPreservationNote && (
+            <div className="border-t border-[var(--cf-border)] pt-2">
+              <span className="font-medium text-[var(--cf-gold-text)]">
+                Creative Intent Note:{' '}
+              </span>
+              <span>{concept.creativeIntentPreservationNote}</span>
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'replacement',
+      label: 'Partner Replacement Check',
+      meta: concept.partnerReplacementCheck?.isPrimarilyDistributionArrangement
+        ? 'Distribution-heavy'
+        : 'Distinctiveness test',
+      available: Boolean(concept.partnerReplacementCheck),
+      render: () =>
+        concept.partnerReplacementCheck ? (
+          <div className="space-y-2 text-xs text-[var(--cf-text-secondary)]">
+            {concept.partnerReplacementCheck.isPrimarilyDistributionArrangement && (
+              <div className="text-[var(--cf-warn-text)] font-medium">
+                Disclosure: Functions primarily as a distribution or channel arrangement.
+              </div>
+            )}
+            <div className="grid gap-2 sm:grid-cols-2">
+              <div>
+                <span className="font-medium text-[var(--cf-text)]">
+                  {primaryBrand || 'Primary'} Distinctive Value:{' '}
+                </span>
+                <span>{concept.partnerReplacementCheck.primaryDistinctiveValue}</span>
+              </div>
+              <div>
+                <span className="font-medium text-[var(--cf-text)]">
+                  {concept.partnerBrand} Distinctive Value:{' '}
+                </span>
+                <span>{concept.partnerReplacementCheck.partnerDistinctiveValue}</span>
+              </div>
+            </div>
+            <div>
+              <span className="font-medium text-[var(--cf-text)]">
+                Combined Enablement:{' '}
+              </span>
+              <span>{concept.partnerReplacementCheck.combinedEnablement}</span>
+            </div>
+            <div>
+              <span className="font-medium text-[var(--cf-text)]">
+                Generic Substitute Test:{' '}
+              </span>
+              <span>{concept.partnerReplacementCheck.substitutabilityAssessment}</span>
+            </div>
+            <p className="text-[var(--cf-text-muted)] italic">
+              {concept.partnerReplacementCheck.assessmentSummary}
+            </p>
+          </div>
+        ) : null,
+    },
+    {
+      key: 'methodology',
+      label: 'Creativity Methodology',
+      meta:
+        concept.creativeMechanismTag ||
+        TECHNIQUE_METADATA[concept.techniqueUsed]?.shortLabel ||
+        concept.techniqueUsed,
+      available: true,
+      render: () => (
+        <div className="space-y-1.5 text-xs text-[var(--cf-text-secondary)]">
+          <div>
+            <span className="font-medium text-[var(--cf-text)]">Technique: </span>
+            <span>
+              {TECHNIQUE_METADATA[concept.techniqueUsed]?.label ||
+                concept.techniqueUsed}
+            </span>
+          </div>
+          {concept.creativeMechanismTag && (
+            <div>
+              <span className="font-medium text-[var(--cf-text)]">
+                Mechanism:{' '}
+              </span>
+              <span>{concept.creativeMechanismTag}</span>
+            </div>
+          )}
+          <p className="leading-relaxed">
+            {concept.techniqueInfluenceDetail ||
+              TECHNIQUE_METADATA[concept.techniqueUsed]?.description}
+          </p>
+        </div>
+      ),
+    },
+    {
+      key: 'alignment',
+      label: 'Business Brief Alignment',
+      meta:
+        conflictCount > 0
+          ? `${conflictCount} conflict${conflictCount === 1 ? '' : 's'}`
+          : 'Aligned with brief',
+      available: true,
+      render: () => (
+        <div className="space-y-2 text-xs text-[var(--cf-text-secondary)]">
+          <div>
+            <span className="font-medium text-[var(--cf-text)]">
+              Objective Addressed:{' '}
+            </span>
+            <span>{concept.businessObjectiveAddressed}</span>
+          </div>
+          {conflictCount > 0 && concept.briefAlignmentCheck ? (
+            <ul className="space-y-1 text-[var(--cf-warn-text)]">
+              {concept.briefAlignmentCheck.conflicts.map((conf, idx) => (
+                <li key={idx}>
+                  <strong className="font-medium">{conf.constraint}:</strong>{' '}
+                  {conf.tension}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-[var(--cf-ok-text)]">
+              No material constraint conflicts flagged against the current brief.
+            </p>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'originality',
+      label: 'Originality & Existing Precedents',
+      meta:
+        origStatus === 'precedents-found'
+          ? 'Precedents found'
+          : origStatus === 'no-precedent-found'
+            ? 'No precedent in search'
+            : origStatus === 'search-unavailable'
+              ? 'Search unavailable'
+              : `${concept.comparableExistingCollaborations.length} noted`,
+      available: Boolean(
+        concept.originalityAssessment ||
+          concept.comparableExistingCollaborations.length > 0
+      ),
+      render: () => (
+        <div className="space-y-1.5 text-xs text-[var(--cf-text-secondary)]">
+          {concept.originalityAssessment && (
+            <>
+              {origStatus === 'no-precedent-found' && (
+                <p className="text-[var(--cf-text)] font-medium">
+                  No comparable precedent found in available search results (absence of hits does not prove absolute novelty).
+                </p>
+              )}
+              {origStatus === 'search-unavailable' && (
+                <p className="text-[var(--cf-warn-text)]">
+                  Live web precedent search was unavailable during generation; novelty remains unverified externally.
+                </p>
+              )}
+              {concept.originalityAssessment.closestComparable && (
+                <div>
+                  <span className="font-medium text-[var(--cf-text)]">
+                    Closest Comparable:{' '}
+                  </span>
+                  <span>{concept.originalityAssessment.closestComparable}</span>
+                </div>
+              )}
+              {concept.originalityAssessment.supportingSource && (
+                <div>
+                  <span className="font-medium text-[var(--cf-text)]">
+                    Precedent Reference:{' '}
+                  </span>
+                  <span className="break-all">
+                    {concept.originalityAssessment.supportingSource}
+                  </span>
+                </div>
+              )}
+              {concept.originalityAssessment.similarities && (
+                <div>
+                  <span className="font-medium text-[var(--cf-text)]">
+                    Shared Elements:{' '}
+                  </span>
+                  <span>{concept.originalityAssessment.similarities}</span>
+                </div>
+              )}
+              {concept.originalityAssessment.meaningfulDifferences && (
+                <div>
+                  <span className="font-medium text-[var(--cf-text)]">
+                    Meaningful Differences:{' '}
+                  </span>
+                  <span>{concept.originalityAssessment.meaningfulDifferences}</span>
+                </div>
+              )}
+              {concept.originalityAssessment.remainingUncertainty && (
+                <p className="text-[var(--cf-text-muted)] italic">
+                  Remaining Uncertainty: {concept.originalityAssessment.remainingUncertainty}
+                </p>
+              )}
+            </>
+          )}
+          {concept.comparableExistingCollaborations.length > 0 && (
+            <div className="pt-1 border-t border-[var(--cf-border)]/60">
+              <span className="font-medium text-[var(--cf-text)]">
+                Researched Precedents:{' '}
+              </span>
+              <span>{concept.comparableExistingCollaborations.join(' · ')}</span>
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'risks',
+      label: 'Risks & Assumptions',
+      meta: `${concept.preliminaryRisksAndAssumptions.length} item${
+        concept.preliminaryRisksAndAssumptions.length === 1 ? '' : 's'
+      }`,
+      available: concept.preliminaryRisksAndAssumptions.length > 0,
+      render: () => (
+        <ul className="space-y-1.5 text-xs text-[var(--cf-text-secondary)]">
+          {concept.preliminaryRisksAndAssumptions.map((risk, idx) => (
+            <li key={idx} className="leading-relaxed">
+              · {risk}
+            </li>
+          ))}
+        </ul>
+      ),
+    },
+    {
+      key: 'evidence',
+      label: 'Supporting Evidence',
+      meta: `${concept.sources.length} web · ${concept.userEvidence?.length || 0} user`,
+      available: sourceTotal > 0,
+      render: () => (
+        <div className="space-y-2.5 text-xs">
+          {concept.userEvidence && concept.userEvidence.length > 0 && (
+            <div className="space-y-1">
+              <div className="font-medium text-[var(--cf-gold-soft-text)]">
+                User-Provided Evidence ({concept.userEvidence.length})
+              </div>
+              {concept.userEvidence.map((ue) => (
+                <div key={ue.id} className="text-[var(--cf-text-secondary)]">
+                  · [{ue.insightType}] <strong className="font-medium text-[var(--cf-text)]">{ue.title}</strong>
+                  {ue.summary ? `: ${ue.summary}` : ''}
+                </div>
+              ))}
+            </div>
+          )}
+          {concept.sources.length > 0 && (
+            <div className="space-y-1">
+              <div className="font-medium text-[var(--cf-gold-text)]">
+                Web Grounding Sources ({concept.sources.length})
+              </div>
+              <InlineSourceLinks sources={concept.sources} />
+            </div>
+          )}
+        </div>
+      ),
+    },
+  ];
+
+  const visibleSections = sections.filter((s) => s.available);
+  const anyOpen = visibleSections.some((s) => Boolean(openSections[s.key]));
+
+  return (
+    <div className="border-t border-[var(--cf-border)] pt-2.5 space-y-1">
+      <div className="flex items-center justify-between text-[11px] pb-1">
+        <span className="uppercase tracking-[0.14em] text-[var(--cf-text-muted)] font-medium">
+          Supporting Analysis ({visibleSections.length})
+        </span>
+        <button
+          type="button"
+          onClick={() => {
+            if (anyOpen) {
+              setOpenSections({});
+            } else {
+              const all: Partial<Record<SectionKey, boolean>> = {};
+              for (const s of visibleSections) all[s.key] = true;
+              setOpenSections(all);
+            }
+          }}
+          className="text-[var(--cf-gold-text)] hover:underline underline-offset-4"
+        >
+          {anyOpen ? 'Collapse Sections' : 'Expand All'}
+        </button>
+      </div>
+
+      <div className="divide-y divide-[var(--cf-border)]/70 border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)]">
+        {visibleSections.map((sec) => {
+          const isOpen = Boolean(openSections[sec.key]);
+          return (
+            <div key={sec.key}>
+              <button
+                type="button"
+                aria-expanded={isOpen}
+                onClick={() => toggle(sec.key)}
+                className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-xs hover:bg-[var(--cf-surface)] transition-colors"
+              >
+                <span className="font-medium text-[var(--cf-text)] truncate">
+                  {sec.label}
+                </span>
+                <span className="inline-flex items-center gap-2 shrink-0 text-[11px] text-[var(--cf-text-muted)]">
+                  <span className="hidden sm:inline truncate max-w-[140px]">
+                    {sec.meta}
+                  </span>
+                  {isOpen ? (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  )}
+                </span>
+              </button>
+              {isOpen && (
+                <div className="border-t border-[var(--cf-border)]/70 bg-[var(--cf-surface)] px-3.5 py-3">
+                  {sec.render()}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

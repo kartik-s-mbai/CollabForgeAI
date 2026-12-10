@@ -23,13 +23,18 @@ import type {
   SessionState,
   UserEvidenceItem,
 } from '../../core/types';
-import { PLATFORM_LABEL } from '../../core/version';
+import {
+  buildEvaluationOverviewFindings,
+  condenseToBullet,
+} from '../../core/presentation';
 import {
   apiGenerateReportSummary,
   ApiClientError,
 } from '../../services/apiClient';
 import { downloadTextFile } from '../../utils/storage';
 import { AiLoadingPanel, ApiEstimateNotice, ErrorBanner } from '../ErrorBanner';
+import { ExpandableFindingList } from '../ExpandableFinding';
+import { BrandLogoPair, PartnerBrandLogo } from '../PartnerBrandLogo';
 import { InlineSourceLinks, SourceCardList } from '../SourcePresentation';
 import {
   ExpandablePanel,
@@ -146,6 +151,11 @@ export function StrategyReportModule({
       return null;
     }
   }, [evaluation, session.criterionWeights]);
+
+  const reportOverviewFindings = useMemo(() => {
+    if (!evaluation) return { strengths: [], risks: [], actions: [] };
+    return buildEvaluationOverviewFindings(evaluation);
+  }, [evaluation]);
 
   // Deduplicated sources preserving stage membership AND grouped view by stage
   const { allSources, sourcesByStage } = useMemo(() => {
@@ -286,7 +296,7 @@ export function StrategyReportModule({
 
     const lines: string[] = [
       `# CollabForgeAI: Strategic Collaboration Report`,
-      `Platform: ${PLATFORM_LABEL} | Generated: ${new Date().toISOString()}`,
+      `Platform: CollabForgeAI | Generated: ${new Date().toISOString()}`,
       `Focal Brand: ${session.brief.primaryBrand || 'Unspecified'}`,
       ...(session.isDemoSession
         ? [`> PROVENANCE NOTICE: Saved Demonstration Data (Not Live Web Research).`]
@@ -495,28 +505,47 @@ export function StrategyReportModule({
       {/* Printable Report Document */}
       <article className="print-report border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5 sm:p-8 space-y-6">
         {/* Document Masthead */}
-        <header className="border-b border-[var(--cf-border)] pb-5 space-y-2.5">
+        <header className="border-b border-[var(--cf-border)] pb-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-4 text-xs text-[var(--cf-gold-text)]">
             <span className="uppercase tracking-[0.2em] font-semibold">
               CollabForgeAI · Strategic Collaboration Dossier
             </span>
             <span className="font-mono text-[var(--cf-text-muted)]">
-              {PLATFORM_LABEL} · Generated {new Date().toLocaleDateString()}
+              Generated {new Date().toLocaleDateString()}
             </span>
           </div>
-          <h2 className="font-serif text-3xl sm:text-4xl font-medium text-[var(--cf-text)]">
-            {session.brief.primaryBrand || 'Untitled Brand'}: Strategic Partnership Evaluation
-          </h2>
-          {selectedConcept && (
-            <p className="text-sm text-[var(--cf-gold-soft-text)]">
-              Featured Hypothetical Concept: {selectedConcept.conceptName} (
-              {session.brief.primaryBrand} × {selectedConcept.partnerBrand} · v
-              {selectedConcept.versionNumber} ·{' '}
-              {IDEATION_MODE_METADATA[inferConceptIdeationMode(selectedConcept)].shortLabel}{' '}
-              · Human: {countContributionsByActor(selectedConcept).human} / AI:{' '}
-              {countContributionsByActor(selectedConcept).ai})
-            </p>
-          )}
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-1.5 min-w-0">
+              <h2 className="font-serif text-3xl sm:text-4xl font-medium text-[var(--cf-text)]">
+                {session.brief.primaryBrand || 'Untitled Brand'}: Strategic Partnership Evaluation
+              </h2>
+              {selectedConcept && (
+                <p className="text-xs text-[var(--cf-text-muted)]">
+                  Featured Hypothetical Concept: <span className="text-[var(--cf-text)] font-medium">{selectedConcept.conceptName}</span> · v
+                  {selectedConcept.versionNumber} ·{' '}
+                  {IDEATION_MODE_METADATA[inferConceptIdeationMode(selectedConcept)].shortLabel}{' '}
+                  · Human: {countContributionsByActor(selectedConcept).human} / AI:{' '}
+                  {countContributionsByActor(selectedConcept).ai}
+                </p>
+              )}
+            </div>
+            {selectedConcept ? (
+              <BrandLogoPair
+                primaryBrand={session.brief.primaryBrand || 'Focal Brand'}
+                partnerBrand={selectedConcept.partnerBrand}
+                sources={allSources}
+                size="md"
+                showDisclaimerHint
+              />
+            ) : session.brief.primaryBrand ? (
+              <PartnerBrandLogo
+                brandName={session.brief.primaryBrand}
+                sources={allSources}
+                size="lg"
+                showName
+              />
+            ) : null}
+          </div>
           {session.isDemoSession && (
             <p className="text-xs border border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] px-3 py-1.5 text-[var(--cf-warn-text)] inline-block">
               Saved Demonstration Data (Not Live Web Research)
@@ -607,62 +636,55 @@ export function StrategyReportModule({
               'Executive narrative synthesis has not been generated yet. Click "Generate Executive Summary" above to synthesize verified session findings, or inspect the structured dossier highlights below.'}
           </div>
 
-          {/* Upfront Top 3 Strengths, Top 3 Weaknesses & Conditional Feasibility Highlights */}
+          {/* Upfront Individually Expandable Strengths, Risks & Validation Highlights */}
           {(evaluation || prototype) && (
             <div className="grid gap-4 md:grid-cols-3 text-xs">
-              <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-2">
-                <div className="text-[11px] uppercase tracking-wider font-semibold text-[var(--cf-gold-text)]">
-                  Top Strategic Strengths
-                </div>
-                {evaluation && evaluation.strategicStrengths.length > 0 ? (
-                  <ul className="space-y-1.5 text-[var(--cf-text-secondary)]">
-                    {evaluation.strategicStrengths.slice(0, 3).map((s, i) => (
-                      <li key={i}>· {s}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-[var(--cf-text-muted)]">Evaluate concept to summarize strengths.</p>
-                )}
+              <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4">
+                <ExpandableFindingList
+                  title="Top Strategic Strengths"
+                  tone="positive"
+                  findings={reportOverviewFindings.strengths}
+                  defaultExpandAll={isPrinting}
+                  emptyText="Evaluate concept to summarize strengths."
+                />
               </div>
 
-              <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-2">
-                <div className="text-[11px] uppercase tracking-wider font-semibold text-[var(--cf-danger-text)]">
-                  Major Risks & Weaknesses
-                </div>
-                {evaluation && evaluation.strategicWeaknesses.length > 0 ? (
-                  <ul className="space-y-1.5 text-[var(--cf-text-secondary)]">
-                    {evaluation.strategicWeaknesses.slice(0, 3).map((w, i) => (
-                      <li key={i}>· {w}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-[var(--cf-text-muted)]">Evaluate concept to summarize risks.</p>
-                )}
+              <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4">
+                <ExpandableFindingList
+                  title="Major Risks & Weaknesses"
+                  tone="risk"
+                  findings={reportOverviewFindings.risks}
+                  defaultExpandAll={isPrinting}
+                  emptyText="Evaluate concept to summarize risks."
+                />
               </div>
 
-              <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-2">
-                <div className="text-[11px] uppercase tracking-wider font-semibold text-[var(--cf-gold-soft-text)]">
-                  Feasibility & Validation Focus
-                </div>
-                {evaluation?.conditionalFeasibility ? (
-                  <div className="space-y-1.5 text-[var(--cf-text-secondary)]">
-                    <p>{evaluation.conditionalFeasibility.budgetFitNote}</p>
-                    {evaluation.strategicValidationPlan?.lowCostValidationTests[0] && (
-                      <p className="text-[var(--cf-text)]">
-                        <span className="font-semibold">First Low-Cost Test:</span>{' '}
-                        {evaluation.strategicValidationPlan.lowCostValidationTests[0].testMethod}
-                      </p>
-                    )}
-                  </div>
-                ) : prototype ? (
-                  <p className="text-[var(--cf-text-secondary)]">
-                    Roadmap starts with {prototype.implementationRoadmap[0]?.phase} ({prototype.implementationRoadmap[0]?.timeframe}).
-                  </p>
-                ) : (
-                  <p className="text-[var(--cf-text-muted)]">
-                    Run evaluation or build prototype for validation tests.
-                  </p>
-                )}
+              <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4">
+                <ExpandableFindingList
+                  title="Validation & Feasibility Focus"
+                  tone="neutral"
+                  findings={
+                    reportOverviewFindings.actions.length > 0
+                      ? reportOverviewFindings.actions
+                      : prototype
+                        ? [
+                            {
+                              id: 'report-proto-start',
+                              categoryLabel: 'Roadmap Start',
+                              severity: 'info',
+                              summary: condenseToBullet(
+                                `${prototype.implementationRoadmap[0]?.phase || 'Pilot Phase'} (${prototype.implementationRoadmap[0]?.timeframe || 'TBD'})`,
+                                18
+                              ),
+                              reasoning:
+                                prototype.implementationRoadmap[0]?.milestones.join(' · '),
+                            },
+                          ]
+                        : []
+                  }
+                  defaultExpandAll={isPrinting}
+                  emptyText="Run evaluation or build prototype for validation tests."
+                />
               </div>
             </div>
           )}

@@ -655,8 +655,8 @@ export function ExperimentLabModule({
       <WorkflowStageHeader
         stageLabel="Research Resource · Human-AI Workbench"
         title="Experiment Lab"
-        description="Compare AI-Led, Human-Led, and Collaborative ideation alongside structured creativity conditions under matched brief rules. Supports repeated runs, standardized briefs, cross-browser blind rating packs, and descriptive dispersion statistics."
-        nextActionHint="Configure a standardized brief or execute single/repeated conditions, then run blind 4-criterion academic evaluation or export an anonymized rating pack."
+        description="Compare AI-Led, Human-Led, and Collaborative ideation under matched briefs with repeated runs, blind rating packs, and dispersion statistics."
+        nextActionHint="Run a condition or import a standardized brief, then conduct blind scoring or export anonymized rating packs."
         rightControls={
           <>
             <button

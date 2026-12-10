@@ -1,5 +1,13 @@
 # CollabForgeAI: Development Changelog
 
+## V2.2.0: Visual Brand Recognition, Progressive Disclosure & Concise Executive Presentation
+
+### Key Additions
+- **Authentic Brand Logo Integration:** Added free server-side logo proxy (`/api/brand-logo` in `server/brandLogo.ts` + `src/core/brandLogos.ts`) with domain resolution, memory + session caching, neutral light containers for Light/Dark legibility, side-by-side brand pairing (`×`), non-endorsement disclosures, and restrained initials fallbacks without broken images or paid subscriptions. Displayed across Discover, Ideate cards & comparisons, Evaluate, Devil's Advocate, Refine proposals, Concept Studio prototypes, and Strategy Reports.
+- **Individually Expandable Strategic Findings (Levels 1/2/3):** Introduced `ExpandableFinding` and `ExpandableFindingList` powered by pure zero-API summary derivation (`src/core/presentation.ts`) so every key finding, strength, risk, and next action renders as a concise ~10 to 20 word bullet that expands individually to inspect full reasoning, supporting/contradictory evidence, citations, and assumptions.
+- **Redesigned Collaboration Cards & Side-by-Side Comparison:** Simplified default cards to brand logo pair, concise metadata line, 1 to 2 sentence summary, up to 3 expandable findings, 1 primary CTA (`Evaluate Concept`), compact secondary controls, and 8 separate Level-3 detail accordions, plus multi-concept comparison in Ideate.
+- **Versioned Concise Executive Prompts:** Added executive conciseness guidance to `UNTRUSTED_DATA_DEFENSE` and bumped `PROMPT_VERSIONS` (`discovery-v1.2.0`, `research-v1.2.0`, `ideation-v2.2.0`, `baseline-v1.2.0`, `collab-expand-v2.2.0`, `eval-scoring-v2.2.0-v1.0.0`, `eval-criterion-v1.2.0-v1.0.0`, `devils-advocate-v1.2.0`, `refinement-v2.2.0`, `prototype-v2.2.0`, `report-v2.2.0`) to preserve experimental comparability.
+
 ## V2.1.0: Source Quality, Evidence Credibility, Blind Rating Packs & Experimental Rigor
 
 ### Key Additions

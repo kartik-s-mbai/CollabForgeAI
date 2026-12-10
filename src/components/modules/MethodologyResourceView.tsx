@@ -8,7 +8,6 @@ import {
   Users,
 } from 'lucide-react';
 import { IDEATION_MODE_METADATA, TECHNIQUE_METADATA } from '../../core/rubric';
-import { CHANGELOG_RELEASES, PLATFORM_LABEL, PLATFORM_VERSION } from '../../core/version';
 import { WorkflowStageHeader } from '../WorkflowChrome';
 
 interface MethodologyResourceViewProps {
@@ -52,8 +51,8 @@ export function MethodologyResourceView({
   return (
     <div className="space-y-8">
       <WorkflowStageHeader
-        stageLabel={`Resource · ${PLATFORM_LABEL} Architecture`}
-        title="Methodology & V2.0 Changelog"
+        stageLabel="Resource · Platform Architecture"
+        title="Methodology & Architecture"
         description="How CollabForgeAI combines live Google Search grounding, flexible human-AI authorship, Partner Replacement & Creative Diversity checks, and adversarial evaluation without fabricating evidence."
         rightControls={
           <>
@@ -182,48 +181,14 @@ export function MethodologyResourceView({
         </div>
       </section>
 
-      {/* Changelog & Platform Release History */}
+      {/* Known Academic Prototype Limitations */}
       <section className="space-y-4 border-t border-[var(--cf-border)] pt-8">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <div>
-            <h2 className="font-serif text-2xl font-medium text-[var(--cf-text)]">
-              Version History & Known Limitations
-            </h2>
-            <p className="text-xs text-[var(--cf-text-secondary)]">
-              Current runtime specification: CollabForgeAI v{PLATFORM_VERSION}.
-            </p>
-          </div>
-        </div>
-
-        <div className="grid gap-4 md:grid-cols-2">
-          {CHANGELOG_RELEASES.map((release) => (
-            <div
-              key={release.version}
-              className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5 space-y-2.5"
-            >
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-xs font-semibold text-[var(--cf-gold-text)]">
-                  {release.version}
-                </span>
-                <span className="text-xs font-medium text-[var(--cf-text)]">
-                  · {release.title}
-                </span>
-              </div>
-              <ul className="space-y-1.5 text-xs text-[var(--cf-text-secondary)]">
-                {release.highlights.map((h, i) => (
-                  <li key={i}>· {h}</li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </div>
-
-        <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 text-xs text-[var(--cf-text-secondary)] space-y-1">
+        <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-5 text-xs text-[var(--cf-text-secondary)] space-y-1.5">
           <div className="font-semibold text-[var(--cf-text)]">
             Known Academic Prototype Limitations
           </div>
-          <p>
-            Generated concepts, conditional feasibility notes, and GEO opportunities are hypothetical strategic analyses, never guaranteed market forecasts or measured AI visibility metrics. Saved Demonstration sessions illustrate the complete CollabForgeAI V2.0 workflow locally using synthetic/demonstration fixtures rather than live Google Search results.
+          <p className="leading-relaxed">
+            Generated concepts, conditional feasibility notes, and GEO opportunities are hypothetical strategic analyses, never guaranteed market forecasts or measured AI visibility metrics. Saved Demonstration sessions illustrate the complete CollabForgeAI workflow locally using preloaded demonstration data rather than live Google Search results.
           </p>
         </div>
       </section>

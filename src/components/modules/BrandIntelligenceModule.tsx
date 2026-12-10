@@ -25,7 +25,10 @@ import {
   apiDiscoveryQuestions,
   ApiClientError,
 } from '../../services/apiClient';
+import { deriveBrandProfileFindings } from '../../core/presentation';
 import { AiLoadingPanel, ApiEstimateNotice, ErrorBanner } from '../ErrorBanner';
+import { ExpandableFindingList } from '../ExpandableFinding';
+import { PartnerBrandLogo } from '../PartnerBrandLogo';
 import { InlineSourceLinks, SourceCardList } from '../SourcePresentation';
 import { UserEvidenceManager } from '../UserEvidenceManager';
 import {
@@ -762,28 +765,33 @@ export function BrandIntelligenceModule({
             </div>
           )}
 
-          {/* Profile Header + Confirm CTA Upfront */}
+          {/* Profile Header with Authentic Focal Brand Logo + Confirm CTA Upfront */}
           <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--cf-border)] pb-4">
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--cf-gold-text)] font-medium">
-                <span>
-                  {brandProfile.origin === 'human-authored'
-                    ? 'Manual Profile'
-                    : brandProfile.origin === 'hybrid'
-                      ? 'Hybrid Profile (AI + Edits)'
-                      : 'Grounded Brand Profile'}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="text-[var(--cf-text-muted)] font-normal">{brandProfile.modelUsed}</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono text-[var(--cf-gold-soft-text)]">
-                  {brandProfile.sources.length} Web Sources ·{' '}
-                  {(brandProfile.userEvidence || []).length} User Notes
-                </span>
+            <div className="flex items-start gap-3 min-w-0">
+              <PartnerBrandLogo
+                brandName={brief.primaryBrand || 'Brand'}
+                sources={brandProfile.sources}
+                size="lg"
+              />
+              <div className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--cf-gold-text)] font-medium">
+                  <span>
+                    {brandProfile.origin === 'human-authored'
+                      ? 'Manual Profile'
+                      : brandProfile.origin === 'hybrid'
+                        ? 'Hybrid Profile (AI + Edits)'
+                        : 'Grounded Brand Profile'}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono text-[var(--cf-gold-soft-text)]">
+                    {brandProfile.sources.length} Web Sources ·{' '}
+                    {(brandProfile.userEvidence || []).length} User Notes
+                  </span>
+                </div>
+                <h2 className="font-serif text-2xl sm:text-3xl font-medium text-[var(--cf-text)]">
+                  {brief.primaryBrand || 'Brand Profile'}
+                </h2>
               </div>
-              <h2 className="font-serif text-2xl sm:text-3xl font-medium text-[var(--cf-text)]">
-                {brief.primaryBrand || 'Brand Profile'}
-              </h2>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -808,13 +816,13 @@ export function BrandIntelligenceModule({
             </div>
           </div>
 
-          {/* STRATEGIC SUMMARY FIRST */}
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-1.5">
-              <h3 className="text-[11px] uppercase tracking-wider text-[var(--cf-gold-text)] font-medium">
-                Identity &amp; Positioning
-              </h3>
-              {editingProfile ? (
+          {/* LEVEL 2: CONCISE INDIVIDUALLY EXPANDABLE KEY FINDINGS (or Inline Edit Fields) */}
+          {editingProfile ? (
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-1.5">
+                <h3 className="text-[11px] uppercase tracking-wider text-[var(--cf-gold-text)] font-medium">
+                  Identity &amp; Positioning
+                </h3>
                 <AutoGrowTextarea
                   minRows={2}
                   value={brandProfile.brandIdentity}
@@ -823,18 +831,12 @@ export function BrandIntelligenceModule({
                   }
                   className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface)] p-2.5 text-xs text-[var(--cf-text)]"
                 />
-              ) : (
-                <p className="text-xs sm:text-sm leading-relaxed text-[var(--cf-text)]">
-                  {brandProfile.brandIdentity}
-                </p>
-              )}
-            </div>
+              </div>
 
-            <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-1.5">
-              <h3 className="text-[11px] uppercase tracking-wider text-[var(--cf-gold-text)] font-medium">
-                Target Consumers
-              </h3>
-              {editingProfile ? (
+              <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-1.5">
+                <h3 className="text-[11px] uppercase tracking-wider text-[var(--cf-gold-text)] font-medium">
+                  Target Consumers
+                </h3>
                 <AutoGrowTextarea
                   minRows={2}
                   value={brandProfile.targetConsumers}
@@ -843,13 +845,15 @@ export function BrandIntelligenceModule({
                   }
                   className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface)] p-2.5 text-xs text-[var(--cf-text)]"
                 />
-              ) : (
-                <p className="text-xs sm:text-sm leading-relaxed text-[var(--cf-text)]">
-                  {brandProfile.targetConsumers || 'No consumer details entered.'}
-                </p>
-              )}
+              </div>
             </div>
-          </div>
+          ) : (
+            <ExpandableFindingList
+              title="Key Brand Intelligence Findings"
+              subtitle="Click any finding to inspect supporting details, sources, and assumptions."
+              findings={deriveBrandProfileFindings(brandProfile)}
+            />
+          )}
 
           {/* Transparent Risk, Tension & Uncertainty Strip */}
           {(brandProfile.strategicContradictions.length > 0 ||

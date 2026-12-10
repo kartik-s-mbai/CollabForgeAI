@@ -1,6 +1,6 @@
-export const PLATFORM_VERSION = '2.1.0';
-export const PLATFORM_LABEL = 'CollabForgeAI V2.1';
-export const PROTOTYPE_EXPERIMENT_TAG = 'CollabForgeAI-V2.1';
+export const PLATFORM_VERSION = '2.2.0';
+export const PLATFORM_LABEL = 'CollabForgeAI';
+export const PROTOTYPE_EXPERIMENT_TAG = 'CollabForgeAI-V2.2';
 
 export interface ChangelogRelease {
   version: string;
@@ -9,6 +9,16 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
+  {
+    version: 'V2.2.0',
+    title: 'Authentic Brand Logos, Progressive Disclosure & Concise Executive Presentation',
+    highlights: [
+      'Free, zero-subscription authentic brand logo retrieval proxy with neutral Light/Dark containers, side-by-side pairing (×), non-endorsement notice, and graceful monogram fallbacks.',
+      'Three-level progressive information hierarchy (Headline -> 10 to 20 word individually expandable findings -> collapsed supporting evidence, citations, contradictions, and assumptions).',
+      'Redesigned collaboration cards with single primary CTA, 8 structured detail accordions, and interactive Side-by-Side Comparison view.',
+      'Streamlined Discover, Evaluate, Devil’s Advocate, Refine, Prototype, and Report layouts with bumped prompt versions enforcing concise executive prose.',
+    ],
+  },
   {
     version: 'V2.1.0',
     title: 'Source Quality, Evidence Credibility, Blind Rating Packs & Experimental Rigor',
