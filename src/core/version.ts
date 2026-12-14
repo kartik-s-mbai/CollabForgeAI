@@ -1,6 +1,6 @@
-export const PLATFORM_VERSION = '2.2.0';
+export const PLATFORM_VERSION = '2.2.1';
 export const PLATFORM_LABEL = 'CollabForgeAI';
-export const PROTOTYPE_EXPERIMENT_TAG = 'CollabForgeAI-V2.2';
+export const PROTOTYPE_EXPERIMENT_TAG = 'CollabForgeAI-V2.2.1';
 
 export interface ChangelogRelease {
   version: string;
@@ -9,6 +9,17 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
+  {
+    version: 'V2.2.1',
+    title: 'Final Quality Assurance & Reliability Patch',
+    highlights: [
+      'Originating criterion-to-finding attribution across Evaluate, Devil’s Advocate, Refine, and Report with multi-criterion support and General Strategic Finding fallback.',
+      'Expanded conservative 10-category deterministic source classification (distinguishing peer-reviewed research, academic institutions, collaborative references like Wikipedia, commercial/affiliate sites, and official researched-brand publications) plus safe inline Markdown rendering and non-duplicated source excerpts.',
+      'Strict separation of Creativity Methodology, Contributing Techniques, Creative Mechanism, and Ideation Origin with validation against recognized CollabForgeAI technique IDs.',
+      'Reassessment confirmation dialogs, preserved Evaluation History & Comparison with explicit change-context labels, evidence-reusing targeted criterion reassessment (1 API call by default), and clear RATE_LIMITED vs. QUOTA_EXCEEDED recovery.',
+      'Honest processing status without fabricated step completion, distinct Answered vs. Marked Unknown discovery question counts, consecutive report section numbering, and a complete 6-concept (2 Safe, 2 Balanced, 2 Bold) Saved Demonstration Session.',
+    ],
+  },
   {
     version: 'V2.2.0',
     title: 'Authentic Brand Logos, Progressive Disclosure & Concise Executive Presentation',

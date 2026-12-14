@@ -30,7 +30,8 @@ export type CreativityTechniqueId =
   | 'adaptive-combined'
   | 'baseline-direct'
   | 'human-supplied'
-  | 'collaborative-co-creation';
+  | 'collaborative-co-creation'
+  | 'unverified';
 
 export type EvidenceClassification =
   | 'Source-supported'
@@ -55,13 +56,16 @@ export type CriterionId =
 export type SubcriterionRating = 0 | 1 | 2 | 3 | 4 | null;
 
 export type SourceTypeCategory =
-  | 'Academic and peer-reviewed research'
+  | 'Peer-reviewed academic research'
+  | 'Academic institution publications'
   | 'Government and institutional publications'
   | 'Official company publications'
   | 'Established media and trade publications'
-  | 'Specialist blogs and publications'
+  | 'Specialist publications and blogs'
+  | 'Collaborative reference sources'
+  | 'Commercial and affiliate publications'
   | 'Forums and social media'
-  | 'Unclassified or insufficient information';
+  | 'Unclassified sources';
 
 export type EvidenceQualityRating =
   | 'Strong'
@@ -98,6 +102,7 @@ export interface GroundedSource {
   publisher?: string;
   publicationDate?: string;
   snippet?: string;
+  snippetType?: 'retrieved-excerpt' | 'ai-synthesis';
   sourceCategory?: SourceTypeCategory;
 }
 
@@ -125,10 +130,13 @@ export interface EvidenceClaim {
   sourceIds: string[];
 }
 
+export type PartnerPreferenceMode = 'preferred-only' | 'explore-alternatives';
+
 export interface BusinessBrief {
   primaryBrand: string;
   preferredPartner: string;
   preferredPartnerUnknown: boolean;
+  preferredPartnerMode?: PartnerPreferenceMode;
   businessObjective: string;
   targetAudience: string;
   targetAudienceUnknown: boolean;
@@ -222,6 +230,9 @@ export interface CollaborationConcept {
   primaryBrandContribution: string;
   partnerBrandContribution: string;
   techniqueUsed: CreativityTechniqueId;
+  generationCondition?: CreativityTechniqueId;
+  contributingTechniques?: CreativityTechniqueId[];
+  techniqueAttributionStatus?: 'verified' | 'unverified';
   creativeMechanismTag?: string;
   techniqueInfluenceDetail?: string;
   partnerReplacementCheck?: PartnerReplacementCheck;
@@ -329,17 +340,28 @@ export interface DevilsAdvocateCritique {
   researchDisclosure?: string;
 }
 
+export interface CriterionLinkedFinding {
+  text: string;
+  criterionIds: CriterionId[];
+  subcriterionIds?: string[];
+  isGeneral?: boolean;
+}
+
 export interface ConceptEvaluation {
   conceptId: string;
   versionNumber: number;
   evaluatedAt: string;
   modelUsed: string;
+  promptVersion?: string;
   rubricVersion: string;
   criteria: CriterionAssessment[];
   confidence: ConfidenceAssessment;
   strategicStrengths: string[];
   strategicWeaknesses: string[];
   recommendedValidationSteps: string[];
+  strategicStrengthFindings?: CriterionLinkedFinding[];
+  strategicWeaknessFindings?: CriterionLinkedFinding[];
+  recommendedActionFindings?: CriterionLinkedFinding[];
   conditionalFeasibility?: ConditionalFeasibilityAssessment;
   strategicValidationPlan?: StrategicValidationPlan;
   businessOutcomeFramework?: BusinessOutcomeFramework;
@@ -349,6 +371,28 @@ export interface ConceptEvaluation {
   needsReassessment?: boolean;
   reassessmentReason?: string;
   devilsAdvocate?: DevilsAdvocateCritique;
+}
+
+export type EvaluationChangeContext =
+  | 'initial'
+  | 'concept-refinement'
+  | 'evidence-update'
+  | 'targeted-criterion-reassessment'
+  | 'repeated-unchanged-concept';
+
+export interface EvaluationHistoryEntry {
+  id: string;
+  conceptId: string;
+  conceptVersion: number;
+  recordedAt: string;
+  changeContext: EvaluationChangeContext;
+  changeNote?: string;
+  targetedCriterionId?: CriterionId;
+  modelUsed: string;
+  promptVersion?: string;
+  rubricVersion: string;
+  weightsSnapshot: CriterionWeights;
+  evaluation: ConceptEvaluation;
 }
 
 export type CriterionWeights = Record<CriterionId, number>;
@@ -657,6 +701,7 @@ export interface SessionState {
   suggestedPartner: string;
   concepts: CollaborationConcept[];
   evaluations: Record<string, ConceptEvaluation>;
+  evaluationHistory?: Record<string, EvaluationHistoryEntry[]>;
   criterionWeights: CriterionWeights;
   versionHistory: Record<string, ConceptVersion[]>;
   activeConceptId: string | null;
@@ -673,6 +718,8 @@ export interface ApiErrorPayload {
   code:
     | 'MISSING_API_KEY'
     | 'INVALID_API_KEY'
+    | 'BILLING_ERROR'
+    | 'RATE_LIMITED'
     | 'QUOTA_EXCEEDED'
     | 'MODEL_UNAVAILABLE'
     | 'TIMEOUT'
@@ -682,5 +729,6 @@ export interface ApiErrorPayload {
     | 'NETWORK_ERROR'
     | 'INTERNAL_ERROR';
   retryable: boolean;
+  retryAfterSec?: number;
   details?: string;
 }

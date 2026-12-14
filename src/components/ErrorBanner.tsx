@@ -30,9 +30,30 @@ export function ErrorBanner({
     typeof error === 'object' && error !== null && 'retryable' in error
       ? (error as ApiClientError).retryable
       : true;
-  const isQuotaError =
+  const retryAfterSec =
+    typeof error === 'object' && error !== null && 'retryAfterSec' in error
+      ? (error as ApiClientError).retryAfterSec
+      : undefined;
+
+  const isRateLimited = code === 'RATE_LIMITED';
+  const isQuotaExceeded =
     code === 'QUOTA_EXCEEDED' ||
-    /quota|429|rate limit|resource_exhausted/i.test(message);
+    (!isRateLimited && /quota|resource_exhausted|daily limit/i.test(message));
+  const isBillingOrKeyError =
+    code === 'BILLING_ERROR' || code === 'INVALID_API_KEY';
+  const showDemoOption =
+    Boolean(onLoadDemoSession) &&
+    (isQuotaExceeded || isRateLimited || isBillingOrKeyError);
+
+  const heading = isQuotaExceeded
+    ? 'Gemini API Quota Exhausted'
+    : isRateLimited
+      ? 'Temporary API Rate Limit'
+      : isBillingOrKeyError
+        ? 'Gemini API Configuration Required'
+        : 'AI Request Failed';
+
+  const canRetry = Boolean(onRetry) && retryable && !isQuotaExceeded && !isBillingOrKeyError;
 
   return (
     <div
@@ -44,25 +65,35 @@ export function ErrorBanner({
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--cf-danger-text)]" />
           <div className="space-y-1.5 min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--cf-danger-text)] font-medium">
-              <span>AI Request Failed</span>
+              <span>{heading}</span>
               {code && (
                 <>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono">{code}</span>
                 </>
               )}
+              {isRateLimited && typeof retryAfterSec === 'number' && retryAfterSec > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono">Wait ~{retryAfterSec}s before retrying</span>
+                </>
+              )}
             </div>
             <p className="text-sm leading-relaxed text-[var(--cf-text)]">{message}</p>
             <p className="text-xs text-[var(--cf-text-secondary)]">
-              Your inputs and session state have been preserved.
-              {isQuotaError && onLoadDemoSession
-                ? ' You may also opt in to inspect a Saved Demonstration Session offline without replacing your stored brief unless you confirm.'
-                : ''}
+              Your existing inputs, concepts, evaluations, and session state have been preserved intact.
+              {isQuotaExceeded
+                ? ' Automatic retries were stopped to avoid wasting requests. Wait for quota reset, verify your Gemini API billing or project quota, or inspect the Saved Demonstration Session offline.'
+                : isRateLimited
+                  ? ' This appears to be a temporary rate limit. Wait briefly before retrying manually.'
+                  : showDemoOption
+                    ? ' You may also open the Saved Demonstration Session offline while resolving live API access.'
+                    : ''}
             </p>
           </div>
         </div>
         <div className="flex flex-wrap shrink-0 items-center gap-2">
-          {isQuotaError && onLoadDemoSession && (
+          {showDemoOption && onLoadDemoSession && (
             <button
               type="button"
               onClick={onLoadDemoSession}
@@ -72,7 +103,7 @@ export function ErrorBanner({
               Load Saved Demonstration Session
             </button>
           )}
-          {onRetry && retryable && (
+          {canRetry && onRetry && (
             <button
               type="button"
               onClick={onRetry}
@@ -153,6 +184,12 @@ interface AiLoadingPanelProps {
   title: string;
   stageDescription: string;
   substeps?: string[];
+  /**
+   * Only provide confirmedCompletedCount when the client genuinely knows how many
+   * sequential server requests have returned (e.g., batch repeat 1 of 3 completed).
+   * Never pass simulated timer-based progress.
+   */
+  confirmedCompletedCount?: number;
   activeStepIndex?: number;
 }
 
@@ -160,6 +197,7 @@ export function AiLoadingPanel({
   title,
   stageDescription,
   substeps = [],
+  confirmedCompletedCount,
   activeStepIndex,
 }: AiLoadingPanelProps) {
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -174,6 +212,15 @@ export function AiLoadingPanel({
 
   const mins = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
   const secs = String(elapsedSec % 60).padStart(2, '0');
+  const hasConfirmedSteps =
+    typeof confirmedCompletedCount === 'number' ||
+    typeof activeStepIndex === 'number';
+  const completedThreshold =
+    typeof confirmedCompletedCount === 'number'
+      ? confirmedCompletedCount
+      : typeof activeStepIndex === 'number'
+        ? activeStepIndex
+        : -1;
 
   return (
     <div
@@ -201,39 +248,50 @@ export function AiLoadingPanel({
       </div>
 
       {substeps.length > 0 && (
-        <div className="border-t border-[var(--cf-border)] pt-3 grid gap-2 sm:grid-cols-2">
-          {substeps.map((step, i) => {
-            const isCompleted =
-              typeof activeStepIndex === 'number' && i < activeStepIndex;
-            const isActive =
-              typeof activeStepIndex === 'number' && i === activeStepIndex;
-            return (
-              <div
-                key={i}
-                className={`text-xs flex items-center gap-2 ${
-                  isCompleted
-                    ? 'text-[var(--cf-ok-text)]'
-                    : isActive
-                      ? 'text-[var(--cf-text)] font-medium'
-                      : 'text-[var(--cf-text-secondary)]'
-                }`}
-              >
-                {isCompleted ? (
-                  <Check className="h-3.5 w-3.5 shrink-0 text-[var(--cf-ok-text)]" />
-                ) : (
-                  <span className="font-mono text-[var(--cf-gold-text)] shrink-0">
-                    0{i + 1}.
-                  </span>
-                )}
-                <span>{step}</span>
-              </div>
-            );
-          })}
+        <div className="border-t border-[var(--cf-border)] pt-3 space-y-2">
+          <div className="text-[11px] uppercase tracking-[0.14em] text-[var(--cf-text-muted)]">
+            {hasConfirmedSteps
+              ? 'Confirmed Workflow Stages'
+              : 'Planned Server Workflow Scope'}
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {substeps.map((step, i) => {
+              const isCompleted = hasConfirmedSteps && i < completedThreshold;
+              const isActive =
+                hasConfirmedSteps &&
+                typeof activeStepIndex === 'number' &&
+                i === activeStepIndex;
+              return (
+                <div
+                  key={i}
+                  className={`text-xs flex items-center gap-2 ${
+                    isCompleted
+                      ? 'text-[var(--cf-ok-text)]'
+                      : isActive
+                        ? 'text-[var(--cf-text)] font-medium'
+                        : 'text-[var(--cf-text-secondary)]'
+                  }`}
+                >
+                  {isCompleted ? (
+                    <Check className="h-3.5 w-3.5 shrink-0 text-[var(--cf-ok-text)]" />
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      className="text-[var(--cf-gold-text)] shrink-0"
+                    >
+                      ·
+                    </span>
+                  )}
+                  <span>{step}</span>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
       <p className="text-[11px] text-[var(--cf-text-muted)]">
-        Live Gemini workflow running: elapsed time updates in real time without fabricated progress percentages.
+        Server request in progress. Elapsed time reflects actual request duration; individual internal server substeps are not streamed until the response completes.
       </p>
     </div>
   );

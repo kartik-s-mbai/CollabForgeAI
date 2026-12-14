@@ -13,9 +13,12 @@ import {
 } from '../../core/conceptLifecycle';
 import {
   EVALUATION_RUBRIC,
+  getConceptMethodologyAttribution,
   IDEATION_MODE_METADATA,
   TECHNIQUE_METADATA,
 } from '../../core/rubric';
+import { formatPartnerPreferenceSummary } from '../../core/partnerPreference';
+import { buildConsecutiveReportSections } from '../../core/reportSections';
 import { calculateEvaluationScores, roundDisplayScore } from '../../core/scoring';
 import { formatSourceForDisplay } from '../../core/sources';
 import type {
@@ -195,6 +198,31 @@ export function StrategyReportModule({
     };
   }, [session.brandProfile, session.concepts, evaluation]);
 
+  const researchedBrands = useMemo(
+    () =>
+      [
+        session.brief.primaryBrand,
+        selectedConcept?.partnerBrand || '',
+        ...session.concepts.map((c) => c.partnerBrand),
+      ].filter(Boolean),
+    [session.brief.primaryBrand, selectedConcept?.partnerBrand, session.concepts]
+  );
+
+  const reportSections = useMemo(
+    () =>
+      buildConsecutiveReportSections({
+        hasBrandProfile: Boolean(session.brandProfile),
+        hasEvaluation: Boolean(selectedConcept && evaluation && scoreSummary),
+        hasCritique: Boolean(evaluation?.devilsAdvocate),
+        hasMultipleVersions: versions.length > 1,
+        hasPrototype: Boolean(prototype),
+      }),
+    [session.brandProfile, selectedConcept, evaluation, scoreSummary, versions.length, prototype]
+  );
+
+  const sectionNumberOf = (key: DossierSectionKey): string =>
+    reportSections.numberByKey[key] || '';
+
   // Distinct user-provided research, source URLs & strategic insights
   const allUserEvidence = useMemo(() => {
     const items: Array<{ scope: string; item: UserEvidenceItem }> = [];
@@ -261,10 +289,13 @@ export function StrategyReportModule({
       });
     }
 
+    let mdSectionIndex = 0;
+    const nextMdNum = () => ++mdSectionIndex;
+
     const advocateLines: string[] = [];
     if (evaluation?.devilsAdvocate) {
       const da = evaluation.devilsAdvocate;
-      advocateLines.push(`## 4. Strategic Devil's Advocate Critique`);
+      advocateLines.push(`## ${nextMdNum()}. Strategic Devil's Advocate Critique`);
       if (da.researchDisclosure) {
         advocateLines.push(`> Disclosure: ${da.researchDisclosure}`);
       }
@@ -278,7 +309,7 @@ export function StrategyReportModule({
         `### Adversarial Sources (${da.sources.length})`,
         ...(da.sources.length > 0
           ? da.sources.map((s) => {
-              const d = formatSourceForDisplay(s);
+              const d = formatSourceForDisplay(s, { researchedBrands });
               return `- [${d.id} · ${d.sourceCategory}] ${d.displayTitle}${d.publisherLabel ? ` (${d.publisherLabel})` : ''}${d.publicationDate ? ` · ${d.publicationDate}` : ''} | ${d.href}`;
             })
           : ['None retrieved.']),
@@ -294,10 +325,31 @@ export function StrategyReportModule({
         }`
       : '';
 
+    const selectedAttr = selectedConcept
+      ? getConceptMethodologyAttribution(selectedConcept)
+      : null;
+
+    // Reset counter so top-level sections are numbered strictly 1, 2, 3...
+    mdSectionIndex = 0;
+    const numBrief = nextMdNum();
+    const numConcept = nextMdNum();
+    const numEval = nextMdNum();
+    const numAdvocate = evaluation?.devilsAdvocate ? nextMdNum() : null;
+    const numUserEv = nextMdNum();
+    const numSources = nextMdNum();
+
+    const numberedAdvocateLines =
+      numAdvocate !== null && advocateLines.length > 0
+        ? [`## ${numAdvocate}. Strategic Devil's Advocate Critique`, ...advocateLines.slice(1)]
+        : [];
+
+    const partnerSummary = formatPartnerPreferenceSummary(session.brief);
+
     const lines: string[] = [
       `# CollabForgeAI: Strategic Collaboration Report`,
       `Platform: CollabForgeAI | Generated: ${new Date().toISOString()}`,
       `Focal Brand: ${session.brief.primaryBrand || 'Unspecified'}`,
+      `Preferred Partner: ${partnerSummary.label}`,
       ...(session.isDemoSession
         ? [`> PROVENANCE NOTICE: Saved Demonstration Data (Not Live Web Research).`]
         : []),
@@ -305,7 +357,8 @@ export function StrategyReportModule({
       `## Executive Synthesis`,
       session.reportSummary || 'Not yet generated.',
       '',
-      `## 1. Business Brief`,
+      `## ${numBrief}. Business Brief`,
+      `- Preferred Partner: ${partnerSummary.label}`,
       `- Objective: ${session.brief.businessObjective}`,
       `- Target Audience: ${session.brief.targetAudienceUnknown ? 'Unknown' : session.brief.targetAudience}`,
       `- Geographic Market: ${session.brief.geographicMarketUnknown ? 'Unknown' : session.brief.geographicMarket}`,
@@ -314,16 +367,20 @@ export function StrategyReportModule({
       `- Risk Tolerance: ${session.brief.riskTolerance}`,
       `- Constraints: ${session.brief.brandValuesAndConstraints}`,
       '',
-      `## 2. Selected Collaboration Concept (Hypothetical)`,
-      selectedConcept
-        ? `**${selectedConcept.conceptName}** (${session.brief.primaryBrand} × ${selectedConcept.partnerBrand}) | Origin: ${IDEATION_MODE_METADATA[inferConceptIdeationMode(selectedConcept)].shortLabel} | Human contributions: ${countContributionsByActor(selectedConcept).human} | AI contributions: ${countContributionsByActor(selectedConcept).ai}\n${selectedConcept.description}${
+      `## ${numConcept}. Selected Collaboration Concept (Hypothetical)`,
+      selectedConcept && selectedAttr
+        ? `**${selectedConcept.conceptName}** (${session.brief.primaryBrand} × ${selectedConcept.partnerBrand}) | Creativity Methodology: ${selectedAttr.methodologyLabel}${
+            selectedAttr.creativeMechanism
+              ? ` | Creative Mechanism: ${selectedAttr.creativeMechanism}`
+              : ''
+          } | Origin: ${IDEATION_MODE_METADATA[inferConceptIdeationMode(selectedConcept)].shortLabel} | Human contributions: ${countContributionsByActor(selectedConcept).human} | AI contributions: ${countContributionsByActor(selectedConcept).ai}\n${selectedConcept.description}${
             selectedConcept.partnerReplacementCheck
               ? `\n\nPartner Replacement Check: ${selectedConcept.partnerReplacementCheck.assessmentSummary}`
               : ''
           }${originalityMd}`
         : 'No concept selected.',
       '',
-      `## 3. Evaluation Summary (${scoreSummary?.rubricVersion || 'v1.0.0'})`,
+      `## ${numEval}. Evaluation Summary (${scoreSummary?.rubricVersion || 'v1.0.0'})`,
       scoreSummary
         ? `- Model Audit: ${evaluation?.modelUsed || 'N/A'}\n- Assessment Status: ${
             scoreSummary.overallStatus === 'complete'
@@ -349,8 +406,8 @@ export function StrategyReportModule({
         : 'No formal evaluation recorded.',
       '',
       ...subcriterionLines,
-      ...advocateLines,
-      `## 5. User-Provided Research, URLs & Strategic Insights`,
+      ...numberedAdvocateLines,
+      `## ${numUserEv}. User-Provided Research, URLs & Strategic Insights`,
       ...(allUserEvidence.length > 0
         ? allUserEvidence.map(
             (e, i) =>
@@ -358,10 +415,10 @@ export function StrategyReportModule({
           )
         : ['None recorded.']),
       '',
-      `## 6. Independently Researched Grounding Sources (Google Search)`,
+      `## ${numSources}. Independently Researched Grounding Sources (Google Search)`,
       ...(allSources.length > 0
         ? allSources.map((s, i) => {
-            const d = formatSourceForDisplay(s);
+            const d = formatSourceForDisplay(s, { researchedBrands });
             return `${i + 1}. [${d.id} · ${s.stages.join(', ')} · ${d.sourceCategory}] ${d.displayTitle}${d.publisherLabel ? ` (${d.publisherLabel})` : ''}${d.publicationDate ? ` · ${d.publicationDate}` : ''} | ${d.href}${
               d.snippet ? `\n   Excerpt: ${d.snippet}` : ''
             }`;
@@ -377,16 +434,10 @@ export function StrategyReportModule({
 
   const jumpLinks = [
     { href: '#exec-summary', label: 'Executive Summary' },
-    { href: '#brief-section', label: '01 Brief' },
-    ...(session.brandProfile ? [{ href: '#brand-section', label: '02 Brand Profile' }] : []),
-    { href: '#portfolio-section', label: '03 Portfolio' },
-    ...(selectedConcept && evaluation && scoreSummary
-      ? [{ href: '#eval-section', label: '04 Evaluation' }]
-      : []),
-    ...(evaluation?.devilsAdvocate ? [{ href: '#critique-section', label: '05 Critique' }] : []),
-    ...(versions.length > 1 ? [{ href: '#versions-section', label: '06 Versions' }] : []),
-    ...(prototype ? [{ href: '#proto-section', label: '07 Prototype' }] : []),
-    { href: '#sources-section', label: '08 Sources & Limits' },
+    ...reportSections.sections.map((sec) => ({
+      href: `#${sec.anchorId}`,
+      label: sec.jumpLabel,
+    })),
   ];
 
   const isSectionOpen = (key: DossierSectionKey) =>
@@ -701,62 +752,78 @@ export function StrategyReportModule({
             </span>
           </div>
 
-          {/* 01. Business Brief */}
+          {/* Business Brief */}
           <div id="brief-section" className="scroll-mt-6">
-            <ExpandablePanel
-              title="01. Confirmed Business Brief & Constraints"
-              subtitle={`${session.brief.primaryBrand || 'Brand'} · ${session.brief.riskTolerance} risk · ${session.brief.budgetRange || 'Budget open'}${session.brief.timeRequirements ? ` · Timeline: ${session.brief.timeRequirements}` : ''}`}
-              open={isSectionOpen('brief')}
-              onOpenChange={(next) => setSectionOpen('brief', next)}
-            >
-              <dl className="grid gap-4 sm:grid-cols-2 text-xs">
-                <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4">
-                  <dt className="text-[var(--cf-gold-text)] font-medium mb-1">Business Objective</dt>
-                  <dd className="text-[var(--cf-text)] leading-relaxed">
-                    {session.brief.businessObjective || 'Not specified'}
-                  </dd>
-                </div>
-                <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4">
-                  <dt className="text-[var(--cf-gold-text)] font-medium mb-1">Target Audience & Market</dt>
-                  <dd className="text-[var(--cf-text)] leading-relaxed">
-                    {session.brief.targetAudienceUnknown
-                      ? 'Audience marked Unknown'
-                      : session.brief.targetAudience || 'Not specified'}{' '}
-                    ·{' '}
-                    {session.brief.geographicMarketUnknown
-                      ? 'Market marked Unknown'
-                      : session.brief.geographicMarket || 'Not specified'}
-                  </dd>
-                </div>
-                <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4">
-                  <dt className="text-[var(--cf-gold-text)] font-medium mb-1">
-                    Budget, Timeline & Risk Posture
-                  </dt>
-                  <dd className="text-[var(--cf-text)] leading-relaxed">
-                    {session.brief.budgetRange || 'Unknown'} ({session.brief.budgetFlexibility}) · Risk:{' '}
-                    {session.brief.riskTolerance} · Format: {session.brief.collaborationType}
-                    {session.brief.timeRequirements
-                      ? ` · Timeline: ${session.brief.timeRequirements}`
-                      : ''}
-                  </dd>
-                </div>
-                <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4">
-                  <dt className="text-[var(--cf-gold-text)] font-medium mb-1">
-                    Brand Values & Non-Negotiables
-                  </dt>
-                  <dd className="text-[var(--cf-text)] leading-relaxed">
-                    {session.brief.brandValuesAndConstraints || 'None specified'}
-                  </dd>
-                </div>
-              </dl>
-            </ExpandablePanel>
+            {(() => {
+              const briefPartnerSummary = formatPartnerPreferenceSummary(session.brief);
+              return (
+                <ExpandablePanel
+                  title={`${sectionNumberOf('brief')}. Confirmed Business Brief & Constraints`}
+                  subtitle={`${session.brief.primaryBrand || 'Brand'}${briefPartnerSummary.activePartner ? ` × ${briefPartnerSummary.activePartner} (${briefPartnerSummary.shortLabel})` : ''} · ${session.brief.riskTolerance} risk · ${session.brief.budgetRange || 'Budget open'}${session.brief.timeRequirements ? ` · Timeline: ${session.brief.timeRequirements}` : ''}`}
+                  open={isSectionOpen('brief')}
+                  onOpenChange={(next) => setSectionOpen('brief', next)}
+                >
+                  <dl className="grid gap-4 sm:grid-cols-2 text-xs">
+                    <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4">
+                      <dt className="text-[var(--cf-gold-text)] font-medium mb-1">Business Objective</dt>
+                      <dd className="text-[var(--cf-text)] leading-relaxed">
+                        {session.brief.businessObjective || 'Not specified'}
+                      </dd>
+                    </div>
+                    <div
+                      data-testid="report-brief-partner"
+                      className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4"
+                    >
+                      <dt className="text-[var(--cf-gold-text)] font-medium mb-1">
+                        Preferred Partner &amp; Discovery Mode
+                      </dt>
+                      <dd className="text-[var(--cf-text)] leading-relaxed">
+                        {briefPartnerSummary.label}
+                      </dd>
+                    </div>
+                    <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4">
+                      <dt className="text-[var(--cf-gold-text)] font-medium mb-1">Target Audience &amp; Market</dt>
+                      <dd className="text-[var(--cf-text)] leading-relaxed">
+                        {session.brief.targetAudienceUnknown
+                          ? 'Audience marked Unknown'
+                          : session.brief.targetAudience || 'Not specified'}{' '}
+                        ·{' '}
+                        {session.brief.geographicMarketUnknown
+                          ? 'Market marked Unknown'
+                          : session.brief.geographicMarket || 'Not specified'}
+                      </dd>
+                    </div>
+                    <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4">
+                      <dt className="text-[var(--cf-gold-text)] font-medium mb-1">
+                        Budget, Timeline &amp; Risk Posture
+                      </dt>
+                      <dd className="text-[var(--cf-text)] leading-relaxed">
+                        {session.brief.budgetRange || 'Unknown'} ({session.brief.budgetFlexibility}) · Risk:{' '}
+                        {session.brief.riskTolerance} · Format: {session.brief.collaborationType}
+                        {session.brief.timeRequirements
+                          ? ` · Timeline: ${session.brief.timeRequirements}`
+                          : ''}
+                      </dd>
+                    </div>
+                    <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 sm:col-span-2">
+                      <dt className="text-[var(--cf-gold-text)] font-medium mb-1">
+                        Brand Values &amp; Non-Negotiables
+                      </dt>
+                      <dd className="text-[var(--cf-text)] leading-relaxed">
+                        {session.brief.brandValuesAndConstraints || 'None specified'}
+                      </dd>
+                    </div>
+                  </dl>
+                </ExpandablePanel>
+              );
+            })()}
           </div>
 
-          {/* 02. Brand Intelligence */}
+          {/* Brand Intelligence */}
           {session.brandProfile && (
             <div id="brand-section" className="scroll-mt-6">
               <ExpandablePanel
-                title="02. Brand Intelligence & Strategic Contradictions"
+                title={`${sectionNumberOf('brand')}. Brand Intelligence & Strategic Contradictions`}
                 subtitle={`${session.brandProfile.strategicContradictions.length} strategic tensions · Model: ${session.brandProfile.modelUsed}`}
                 open={isSectionOpen('brand')}
                 onOpenChange={(next) => setSectionOpen('brand', next)}
@@ -790,10 +857,10 @@ export function StrategyReportModule({
             </div>
           )}
 
-          {/* 03. Ideation Methodology & Portfolio */}
+          {/* Ideation Methodology & Portfolio */}
           <div id="portfolio-section" className="scroll-mt-6">
             <ExpandablePanel
-              title={`03. Ideation Methodology & Portfolio (${session.concepts.length})`}
+              title={`${sectionNumberOf('portfolio')}. Ideation Methodology & Portfolio (${session.concepts.length})`}
               subtitle={session.selectedTechniques
                 .map((t) => TECHNIQUE_METADATA[t]?.shortLabel || t)
                 .join(' + ')}
@@ -817,6 +884,7 @@ export function StrategyReportModule({
                     {session.concepts.map((c) => {
                       const mode = inferConceptIdeationMode(c);
                       const contribs = countContributionsByActor(c);
+                      const attr = getConceptMethodologyAttribution(c);
                       return (
                         <div key={c.id} className="p-4 text-xs space-y-1.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -834,11 +902,12 @@ export function StrategyReportModule({
                             </span>
                           </div>
                           <p className="text-[var(--cf-text-secondary)]">{c.description}</p>
-                          {c.creativeMechanismTag && (
-                            <p className="text-[11px] text-[var(--cf-gold-soft-text)]">
-                              Creative Mechanism: {c.creativeMechanismTag}
-                            </p>
-                          )}
+                          <p className="text-[11px] text-[var(--cf-gold-soft-text)]">
+                            Creativity Methodology: {attr.methodologyLabel}
+                            {attr.creativeMechanism
+                              ? ` · Creative Mechanism: ${attr.creativeMechanism}`
+                              : ''}
+                          </p>
                           {c.partnerReplacementCheck && (
                             <p className="text-[11px] text-[var(--cf-text-muted)]">
                               Partner Replacement Check: {c.partnerReplacementCheck.assessmentSummary}
@@ -868,11 +937,11 @@ export function StrategyReportModule({
             </ExpandablePanel>
           </div>
 
-          {/* 04. Full Evaluation Rubric, Conditional Feasibility, Validation Plan & Funnel */}
+          {/* Full Evaluation Rubric, Conditional Feasibility, Validation Plan & Funnel */}
           {selectedConcept && evaluation && scoreSummary && (
             <div id="eval-section" className="scroll-mt-6">
               <ExpandablePanel
-                title="04. Evidence-Based Evaluation & 18-Subcriterion Rubric Dossier"
+                title={`${sectionNumberOf('evaluation')}. Evidence-Based Evaluation & 18-Subcriterion Rubric Dossier`}
                 subtitle={`Rubric ${scoreSummary.rubricVersion} · Model: ${evaluation.modelUsed} · ${scoreSummary.ratedSubcriteriaCount}/${scoreSummary.totalSubcriteriaCount} assessed`}
                 open={isSectionOpen('evaluation')}
                 onOpenChange={(next) => setSectionOpen('evaluation', next)}
@@ -1085,6 +1154,7 @@ export function StrategyReportModule({
                                   <InlineSourceLinks
                                     sourceIds={sub.sourceIds}
                                     sources={evaluation.sources}
+                                    researchedBrands={researchedBrands}
                                   />
                                 )}
                               </div>
@@ -1099,11 +1169,11 @@ export function StrategyReportModule({
             </div>
           )}
 
-          {/* 05. Devil's Advocate */}
+          {/* Devil's Advocate */}
           {evaluation?.devilsAdvocate && (
             <div id="critique-section" className="scroll-mt-6">
               <ExpandablePanel
-                title="05. Strategic Devil's Advocate Critique"
+                title={`${sectionNumberOf('critique')}. Strategic Devil's Advocate Critique`}
                 subtitle={`Model: ${evaluation.devilsAdvocate.modelUsed} · ${evaluation.devilsAdvocate.sources.length} adversarial sources`}
                 open={isSectionOpen('critique')}
                 onOpenChange={(next) => setSectionOpen('critique', next)}
@@ -1144,7 +1214,10 @@ export function StrategyReportModule({
                       <div className="text-[var(--cf-gold-text)] font-medium">
                         Adversarial Research Sources ({evaluation.devilsAdvocate.sources.length})
                       </div>
-                      <InlineSourceLinks sources={evaluation.devilsAdvocate.sources} />
+                      <InlineSourceLinks
+                        sources={evaluation.devilsAdvocate.sources}
+                        researchedBrands={researchedBrands}
+                      />
                     </div>
                   )}
                 </div>
@@ -1152,11 +1225,11 @@ export function StrategyReportModule({
             </div>
           )}
 
-          {/* 06. Refinement Version History */}
+          {/* Refinement Version History */}
           {versions.length > 1 && (
             <div id="versions-section" className="scroll-mt-6">
               <ExpandablePanel
-                title={`06. Refinement Version History & Audit Metadata (${versions.length} versions)`}
+                title={`${sectionNumberOf('versions')}. Refinement Version History & Audit Metadata (${versions.length} versions)`}
                 subtitle={`Latest v${versions[versions.length - 1]?.versionNumber} · Scope & trade-off audit`}
                 open={isSectionOpen('versions')}
                 onOpenChange={(next) => setSectionOpen('versions', next)}
@@ -1192,11 +1265,11 @@ export function StrategyReportModule({
             </div>
           )}
 
-          {/* 07. Partial Prototype & GEO */}
+          {/* Partial Prototype & GEO */}
           {prototype && (
             <div id="proto-section" className="scroll-mt-6">
               <ExpandablePanel
-                title="07. Service Blueprint, Implementation Roadmap & Hypothetical GEO Plan"
+                title={`${sectionNumberOf('prototype')}. Service Blueprint, Implementation Roadmap & Hypothetical GEO Plan`}
                 subtitle={`Model: ${prototype.modelUsed} · ${prototype.implementationRoadmap.length} roadmap phases`}
                 open={isSectionOpen('prototype')}
                 onOpenChange={(next) => setSectionOpen('prototype', next)}
@@ -1238,10 +1311,10 @@ export function StrategyReportModule({
             </div>
           )}
 
-          {/* 08. Stage-Grouped Sources Bibliography & Limitations */}
+          {/* Stage-Grouped Sources Bibliography & Limitations */}
           <div id="sources-section" className="scroll-mt-6">
             <ExpandablePanel
-              title={`08. Provenance-Separated Sources by Stage (${allSources.length}) & Methodology Limitations`}
+              title={`${sectionNumberOf('sources')}. Provenance-Separated Sources by Stage (${allSources.length}) & Methodology Limitations`}
               subtitle={`${sourcesByStage.length} research stages · ${allUserEvidence.length} user-supplied evidence items`}
               open={isSectionOpen('sources')}
               onOpenChange={(next) => setSectionOpen('sources', next)}
@@ -1297,7 +1370,10 @@ export function StrategyReportModule({
                           <div className="text-xs font-semibold text-[var(--cf-text)] border-b border-[var(--cf-border)] pb-1">
                             {group.stage} Stage ({group.sources.length})
                           </div>
-                          <SourceCardList sources={group.sources} />
+                          <SourceCardList
+                            sources={group.sources}
+                            researchedBrands={researchedBrands}
+                          />
                         </div>
                       ))}
                     </div>

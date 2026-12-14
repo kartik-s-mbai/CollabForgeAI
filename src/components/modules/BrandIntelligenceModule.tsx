@@ -16,6 +16,7 @@ import type {
   BusinessBrief,
   CollaborationType,
   DiscoveryQuestion,
+  PartnerPreferenceMode,
   RiskTolerance,
   StrategicContradiction,
   UserEvidenceItem,
@@ -25,6 +26,7 @@ import {
   apiDiscoveryQuestions,
   ApiClientError,
 } from '../../services/apiClient';
+import { summarizeDiscoveryQuestionStatus } from '../../core/discoveryStatus';
 import { deriveBrandProfileFindings } from '../../core/presentation';
 import { AiLoadingPanel, ApiEstimateNotice, ErrorBanner } from '../ErrorBanner';
 import { ExpandableFindingList } from '../ExpandableFinding';
@@ -183,9 +185,13 @@ export function BrandIntelligenceModule({
   };
 
   const hasCoreInputs = Boolean(brief.primaryBrand.trim() && brief.businessObjective.trim());
-  const answeredCount = discoveryQuestions.filter(
-    (q) => q.markedUnknown || q.answer.trim().length > 0
-  ).length;
+  const questionStatus = summarizeDiscoveryQuestionStatus(discoveryQuestions);
+  const researchedBrands = [
+    brief.primaryBrand,
+    !brief.preferredPartnerUnknown && brief.preferredPartner
+      ? brief.preferredPartner
+      : '',
+  ].filter(Boolean);
 
   const parametersSummaryParts: string[] = [
     `${brief.riskTolerance} risk`,
@@ -295,9 +301,14 @@ export function BrandIntelligenceModule({
                 <input
                   type="checkbox"
                   checked={brief.preferredPartnerUnknown}
-                  onChange={(e) =>
-                    setField('preferredPartnerUnknown', e.target.checked)
-                  }
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    onUpdateBrief({
+                      ...brief,
+                      preferredPartnerUnknown: checked,
+                      preferredPartner: checked ? '' : brief.preferredPartner,
+                    });
+                  }}
                   className="accent-[var(--cf-gold)]"
                 />
                 Open / Unknown
@@ -308,10 +319,65 @@ export function BrandIntelligenceModule({
               type="text"
               disabled={brief.preferredPartnerUnknown}
               value={brief.preferredPartnerUnknown ? '' : brief.preferredPartner}
-              onChange={(e) => setField('preferredPartner', e.target.value)}
+              onChange={(e) => {
+                const nextPartner = e.target.value;
+                onUpdateBrief({
+                  ...brief,
+                  preferredPartner: nextPartner,
+                  preferredPartnerUnknown: false,
+                  preferredPartnerMode:
+                    brief.preferredPartnerMode || 'preferred-only',
+                });
+              }}
               placeholder="Leave blank for open discovery"
               className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3.5 py-2 text-sm text-[var(--cf-text)] placeholder:text-[var(--cf-text-muted)]/60 disabled:opacity-45 focus:border-[var(--cf-gold)] focus:outline-none"
             />
+            {!brief.preferredPartnerUnknown && brief.preferredPartner.trim() && (
+              <div
+                data-testid="discover-partner-mode"
+                className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-2.5 space-y-2"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  {(
+                    [
+                      {
+                        id: 'preferred-only',
+                        label: 'Preferred Partner Only (Default)',
+                      },
+                      {
+                        id: 'explore-alternatives',
+                        label: 'Explore Alternatives',
+                      },
+                    ] as Array<{ id: PartnerPreferenceMode; label: string }>
+                  ).map((opt) => {
+                    const currentMode: PartnerPreferenceMode =
+                      brief.preferredPartnerMode || 'preferred-only';
+                    const active = currentMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setField('preferredPartnerMode', opt.id)}
+                        className={`border px-2.5 py-1 text-[11px] transition-colors ${
+                          active
+                            ? 'border-[var(--cf-gold)] bg-[var(--cf-gold-soft-bg)] text-[var(--cf-text)] font-medium'
+                            : 'border-[var(--cf-border)] bg-[var(--cf-surface)] text-[var(--cf-text-muted)] hover:text-[var(--cf-text)]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] leading-relaxed text-[var(--cf-text-muted)]">
+                  {(brief.preferredPartnerMode || 'preferred-only') ===
+                  'preferred-only'
+                    ? `All 6 generated concepts in Ideate will pair ${brief.primaryBrand.trim() || 'your brand'} with ${brief.preferredPartner.trim()}, diversifying formats and mechanisms.`
+                    : `Ideate will prioritize ${brief.preferredPartner.trim()} while also surfacing strategically relevant alternative partners.`}
+                </p>
+              </div>
+            )}
           </div>
         </div>
 
@@ -624,7 +690,6 @@ export function BrandIntelligenceModule({
         <AiLoadingPanel
           title="Analyzing Brief for Strategic Gaps"
           stageDescription="Identifying missing context or implicit tensions to suggest targeted clarifying questions."
-          activeStepIndex={0}
         />
       )}
 
@@ -634,8 +699,11 @@ export function BrandIntelligenceModule({
           title={`Clarifying Questions (${discoveryQuestions.length})`}
           subtitle="Contextually tailored to ambiguities or open variables in your brief."
           rightSummary={
-            <span className="font-mono text-[11px] text-[var(--cf-gold-soft-text)]">
-              {answeredCount}/{discoveryQuestions.length} answered
+            <span
+              data-testid="discovery-questions-status"
+              className="font-mono text-[11px] text-[var(--cf-gold-soft-text)]"
+            >
+              {questionStatus.summaryLabel}
             </span>
           }
         >
@@ -1356,7 +1424,11 @@ export function BrandIntelligenceModule({
                     No web grounding sources attached yet.
                   </p>
                 ) : (
-                  <SourceCardList sources={brandProfile.sources} compact />
+                  <SourceCardList
+                    sources={brandProfile.sources}
+                    researchedBrands={researchedBrands}
+                    compact
+                  />
                 )}
               </div>
             </div>

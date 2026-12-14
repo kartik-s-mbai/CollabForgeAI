@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, HelpCircle } from 'lucide-react';
 import type { BusinessBrief } from '../core/types';
+import { formatPartnerPreferenceSummary } from '../core/partnerPreference';
 
 interface AutoGrowTextareaProps
   extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {
@@ -100,6 +101,8 @@ export function BriefContextStrip({
 
   if (!brief.primaryBrand && !brief.businessObjective) return null;
 
+  const partnerSummary = formatPartnerPreferenceSummary(brief);
+
   return (
     <div className="border-b border-[var(--cf-border)] pb-3 space-y-2.5 text-xs text-[var(--cf-text-secondary)]">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -107,6 +110,24 @@ export function BriefContextStrip({
           <span className="text-[var(--cf-gold-text)] font-semibold whitespace-nowrap">
             {brief.primaryBrand || 'Unspecified Brand'}
           </span>
+          {partnerSummary.activePartner && (
+            <>
+              <span aria-hidden="true" className="text-[var(--cf-border)]">
+                ×
+              </span>
+              <span
+                data-testid="brief-strip-partner"
+                className="text-[var(--cf-gold-soft-text)] whitespace-nowrap"
+              >
+                <strong className="font-semibold text-[var(--cf-text)]">
+                  {partnerSummary.activePartner}
+                </strong>{' '}
+                <span className="text-[var(--cf-text-muted)]">
+                  ({partnerSummary.shortLabel})
+                </span>
+              </span>
+            </>
+          )}
           {brief.businessObjective && (
             <>
               <span aria-hidden="true" className="text-[var(--cf-border)]">
@@ -158,7 +179,11 @@ export function BriefContextStrip({
       </div>
 
       {showSnapshot && (
-        <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-3.5 grid gap-3 sm:grid-cols-3 text-[11px]">
+        <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-3.5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-[11px]">
+          <div>
+            <span className="text-[var(--cf-text-muted)] block">Preferred Partner</span>
+            <span className="text-[var(--cf-text)]">{partnerSummary.label}</span>
+          </div>
           <div>
             <span className="text-[var(--cf-text-muted)] block">Target Audience</span>
             <span className="text-[var(--cf-text)]">

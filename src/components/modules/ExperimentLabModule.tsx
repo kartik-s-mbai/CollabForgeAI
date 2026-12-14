@@ -25,6 +25,10 @@ import {
   groupRepeatedExperimentRuns,
 } from '../../core/experimentPacks';
 import {
+  getActivePreferredPartner,
+  getEffectivePartnerMode,
+} from '../../core/partnerPreference';
+import {
   HUMAN_ACADEMIC_EVALUATION_RUBRIC,
   IDEATION_MODE_METADATA,
   RUBRIC_VERSION,
@@ -216,10 +220,21 @@ export function ExperimentLabModule({
         setRepeatProgress(totalRuns > 1 ? { current: i, total: totalRuns } : null);
         const startedAt = Date.now();
         try {
+          const activePartner = getActivePreferredPartner(brief);
+          const effectivePartnerMode = getEffectivePartnerMode(
+            brief,
+            undefined,
+            activePartner
+          );
           const res = await apiGenerateCollaborations({
             brief,
             brandProfile,
             techniques: [selectedTechnique],
+            suggestedPartner: activePartner || undefined,
+            partnerPreferenceMode:
+              effectivePartnerMode === 'autonomous'
+                ? undefined
+                : effectivePartnerMode,
             count: ideaCount,
             groundedResearch: groundedResearchEnabled,
             dedupKey: `experiment-${selectedTechnique}-${repeatGroupId || Date.now()}-${i}`,

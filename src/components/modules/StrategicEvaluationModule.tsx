@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -7,12 +7,14 @@ import {
   ChevronUp,
   GitBranch,
   HelpCircle,
+  History,
   Layers,
   Plus,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
   Sparkles,
+  X,
 } from 'lucide-react';
 import {
   PolarAngleAxis,
@@ -28,8 +30,13 @@ import {
   inferConceptIdeationMode,
 } from '../../core/conceptLifecycle';
 import {
+  compareEvaluationHistoryEntries,
+  EVALUATION_CHANGE_CONTEXT_LABELS,
+} from '../../core/evaluationHistory';
+import {
   DEFAULT_CRITERION_WEIGHTS,
   EVALUATION_RUBRIC,
+  getCriterionLabel,
   IDEATION_MODE_METADATA,
   RATING_LABELS,
 } from '../../core/rubric';
@@ -46,6 +53,8 @@ import type {
   CriterionId,
   CriterionWeights,
   DevilsAdvocateCritique,
+  EvaluationChangeContext,
+  EvaluationHistoryEntry,
   SubcriterionAssessment,
   UserEvidenceItem,
 } from '../../core/types';
@@ -81,9 +90,18 @@ interface StrategicEvaluationModuleProps {
   concepts: CollaborationConcept[];
   activeConceptId: string | null;
   evaluations: Record<string, ConceptEvaluation>;
+  evaluationHistory: Record<string, EvaluationHistoryEntry[]>;
   weights: CriterionWeights;
   onSelectActiveConcept: (id: string) => void;
-  onSaveEvaluation: (conceptId: string, evaluation: ConceptEvaluation) => void;
+  onSaveEvaluation: (
+    conceptId: string,
+    evaluation: ConceptEvaluation,
+    meta?: {
+      changeContext?: EvaluationChangeContext;
+      changeNote?: string;
+      targetedCriterionId?: CriterionId;
+    }
+  ) => void;
   onSaveDevilsAdvocate: (conceptId: string, critique: DevilsAdvocateCritique) => void;
   onUpdateConceptUserEvidence: (conceptId: string, items: UserEvidenceItem[]) => void;
   onUpdateWeights: (weights: CriterionWeights) => void;
@@ -92,6 +110,15 @@ interface StrategicEvaluationModuleProps {
   onGoToIdeation: () => void;
   onLoadDemoSession?: () => void;
 }
+
+type PendingReassessmentRequest =
+  | { kind: 'full' }
+  | {
+      kind: 'criterion';
+      criterionId: CriterionId;
+      optionalEvidenceItem?: UserEvidenceItem;
+      fetchFreshWebResearch: boolean;
+    };
 
 type EvaluationTab = 'rubric' | 'advocate' | 'weights-sources' | 'compare';
 
@@ -159,6 +186,7 @@ export function StrategicEvaluationModule({
   concepts,
   activeConceptId,
   evaluations,
+  evaluationHistory,
   weights,
   onSelectActiveConcept,
   onSaveEvaluation,
@@ -171,10 +199,19 @@ export function StrategicEvaluationModule({
   onLoadDemoSession,
 }: StrategicEvaluationModuleProps) {
   const { isDark } = useTheme();
+  const inFlightRef = useRef(false);
   const [loadingMode, setLoadingMode] = useState<'evaluate' | 'advocate' | null>(null);
   const [reassessingCriterionId, setReassessingCriterionId] = useState<CriterionId | null>(
     null
   );
+  const [lastAttemptedAction, setLastAttemptedAction] = useState<
+    | { kind: 'full' }
+    | { kind: 'advocate' }
+    | { kind: 'criterion'; criterionId: CriterionId; fetchFreshWebResearch: boolean }
+    | null
+  >(null);
+  const [pendingConfirm, setPendingConfirm] =
+    useState<PendingReassessmentRequest | null>(null);
   const [error, setError] = useState<ApiClientError | Error | string | null>(null);
   const [activeTab, setActiveTab] = useState<EvaluationTab>('rubric');
 
@@ -199,6 +236,41 @@ export function StrategicEvaluationModule({
   const selectedConcept =
     activeConcepts.find((c) => c.id === activeConceptId) || activeConcepts[0] || null;
   const currentEval = selectedConcept ? evaluations[selectedConcept.id] : undefined;
+  const conceptHistoryEntries = useMemo(
+    () => (selectedConcept ? evaluationHistory[selectedConcept.id] || [] : []),
+    [selectedConcept, evaluationHistory]
+  );
+
+  const [compareFromId, setCompareFromId] = useState<string>('');
+  const [compareToId, setCompareToId] = useState<string>('');
+
+  useEffect(() => {
+    if (conceptHistoryEntries.length >= 2) {
+      setCompareFromId(conceptHistoryEntries[conceptHistoryEntries.length - 2].id);
+      setCompareToId(conceptHistoryEntries[conceptHistoryEntries.length - 1].id);
+    } else {
+      setCompareFromId('');
+      setCompareToId('');
+    }
+  }, [selectedConcept?.id, conceptHistoryEntries.length]);
+
+  const historyComparison = useMemo(() => {
+    if (conceptHistoryEntries.length < 2) return null;
+    const earlier =
+      conceptHistoryEntries.find((e) => e.id === compareFromId) ||
+      conceptHistoryEntries[conceptHistoryEntries.length - 2];
+    const later =
+      conceptHistoryEntries.find((e) => e.id === compareToId) ||
+      conceptHistoryEntries[conceptHistoryEntries.length - 1];
+    if (!earlier || !later || earlier.id === later.id) return null;
+    return compareEvaluationHistoryEntries(earlier, later);
+  }, [conceptHistoryEntries, compareFromId, compareToId]);
+
+  const researchedBrands = useMemo(
+    () =>
+      [brief.primaryBrand, selectedConcept?.partnerBrand || ''].filter(Boolean),
+    [brief.primaryBrand, selectedConcept?.partnerBrand]
+  );
 
   const scoreSummary = useMemo(() => {
     if (!currentEval) return null;
@@ -266,9 +338,11 @@ export function StrategicEvaluationModule({
     }));
   }, [scoreSummary]);
 
-  const handleRunEvaluation = async () => {
-    if (!selectedConcept) return;
+  const executeFullEvaluation = async () => {
+    if (!selectedConcept || inFlightRef.current) return;
+    inFlightRef.current = true;
     setError(null);
+    setLastAttemptedAction({ kind: 'full' });
     setLoadingMode('evaluate');
     try {
       const res = await apiEvaluateConcept({
@@ -288,13 +362,25 @@ export function StrategicEvaluationModule({
     } catch (err) {
       setError(err instanceof Error ? err : String(err));
     } finally {
+      inFlightRef.current = false;
       setLoadingMode(null);
     }
   };
 
+  const handleRunEvaluation = () => {
+    if (!selectedConcept || inFlightRef.current) return;
+    if (currentEval && currentEval.criteria.length > 0) {
+      setPendingConfirm({ kind: 'full' });
+      return;
+    }
+    void executeFullEvaluation();
+  };
+
   const handleRunDevilsAdvocate = async () => {
-    if (!selectedConcept) return;
+    if (!selectedConcept || inFlightRef.current) return;
+    inFlightRef.current = true;
     setError(null);
+    setLastAttemptedAction({ kind: 'advocate' });
     setLoadingMode('advocate');
     try {
       const res = await apiDevilsAdvocate({
@@ -307,16 +393,24 @@ export function StrategicEvaluationModule({
     } catch (err) {
       setError(err instanceof Error ? err : String(err));
     } finally {
+      inFlightRef.current = false;
       setLoadingMode(null);
     }
   };
 
-  const handleReassessCriterion = async (
+  const executeReassessCriterion = async (
     criterionId: CriterionId,
-    optionalEvidenceItem?: UserEvidenceItem
+    optionalEvidenceItem?: UserEvidenceItem,
+    fetchFreshWebResearch = false
   ) => {
-    if (!selectedConcept || !currentEval) return;
+    if (!selectedConcept || !currentEval || inFlightRef.current) return;
+    inFlightRef.current = true;
     setError(null);
+    setLastAttemptedAction({
+      kind: 'criterion',
+      criterionId,
+      fetchFreshWebResearch,
+    });
     setReassessingCriterionId(criterionId);
     try {
       const nextUserEvidence = optionalEvidenceItem
@@ -338,12 +432,27 @@ export function StrategicEvaluationModule({
         concept: conceptPayload,
         existingEvaluation: currentEval,
         criterionId,
+        fetchFreshWebResearch,
       });
 
-      onSaveEvaluation(selectedConcept.id, {
-        ...res.evaluation,
-        devilsAdvocate: currentEval.devilsAdvocate,
-      });
+      onSaveEvaluation(
+        selectedConcept.id,
+        {
+          ...res.evaluation,
+          devilsAdvocate: currentEval.devilsAdvocate,
+        },
+        {
+          changeContext: 'targeted-criterion-reassessment',
+          targetedCriterionId: criterionId,
+          changeNote: optionalEvidenceItem
+            ? `Added user evidence "${optionalEvidenceItem.title}" and reassessed ${getCriterionLabel(criterionId)}.`
+            : `Targeted reassessment of ${getCriterionLabel(criterionId)}${
+                fetchFreshWebResearch
+                  ? ' with fresh web search.'
+                  : ' reusing existing evaluation and concept evidence.'
+              }`,
+        }
+      );
 
       setExpandedCriteria((prev) => ({ ...prev, [criterionId]: true }));
       if (optionalEvidenceItem) {
@@ -356,14 +465,28 @@ export function StrategicEvaluationModule({
     } catch (err) {
       setError(err instanceof Error ? err : String(err));
     } finally {
+      inFlightRef.current = false;
       setReassessingCriterionId(null);
     }
   };
 
-  const handleSupplyEvidenceAndReassess = async (criterionId: CriterionId) => {
+  const requestReassessCriterion = (
+    criterionId: CriterionId,
+    optionalEvidenceItem?: UserEvidenceItem
+  ) => {
+    if (!selectedConcept || !currentEval || inFlightRef.current) return;
+    setPendingConfirm({
+      kind: 'criterion',
+      criterionId,
+      optionalEvidenceItem,
+      fetchFreshWebResearch: false,
+    });
+  };
+
+  const handleSupplyEvidenceAndReassess = (criterionId: CriterionId) => {
     const draft = criterionEvidenceDrafts[criterionId];
     if (!draft || (!draft.title.trim() && !draft.summary.trim() && !draft.url.trim())) {
-      await handleReassessCriterion(criterionId);
+      requestReassessCriterion(criterionId);
       return;
     }
 
@@ -379,7 +502,40 @@ export function StrategicEvaluationModule({
       addedAt: new Date().toISOString(),
     };
 
-    await handleReassessCriterion(criterionId, newItem);
+    requestReassessCriterion(criterionId, newItem);
+  };
+
+  const handleConfirmPendingReassessment = () => {
+    if (!pendingConfirm) return;
+    const req = pendingConfirm;
+    setPendingConfirm(null);
+    if (req.kind === 'full') {
+      void executeFullEvaluation();
+    } else {
+      void executeReassessCriterion(
+        req.criterionId,
+        req.optionalEvidenceItem,
+        req.fetchFreshWebResearch
+      );
+    }
+  };
+
+  const handleRetryLastError = () => {
+    if (!lastAttemptedAction) {
+      handleRunEvaluation();
+      return;
+    }
+    if (lastAttemptedAction.kind === 'advocate') {
+      void handleRunDevilsAdvocate();
+    } else if (lastAttemptedAction.kind === 'criterion') {
+      void executeReassessCriterion(
+        lastAttemptedAction.criterionId,
+        undefined,
+        lastAttemptedAction.fetchFreshWebResearch
+      );
+    } else {
+      void executeFullEvaluation();
+    }
   };
 
   const handleWeightChange = (id: CriterionId, rawValue: number) => {
@@ -488,7 +644,7 @@ export function StrategicEvaluationModule({
               aria-label="Select concept to evaluate"
               value={selectedConcept?.id || ''}
               onChange={(e) => onSelectActiveConcept(e.target.value)}
-              className="border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3.5 py-2.5 text-xs text-[var(--cf-text)] max-w-sm focus:border-[var(--cf-gold)] focus:outline-none"
+              className="w-full max-w-full sm:w-auto sm:max-w-sm min-w-0 border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3.5 py-2.5 text-xs text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
             >
               {activeConcepts.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -531,9 +687,7 @@ export function StrategicEvaluationModule({
       {error && (
         <ErrorBanner
           error={error}
-          onRetry={
-            loadingMode === 'advocate' ? handleRunDevilsAdvocate : handleRunEvaluation
-          }
+          onRetry={handleRetryLastError}
           onLoadDemoSession={onLoadDemoSession}
           onDismiss={() => setError(null)}
         />
@@ -542,13 +696,20 @@ export function StrategicEvaluationModule({
       {loadingMode === 'evaluate' && (
         <AiLoadingPanel
           title="Conducting Grounded Evidence-Based Evaluation"
-          stageDescription={`Researching "${selectedConcept?.partnerBrand}" capabilities, precedent collaborations, and consumer demand before applying all 18 rubric anchors.`}
+          stageDescription={`Researching "${selectedConcept?.partnerBrand}" capabilities, precedent collaborations, and consumer demand before applying all 18 rubric anchors. Previous results remain visible below until the new assessment completes.`}
           substeps={[
-            'Searching for supporting AND contradictory web evidence',
+            'Searching for supporting and contradictory web evidence',
             'Rating 18 subcriteria (0 to 4 or N/A) with explicit anchors',
             'Classifying evidence provenance and surfacing assumptions',
             'Computing deterministic weighted criterion scores',
           ]}
+        />
+      )}
+
+      {reassessingCriterionId && (
+        <AiLoadingPanel
+          title={`Reassessing ${getCriterionLabel(reassessingCriterionId)}`}
+          stageDescription="Re-evaluating only the selected criterion while keeping the remaining 5 criteria and prior evaluation history preserved intact."
         />
       )}
 
@@ -565,7 +726,7 @@ export function StrategicEvaluationModule({
       )}
 
       {/* User-Provided Concept Evidence */}
-      {selectedConcept && loadingMode !== 'evaluate' && (
+      {selectedConcept && (
         <ExpandablePanel
           title="Concept-Specific User Research, URLs & Strategic Insights"
           subtitle="Optional strategist-supplied evidence factored into evaluation and kept distinct from Google Search sources."
@@ -1401,7 +1562,7 @@ export function StrategicEvaluationModule({
                             disabled={
                               loadingMode !== null || reassessingCriterionId !== null
                             }
-                            onClick={() => handleReassessCriterion(entry.criterionId)}
+                            onClick={() => requestReassessCriterion(entry.criterionId)}
                             className="inline-flex items-center gap-1.5 border border-[var(--cf-gold)] bg-[var(--cf-surface-subtle)] px-3 py-1.5 text-[11px] font-medium text-[var(--cf-gold-soft-text)] hover:border-[var(--cf-gold)] disabled:opacity-50"
                           >
                             <RefreshCw
@@ -1547,7 +1708,11 @@ export function StrategicEvaluationModule({
                             className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-xs text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
                           />
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <ApiEstimateNotice action="reassess-criterion" compact />
+                            <ApiEstimateNotice
+                              action="reassess-criterion"
+                              groundedResearch={false}
+                              compact
+                            />
                             <button
                               type="button"
                               disabled={
@@ -1780,7 +1945,7 @@ export function StrategicEvaluationModule({
                                   disabled={
                                     loadingMode !== null || reassessingCriterionId !== null
                                   }
-                                  onClick={() => handleReassessCriterion(rubricDef.id)}
+                                  onClick={() => requestReassessCriterion(rubricDef.id)}
                                   className="inline-flex items-center gap-1 font-sans text-[11px] text-[var(--cf-gold-text)] hover:underline disabled:opacity-50"
                                 >
                                   <RefreshCw
@@ -1902,6 +2067,7 @@ export function StrategicEvaluationModule({
                                     <InlineSourceLinks
                                       sourceIds={sub.sourceIds}
                                       sources={currentEval.sources}
+                                      researchedBrands={researchedBrands}
                                     />
 
                                     <div>
@@ -2177,6 +2343,7 @@ export function StrategicEvaluationModule({
                     ) : (
                       <SourceCardList
                         sources={currentEval.devilsAdvocate.sources}
+                        researchedBrands={researchedBrands}
                         compact
                       />
                     )}
@@ -2257,7 +2424,10 @@ export function StrategicEvaluationModule({
                     No external web URLs retrieved for this evaluation run.
                   </p>
                 ) : (
-                  <SourceCardList sources={currentEval.sources} />
+                  <SourceCardList
+                    sources={currentEval.sources}
+                    researchedBrands={researchedBrands}
+                  />
                 )}
               </div>
             </div>
@@ -2350,7 +2520,330 @@ export function StrategicEvaluationModule({
               </table>
             </section>
           )}
+          {/* EVALUATION HISTORY & COMPARISON */}
+          {conceptHistoryEntries.length > 0 && (
+            <ExpandablePanel
+              title={`Evaluation History & Comparison (${conceptHistoryEntries.length} saved snapshot${
+                conceptHistoryEntries.length === 1 ? '' : 's'
+              })`}
+              subtitle="All prior assessments are preserved with full scores, evidence counts, timestamps, and change context."
+              rightSummary={
+                <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[var(--cf-gold-soft-text)]">
+                  <History className="h-3.5 w-3.5 text-[var(--cf-gold-text)]" />
+                  {conceptHistoryEntries.length >= 2 ? 'Compare Ready' : '1 Snapshot'}
+                </span>
+              }
+            >
+              <div className="space-y-4 text-xs" data-testid="evaluation-history-panel">
+                <div className="overflow-x-auto border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)]">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-[var(--cf-border)] text-[10px] uppercase tracking-wider text-[var(--cf-text-muted)]">
+                        <th className="py-2 px-3 font-medium">Run</th>
+                        <th className="py-2 px-3 font-medium">Context</th>
+                        <th className="py-2 px-3 font-medium">Concept</th>
+                        <th className="py-2 px-3 font-medium text-right">Index</th>
+                        <th className="py-2 px-3 font-medium text-right">Rated</th>
+                        <th className="py-2 px-3 font-medium text-right">Sources</th>
+                        <th className="py-2 px-3 font-medium">Model &amp; Timestamp</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--cf-border)]">
+                      {conceptHistoryEntries.map((entry, idx) => {
+                        const entrySummary = calculateEvaluationScores(
+                          entry.evaluation.criteria,
+                          entry.weightsSnapshot
+                        );
+                        const ctxMeta =
+                          EVALUATION_CHANGE_CONTEXT_LABELS[entry.changeContext] ||
+                          EVALUATION_CHANGE_CONTEXT_LABELS['repeated-unchanged-concept'];
+                        return (
+                          <tr key={entry.id}>
+                            <td className="py-2 px-3 font-mono text-[var(--cf-gold-text)]">
+                              #{idx + 1}
+                            </td>
+                            <td className="py-2 px-3">
+                              <div className="font-medium text-[var(--cf-text)]">
+                                {ctxMeta.label}
+                              </div>
+                              {entry.changeNote && (
+                                <div className="text-[11px] text-[var(--cf-text-muted)]">
+                                  {entry.changeNote}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-2 px-3 font-mono text-[var(--cf-text-secondary)]">
+                              v{entry.conceptVersion}
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono tabular-nums text-[var(--cf-text)]">
+                              {entrySummary.overallStatus === 'complete' &&
+                              entrySummary.overallScore !== null
+                                ? `${roundDisplayScore(entrySummary.overallScore)}/100`
+                                : entrySummary.provisionalWeightedIndex !== null
+                                  ? `Prov. ${roundDisplayScore(entrySummary.provisionalWeightedIndex)}/100`
+                                  : 'Incomplete'}
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono tabular-nums text-[var(--cf-text-secondary)]">
+                              {entrySummary.ratedSubcriteriaCount}/{entrySummary.totalSubcriteriaCount}
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono tabular-nums text-[var(--cf-text-secondary)]">
+                              {entry.evaluation.sources?.length || 0}
+                            </td>
+                            <td className="py-2 px-3 text-[11px] text-[var(--cf-text-muted)]">
+                              <div>{entry.modelUsed}</div>
+                              <div className="font-mono">
+                                {new Date(entry.recordedAt).toLocaleString()} · {entry.rubricVersion}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {conceptHistoryEntries.length >= 2 && (
+                  <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="font-medium text-[var(--cf-text)]">
+                        Compare Two Saved Evaluations
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <label className="text-[var(--cf-text-muted)]">
+                          Earlier:
+                          <select
+                            value={compareFromId}
+                            onChange={(e) => setCompareFromId(e.target.value)}
+                            className="ml-1.5 border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-2 py-1 text-[var(--cf-text)]"
+                          >
+                            {conceptHistoryEntries.map((e, i) => (
+                              <option key={e.id} value={e.id}>
+                                #{i + 1} · v{e.conceptVersion} ·{' '}
+                                {(
+                                  EVALUATION_CHANGE_CONTEXT_LABELS[e.changeContext] ||
+                                  EVALUATION_CHANGE_CONTEXT_LABELS['repeated-unchanged-concept']
+                                ).shortLabel}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="text-[var(--cf-text-muted)]">
+                          Later:
+                          <select
+                            value={compareToId}
+                            onChange={(e) => setCompareToId(e.target.value)}
+                            className="ml-1.5 border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-2 py-1 text-[var(--cf-text)]"
+                          >
+                            {conceptHistoryEntries.map((e, i) => (
+                              <option key={e.id} value={e.id}>
+                                #{i + 1} · v{e.conceptVersion} ·{' '}
+                                {(
+                                  EVALUATION_CHANGE_CONTEXT_LABELS[e.changeContext] ||
+                                  EVALUATION_CHANGE_CONTEXT_LABELS['repeated-unchanged-concept']
+                                ).shortLabel}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                    </div>
+
+                    {historyComparison && (
+                      <div className="space-y-3">
+                        <div className="border border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] px-3.5 py-2.5 text-[11px] text-[var(--cf-warn-text)] space-y-1">
+                          <div className="font-semibold">
+                            Comparison Context: {historyComparison.changeContextLabel}
+                          </div>
+                          <p>{historyComparison.interpretationNote}</p>
+                        </div>
+
+                        <div className="grid gap-2 sm:grid-cols-3 text-[11px]">
+                          <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-2.5">
+                            <div className="text-[var(--cf-text-muted)]">Index Delta</div>
+                            <div className="font-mono text-sm text-[var(--cf-gold-text)] mt-0.5">
+                              {historyComparison.scoreDelta !== null
+                                ? `${historyComparison.scoreDelta >= 0 ? '+' : ''}${historyComparison.scoreDelta.toFixed(1)} pts`
+                                : 'Not directly comparable'}
+                            </div>
+                          </div>
+                          <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-2.5">
+                            <div className="text-[var(--cf-text-muted)]">Subcriteria Coverage Delta</div>
+                            <div className="font-mono text-sm text-[var(--cf-text)] mt-0.5">
+                              {historyComparison.ratedCountDelta >= 0 ? '+' : ''}
+                              {historyComparison.ratedCountDelta} rated
+                            </div>
+                          </div>
+                          <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-2.5">
+                            <div className="text-[var(--cf-text-muted)]">Web Sources Delta</div>
+                            <div className="font-mono text-sm text-[var(--cf-text)] mt-0.5">
+                              {historyComparison.sourceCountDelta >= 0 ? '+' : ''}
+                              {historyComparison.sourceCountDelta} sources
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="overflow-x-auto border border-[var(--cf-border)]">
+                          <table className="w-full text-left border-collapse text-[11px]">
+                            <thead>
+                              <tr className="border-b border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] text-[var(--cf-text-muted)]">
+                                <th className="py-1.5 px-3 font-medium">Criterion</th>
+                                <th className="py-1.5 px-3 font-medium text-right">Earlier</th>
+                                <th className="py-1.5 px-3 font-medium text-right">Later</th>
+                                <th className="py-1.5 px-3 font-medium text-right">Delta</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[var(--cf-border)]">
+                              {historyComparison.criterionDeltas.map((row) => (
+                                <tr key={row.criterionId}>
+                                  <td className="py-1.5 px-3 text-[var(--cf-text)]">
+                                    {row.criterionLabel}
+                                  </td>
+                                  <td className="py-1.5 px-3 text-right font-mono text-[var(--cf-text-secondary)]">
+                                    {row.earlierScore !== null
+                                      ? row.earlierScore.toFixed(1)
+                                      : 'N/A'}
+                                  </td>
+                                  <td className="py-1.5 px-3 text-right font-mono text-[var(--cf-text)]">
+                                    {row.laterScore !== null
+                                      ? row.laterScore.toFixed(1)
+                                      : 'N/A'}
+                                  </td>
+                                  <td className="py-1.5 px-3 text-right font-mono text-[var(--cf-gold-text)]">
+                                    {row.delta !== null
+                                      ? `${row.delta >= 0 ? '+' : ''}${row.delta.toFixed(1)}`
+                                      : 'N/A'}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </ExpandablePanel>
+          )}
         </>
+      )}
+
+      {/* REASSESSMENT CONFIRMATION DIALOG */}
+      {pendingConfirm && selectedConcept && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reassess-confirm-title"
+          data-testid="reassessment-confirmation-dialog"
+        >
+          <div className="w-full max-w-lg border border-[var(--cf-gold)] bg-[var(--cf-surface)] p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3 border-b border-[var(--cf-border)] pb-3">
+              <div className="space-y-1">
+                <div className="text-[11px] uppercase tracking-[0.16em] text-[var(--cf-gold-text)] font-medium">
+                  Confirm Evaluation Request
+                </div>
+                <h2
+                  id="reassess-confirm-title"
+                  className="font-serif text-xl font-medium text-[var(--cf-text)]"
+                >
+                  {pendingConfirm.kind === 'full'
+                    ? 'Confirm Full Concept Reassessment'
+                    : `Confirm Targeted Reassessment: ${getCriterionLabel(
+                        pendingConfirm.criterionId
+                      )}`}
+                </h2>
+              </div>
+              <button
+                type="button"
+                aria-label="Close confirmation dialog"
+                onClick={() => setPendingConfirm(null)}
+                className="p-1 text-[var(--cf-text-muted)] hover:text-[var(--cf-text)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5 text-xs text-[var(--cf-text-secondary)]">
+              <div className="grid grid-cols-2 gap-2 border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-3">
+                <div>
+                  <div className="text-[10px] uppercase tracking-wider text-[var(--cf-text-muted)]">
+                    Concept
+                  </div>
+                  <div className="font-medium text-[var(--cf-text)] mt-0.5">
+                    {selectedConcept.conceptName} (v{selectedConcept.versionNumber})
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase tracking-wider text-[var(--cf-text-muted)]">
+                    Scope
+                  </div>
+                  <div className="font-medium text-[var(--cf-gold-text)] mt-0.5">
+                    {pendingConfirm.kind === 'full'
+                      ? 'Full 18-Subcriterion Evaluation'
+                      : `${getCriterionLabel(pendingConfirm.criterionId)} Only (5 other criteria preserved)`}
+                  </div>
+                </div>
+              </div>
+
+              {pendingConfirm.kind === 'criterion' && (
+                <label className="flex items-start gap-2 border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={pendingConfirm.fetchFreshWebResearch}
+                    onChange={(e) =>
+                      setPendingConfirm({
+                        ...pendingConfirm,
+                        fetchFreshWebResearch: e.target.checked,
+                      })
+                    }
+                    className="mt-0.5 accent-[var(--cf-gold)]"
+                  />
+                  <span>
+                    <strong className="font-medium text-[var(--cf-text)]">
+                      Run additional fresh Google Search pass (+1 API request)
+                    </strong>
+                    <span className="block text-[11px] text-[var(--cf-text-muted)] mt-0.5">
+                      Leave unchecked to reuse existing evaluation, brand, and user-provided evidence (approx. 1 API request) and conserve quota.
+                    </span>
+                  </span>
+                </label>
+              )}
+
+              <div className="border border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] p-3 text-[11px] text-[var(--cf-warn-text)] space-y-1">
+                <div className="font-medium">
+                  Estimated API Usage:{' '}
+                  {pendingConfirm.kind === 'full'
+                    ? 'Approx. 2 Gemini API requests (grounded research + structured rubric evaluation)'
+                    : pendingConfirm.fetchFreshWebResearch
+                      ? 'Approx. 2 Gemini API requests (fresh targeted search + criterion scoring)'
+                      : 'Approx. 1 Gemini API request (criterion scoring reusing existing/user evidence)'}
+                </div>
+                <p>
+                  This action uses additional Gemini API capacity. Your current evaluation will remain visible while processing and will be preserved in Evaluation History even if you compare or if the request fails.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-[var(--cf-border)]">
+              <button
+                type="button"
+                onClick={() => setPendingConfirm(null)}
+                className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-4 py-2 text-xs text-[var(--cf-text)] hover:border-[var(--cf-gold)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmPendingReassessment}
+                className="inline-flex items-center gap-1.5 bg-[var(--cf-gold)] px-4 py-2 text-xs font-semibold text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)]"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Confirm Reassessment
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       <WorkflowFooterNav

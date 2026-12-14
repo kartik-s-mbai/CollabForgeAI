@@ -1,11 +1,25 @@
 import crypto from 'node:crypto';
 import { ThinkingLevel, Type } from '@google/genai';
-import { EVALUATION_RUBRIC, RUBRIC_VERSION, TECHNIQUE_METADATA } from '../src/core/rubric.ts';
+import {
+  EVALUATION_RUBRIC,
+  isStructuredCreativityTechniqueId,
+  RUBRIC_VERSION,
+  TECHNIQUE_METADATA,
+} from '../src/core/rubric.ts';
+import { normalizeCriterionLinkedFinding } from '../src/core/presentation.ts';
 import { validateSubcriterionRating } from '../src/core/scoring.ts';
 import {
   enforceRefinementPartnerScope,
   validateRefinementRequestInput,
 } from '../src/core/refinementRules.ts';
+import {
+  doesPartnerMatchPreferred,
+  filterExcludePartnersForConstraint,
+  getActivePreferredPartner,
+  resolveIdeationPartnerConstraint,
+  type ResolvedPartnerMode,
+  validatePortfolioPartnerConstraint,
+} from '../src/core/partnerPreference.ts';
 import type {
   BrandIntelligenceProfile,
   BriefAlignmentCheck,
@@ -21,12 +35,14 @@ import type {
   CreativityTechniqueId,
   CriterionAssessment,
   CriterionId,
+  CriterionLinkedFinding,
   DevilsAdvocateCritique,
   DiscoveryQuestion,
   EvidenceClassification,
   EvidenceQualityRating,
   GroundedSource,
   OriginalityPrecedentCheck,
+  PartnerPreferenceMode,
   PartnerReplacementCheck,
   RefinementMethod,
   RefinementScope,
@@ -105,9 +121,16 @@ function parseEvidenceClassification(val: unknown): EvidenceClassification {
 }
 
 function formatBriefForPrompt(brief: BusinessBrief): string {
+  const activePartner = getActivePreferredPartner(brief);
+  const modeDesc = !activePartner
+    ? 'Autonomous open discovery'
+    : brief.preferredPartnerMode === 'explore-alternatives'
+      ? 'Explore Alternatives (prioritize preferred partner while allowing relevant alternatives)'
+      : 'Preferred Partner Only (mandatory partner constraint: do not substitute unrelated brands)';
   return `BUSINESS BRIEF:
 - Primary Brand: ${brief.primaryBrand}
-- Preferred Partner: ${brief.preferredPartnerUnknown ? 'Unknown / Open to discovery' : brief.preferredPartner || 'None specified'}
+- Preferred Partner: ${activePartner || (brief.preferredPartnerUnknown ? 'Unknown / Open to discovery' : 'None specified')}
+- Partner Preference Mode: ${modeDesc}
 - Business Objective: ${brief.businessObjective}
 - Target Audience: ${brief.targetAudienceUnknown ? 'Unknown / Needs research' : brief.targetAudience || 'Not specified'}
 - Geographic Market: ${brief.geographicMarketUnknown ? 'Unknown / Global or open' : brief.geographicMarket || 'Not specified'}
@@ -138,6 +161,10 @@ export function validateBriefInput(raw: unknown): BusinessBrief {
     primaryBrand,
     preferredPartner: asNonEmptyString(b.preferredPartner),
     preferredPartnerUnknown: Boolean(b.preferredPartnerUnknown),
+    preferredPartnerMode:
+      b.preferredPartnerMode === 'explore-alternatives'
+        ? 'explore-alternatives'
+        : 'preferred-only',
     businessObjective,
     targetAudience: asNonEmptyString(b.targetAudience),
     targetAudienceUnknown: Boolean(b.targetAudienceUnknown),
@@ -281,19 +308,30 @@ Retrieve verifiable facts about:
         ? `"${brief.preferredPartner}" brand positioning products collaborations`
         : `"${brief.primaryBrand}" market trends strategic partnerships`,
     ];
+    const researchedBrands = [
+      brief.primaryBrand,
+      ...(!brief.preferredPartnerUnknown && brief.preferredPartner
+        ? [brief.preferredPartner]
+        : []),
+    ].filter(Boolean);
     researchOutput = await runGroundedResearch(
       researchPrompt,
       SYSTEM_PROMPTS.brandResearchGrounded,
       'brand intelligence research',
-      { fallbackQueries }
+      { fallbackQueries, researchedBrands }
     );
   } catch (err) {
-    // Hard auth/quota errors must surface cleanly; allow explicit research-degraded disclosure only if not a key/quota error
+    // Hard auth/billing/quota/rate-limit errors must surface cleanly
     if (
       err instanceof ApiWorkflowError &&
-      ['MISSING_API_KEY', 'INVALID_API_KEY', 'QUOTA_EXCEEDED', 'MODEL_UNAVAILABLE'].includes(
-        err.payload.code
-      )
+      [
+        'MISSING_API_KEY',
+        'INVALID_API_KEY',
+        'BILLING_ERROR',
+        'RATE_LIMITED',
+        'QUOTA_EXCEEDED',
+        'MODEL_UNAVAILABLE',
+      ].includes(err.payload.code)
     ) {
       throw err;
     }
@@ -756,7 +794,8 @@ function parseConceptItem(
   sources: GroundedSource[],
   forcedTechnique?: CreativityTechniqueId,
   forcedTier?: RiskTier,
-  groundingContext?: { groundedResearchEnabled: boolean; researchFailed: boolean; totalSourcesCount: number }
+  groundingContext?: { groundedResearchEnabled: boolean; researchFailed: boolean; totalSourcesCount: number },
+  generationCondition?: CreativityTechniqueId
 ): CollaborationConcept {
   const item = raw as Record<string, unknown>;
   const colType =
@@ -772,16 +811,33 @@ function parseConceptItem(
       ? item.riskTier
       : 'Balanced');
 
-  const tech: CreativityTechniqueId =
-    forcedTechnique && forcedTechnique !== 'adaptive-combined'
+  const resolvedCondition: CreativityTechniqueId =
+    generationCondition ||
+    (forcedTechnique && forcedTechnique !== 'adaptive-combined'
       ? forcedTechnique
-      : item.techniqueUsed === 'forced-association' ||
-          item.techniqueUsed === 'conceptual-blending' ||
-          item.techniqueUsed === 'analogical-thinking' ||
-          item.techniqueUsed === 'assumption-reversal' ||
-          item.techniqueUsed === 'baseline-direct'
-        ? item.techniqueUsed
-        : 'conceptual-blending';
+      : 'adaptive-combined');
+
+  let tech: CreativityTechniqueId;
+  let contributingTechniques: CreativityTechniqueId[] | undefined;
+
+  if (resolvedCondition === 'baseline-direct') {
+    tech = 'baseline-direct';
+  } else if (isStructuredCreativityTechniqueId(resolvedCondition)) {
+    tech = resolvedCondition;
+    contributingTechniques = [resolvedCondition];
+  } else if (resolvedCondition === 'adaptive-combined') {
+    // In Adaptive Engine mode, record an individual contributing structured technique ONLY when explicitly valid.
+    // Never invent names or silently fabricate a fallback technique.
+    if (isStructuredCreativityTechniqueId(item.techniqueUsed)) {
+      tech = item.techniqueUsed;
+      contributingTechniques = [item.techniqueUsed];
+    } else {
+      tech = 'adaptive-combined';
+      contributingTechniques = undefined;
+    }
+  } else {
+    tech = 'unverified';
+  }
 
   const partnerBrandName = asNonEmptyString(item.partnerBrand, 'Unnamed Partner');
   const comparables = asStringArray(item.comparableExistingCollaborations);
@@ -805,7 +861,7 @@ function parseConceptItem(
     actor: 'ai',
     mode: 'ai-led',
     action: 'initial-generation',
-    summary: `Generated via ${TECHNIQUE_METADATA[tech]?.shortLabel || tech} (${tier} tier)`,
+    summary: `Generated via ${TECHNIQUE_METADATA[resolvedCondition]?.shortLabel || resolvedCondition} (${tier} tier)`,
     timestamp: now,
   };
 
@@ -824,6 +880,9 @@ function parseConceptItem(
     primaryBrandContribution: asNonEmptyString(item.primaryBrandContribution),
     partnerBrandContribution: asNonEmptyString(item.partnerBrandContribution),
     techniqueUsed: tech,
+    generationCondition: resolvedCondition,
+    ...(contributingTechniques ? { contributingTechniques } : {}),
+    techniqueAttributionStatus: tech === 'unverified' ? 'unverified' : 'verified',
     creativeMechanismTag: asNonEmptyString(item.creativeMechanismTag) || undefined,
     techniqueInfluenceDetail: asNonEmptyString(item.techniqueInfluenceDetail) || undefined,
     partnerReplacementCheck: parsePartnerReplacementCheck(item.partnerReplacementCheck),
@@ -840,12 +899,64 @@ function parseConceptItem(
   };
 }
 
+export function buildPartnerConstraintDirective(params: {
+  primaryBrand: string;
+  preferredPartner: string;
+  mode: ResolvedPartnerMode;
+  count: number;
+  regenerateTier?: RiskTier;
+}): string {
+  const { primaryBrand, preferredPartner, mode, count, regenerateTier } = params;
+  if (mode === 'autonomous' || !preferredPartner) {
+    return '';
+  }
+
+  if (mode === 'preferred-only') {
+    const scopeLine = regenerateTier
+      ? `Generate 1 concept for the "${regenerateTier}" tier strictly between "${primaryBrand}" and "${preferredPartner}".`
+      : count === 6
+        ? `Generate all 6 concepts (2 Safe, 2 Balanced, 2 Bold) strictly between "${primaryBrand}" and "${preferredPartner}".`
+        : `Generate all ${count} concepts strictly between "${primaryBrand}" and "${preferredPartner}".`;
+
+    return `MANDATORY PARTNER CONSTRAINT (PREFERRED PARTNER ONLY):
+- ${scopeLine}
+- EVERY single concept MUST set "partnerBrand" strictly to "${preferredPartner}". Do NOT substitute, replace, or introduce any unrelated partner brand.
+- Achieve genuine creative diversity across the concepts by varying collaboration formats (product, service, experience, campaign), consumer rituals, channels, business mechanics, and structured creativity mechanisms rather than changing partners.
+- If "${preferredPartner}" presents significant brand, audience, or operational compatibility concerns with "${primaryBrand}", DO NOT replace "${preferredPartner}". Instead disclose those compatibility concerns candidly in "briefAlignmentCheck", "partnerReplacementCheck", and "preliminaryRisksAndAssumptions".`;
+  }
+
+  const priorityLine =
+    regenerateTier || count < 2
+      ? `Prioritize "${preferredPartner}" if strategically compelling, or propose a strategically relevant alternative partner.`
+      : count >= 4
+        ? `Include at least 2 distinct concepts featuring "${preferredPartner}" (varying format/tier) while exploring strategically relevant alternative partner brands for the remaining concepts.`
+        : `Include at least 1 concept featuring "${preferredPartner}" while allowing strategically relevant alternative partner brands for the remaining concepts.`;
+
+  return `PARTNER PREFERENCE (EXPLORE ALTERNATIVES):
+- Prioritize the user's preferred partner "${preferredPartner}".
+- ${priorityLine}
+- Do not ignore "${preferredPartner}"; if there are compatibility tensions with "${preferredPartner}", surface them transparently in the concepts that feature "${preferredPartner}".`;
+}
+
+export function canonicalizeMatchedPartnerBrands(
+  concepts: CollaborationConcept[],
+  preferredPartner: string
+): CollaborationConcept[] {
+  if (!preferredPartner.trim()) return concepts;
+  return concepts.map((c) =>
+    doesPartnerMatchPreferred(c.partnerBrand, preferredPartner)
+      ? { ...c, partnerBrand: preferredPartner.trim() }
+      : c
+  );
+}
+
 // 3 & 4. Technique Selection + Collaboration Portfolio Generation (supports Adaptive, Single Technique, Baseline, and Individual Regeneration)
 export async function generateCollaborationPortfolio(params: {
   brief: BusinessBrief;
   brandProfile: BrandIntelligenceProfile | null;
   techniques: CreativityTechniqueId[];
   suggestedPartner?: string;
+  partnerPreferenceMode?: PartnerPreferenceMode;
   count?: number;
   regenerateTier?: RiskTier;
   excludePartners?: string[];
@@ -867,11 +978,26 @@ export async function generateCollaborationPortfolio(params: {
     brandProfile,
     techniques,
     suggestedPartner = '',
+    partnerPreferenceMode,
     count = 6,
     regenerateTier,
     excludePartners = [],
     groundedResearch = true,
   } = params;
+
+  const partnerResolution = resolveIdeationPartnerConstraint({
+    brief,
+    suggestedPartner,
+    partnerPreferenceMode,
+  });
+  const targetPartner = partnerResolution.preferredPartner;
+  const partnerMode = partnerResolution.mode;
+
+  const effectiveExcludePartners = filterExcludePartnersForConstraint(
+    excludePartners,
+    targetPartner,
+    partnerMode
+  );
 
   const isBaseline = techniques.includes('baseline-direct');
   const isAdaptive =
@@ -888,30 +1014,44 @@ export async function generateCollaborationPortfolio(params: {
 
   if (groundedResearch) {
     try {
-      const targetPartner =
-        suggestedPartner.trim() ||
-        (!brief.preferredPartnerUnknown && brief.preferredPartner ? brief.preferredPartner.trim() : '');
-      const precedentPrompt = `Search the live web for real-world brand collaborations, strategic partnerships, and complementary brand candidates for "${brief.primaryBrand}"${
-        targetPartner ? ` and "${targetPartner}"` : ''
-      } aligned with the objective: ${brief.businessObjective}.
+      const precedentPrompt =
+        partnerMode === 'preferred-only' && targetPartner
+          ? `Search the live web for factual brand intelligence, capabilities, existing collaborations, and partnership compatibility signals specifically for "${brief.primaryBrand}" and "${targetPartner}" aligned with the objective: ${brief.businessObjective}.
+Retrieve verifiable information on:
+1. Documented existing collaborations involving "${brief.primaryBrand}" or "${targetPartner}" (especially any prior work between them, so we avoid duplicating existing activations).
+2. Verifiable products, services, retail/digital channels, and distinctive organizational capabilities of "${targetPartner}" that could pair with "${brief.primaryBrand}".
+3. Potential brand, audience, pricing, or operational compatibility tensions between "${brief.primaryBrand}" and "${targetPartner}"${brief.brandValuesAndConstraints ? ` respecting: ${brief.brandValuesAndConstraints}` : ''}.`
+          : `Search the live web for real-world brand collaborations, strategic partnerships, and complementary brand candidates for "${brief.primaryBrand}"${
+              targetPartner ? ` and "${targetPartner}"` : ''
+            } aligned with the objective: ${brief.businessObjective}.
 Retrieve verifiable information on:
 1. Documented existing collaborations involving "${brief.primaryBrand}"${targetPartner ? ` or "${targetPartner}"` : ''} (so we avoid duplicating existing activations).
 2. Real complementary partner brands in adjacent or cultural/design/sustainability/experience categories${brief.brandValuesAndConstraints ? ` respecting: ${brief.brandValuesAndConstraints}` : ''}.
 3. Notable cross-industry brand collaboration precedents serving similar audiences.`;
 
-      const fallbackQueries = [
-        `"${brief.primaryBrand}" brand collaborations partnerships`,
-        targetPartner
-          ? `"${targetPartner}" brand collaborations products partnerships`
-          : `"${brief.primaryBrand}" strategic brand partnerships case studies`,
-        `${brief.primaryBrand} luxury design retail cultural collaboration precedent`,
-      ];
+      const fallbackQueries =
+        partnerMode === 'preferred-only' && targetPartner
+          ? [
+              `"${brief.primaryBrand}" "${targetPartner}" collaboration OR partnership`,
+              `"${targetPartner}" brand products capabilities collaborations`,
+              `"${brief.primaryBrand}" brand collaborations partnerships`,
+            ]
+          : [
+              `"${brief.primaryBrand}" brand collaborations partnerships`,
+              targetPartner
+                ? `"${targetPartner}" brand collaborations products partnerships`
+                : `"${brief.primaryBrand}" strategic brand partnerships case studies`,
+              `${brief.primaryBrand} luxury design retail cultural collaboration precedent`,
+            ];
 
       const res = await runGroundedResearch(
         precedentPrompt,
         SYSTEM_PROMPTS.ideaResearchGrounded,
         'collaboration precedent research',
-        { fallbackQueries }
+        {
+          fallbackQueries,
+          researchedBrands: [brief.primaryBrand, targetPartner].filter(Boolean),
+        }
       );
       researchText = res.researchText;
       sources = res.sources;
@@ -921,9 +1061,14 @@ Retrieve verifiable information on:
     } catch (err) {
       if (
         err instanceof ApiWorkflowError &&
-        ['MISSING_API_KEY', 'INVALID_API_KEY', 'QUOTA_EXCEEDED', 'MODEL_UNAVAILABLE'].includes(
-          err.payload.code
-        )
+        [
+          'MISSING_API_KEY',
+          'INVALID_API_KEY',
+          'BILLING_ERROR',
+          'RATE_LIMITED',
+          'QUOTA_EXCEEDED',
+          'MODEL_UNAVAILABLE',
+        ].includes(err.payload.code)
       ) {
         throw err;
       }
@@ -934,16 +1079,20 @@ Retrieve verifiable information on:
     }
   }
 
-  const partnerConstraint = suggestedPartner.trim()
-    ? `USER SUGGESTED PARTNER FOCUS: Incorporate or prioritize "${suggestedPartner.trim()}" where strategically strong.`
-    : !brief.preferredPartnerUnknown && brief.preferredPartner
-      ? `BRIEF PREFERRED PARTNER: Consider "${brief.preferredPartner}" as at least one partner option alongside broader discovery.`
-      : '';
+  const partnerConstraint = buildPartnerConstraintDirective({
+    primaryBrand: brief.primaryBrand,
+    preferredPartner: targetPartner,
+    mode: partnerMode,
+    count,
+    regenerateTier,
+  });
 
   const exclusionInstruction =
-    excludePartners.length > 0
-      ? `AVOID REPEATING THESE ALREADY GENERATED/REJECTED PARTNERS: ${excludePartners.join(', ')}.`
-      : '';
+    partnerMode === 'preferred-only'
+      ? ''
+      : effectiveExcludePartners.length > 0
+        ? `AVOID REPEATING THESE ALREADY GENERATED/REJECTED ALTERNATIVE PARTNERS: ${effectiveExcludePartners.join(', ')}.`
+        : '';
 
   const tierInstruction = regenerateTier
     ? `Generate exactly 1 distinct concept specifically for the "${regenerateTier}" risk tier.`
@@ -967,7 +1116,7 @@ Retrieve verifiable information on:
         }. Explain why these techniques suit the brief in techniqueRationale.`
       : `Apply strictly the "${techniques[0]}" (${TECHNIQUE_METADATA[techniques[0]]?.label}) methodology to every concept.`;
 
-  const prompt = `${formatBriefForPrompt(brief)}
+  const basePrompt = `${formatBriefForPrompt(brief)}
 
 ${formatProfileForPrompt(brandProfile)}
 
@@ -1006,60 +1155,117 @@ ${
     required: ['techniqueRationale', 'concepts'],
   };
 
-  const { data, modelUsed } = await runStructuredJson<{
-    concepts: CollaborationConcept[];
-    techniqueRationale: string;
-    recommendedTechniques: CreativityTechniqueId[];
-  }>(
-    prompt,
-    systemInstruction,
-    schema,
-    (raw) => {
-      const obj = raw as Record<string, unknown>;
-      if (!Array.isArray(obj.concepts) || obj.concepts.length === 0) {
-        throw new Error('Model returned no collaboration concepts.');
-      }
-      const forcedTech = isBaseline
-        ? 'baseline-direct'
-        : !isAdaptive && techniques.length === 1
-          ? techniques[0]
-          : undefined;
-      const concepts = obj.concepts
-        .slice(0, regenerateTier ? 1 : count)
-        .map((c) =>
-          parseConceptItem(c, sources, forcedTech, regenerateTier, {
-            groundedResearchEnabled: groundedResearch,
-            researchFailed,
-            totalSourcesCount: sources.length,
-          })
+  const runPortfolioCall = async (extraCorrection = '') =>
+    runStructuredJson<{
+      concepts: CollaborationConcept[];
+      techniqueRationale: string;
+      recommendedTechniques: CreativityTechniqueId[];
+    }>(
+      extraCorrection
+        ? `${basePrompt}\n\nSTRICT PARTNER CONSTRAINT CORRECTION REQUIRED: ${extraCorrection}`
+        : basePrompt,
+      systemInstruction,
+      schema,
+      (raw) => {
+        const obj = raw as Record<string, unknown>;
+        if (!Array.isArray(obj.concepts) || obj.concepts.length === 0) {
+          throw new Error('Model returned no collaboration concepts.');
+        }
+        const forcedTech = isBaseline
+          ? 'baseline-direct'
+          : !isAdaptive && techniques.length === 1
+            ? techniques[0]
+            : undefined;
+        const condition: CreativityTechniqueId = isBaseline
+          ? 'baseline-direct'
+          : isAdaptive
+            ? 'adaptive-combined'
+            : techniques[0] || 'adaptive-combined';
+        const concepts = canonicalizeMatchedPartnerBrands(
+          obj.concepts
+            .slice(0, regenerateTier ? 1 : count)
+            .map((c) =>
+              parseConceptItem(
+                c,
+                sources,
+                forcedTech,
+                regenerateTier,
+                {
+                  groundedResearchEnabled: groundedResearch,
+                  researchFailed,
+                  totalSourcesCount: sources.length,
+                },
+                condition
+              )
+            ),
+          targetPartner
         );
 
-      const recTechs = asStringArray(obj.recommendedTechniques).filter(
-        (t): t is CreativityTechniqueId =>
-          t === 'forced-association' ||
-          t === 'conceptual-blending' ||
-          t === 'analogical-thinking' ||
-          t === 'assumption-reversal'
-      );
+        const recTechs = asStringArray(obj.recommendedTechniques).filter(
+          (t): t is CreativityTechniqueId =>
+            t === 'forced-association' ||
+            t === 'conceptual-blending' ||
+            t === 'analogical-thinking' ||
+            t === 'assumption-reversal'
+        );
 
-      return {
-        concepts,
-        techniqueRationale: asNonEmptyString(
-          obj.techniqueRationale,
-          'Techniques matched to strategic objective and risk posture.'
-        ),
-        recommendedTechniques: recTechs,
-      };
-    },
-    'collaboration concept generation',
-    ThinkingLevel.MEDIUM
-  );
+        return {
+          concepts,
+          techniqueRationale: asNonEmptyString(
+            obj.techniqueRationale,
+            'Techniques matched to strategic objective and risk posture.'
+          ),
+          recommendedTechniques: recTechs,
+        };
+      },
+      'collaboration concept generation',
+      ThinkingLevel.MEDIUM
+    );
+
+  let { data, modelUsed } = await runPortfolioCall();
+
+  // Programmatically validate generated partner identities against active preference
+  let partnerCheck = validatePortfolioPartnerConstraint({
+    concepts: data.concepts,
+    preferredPartner: targetPartner,
+    mode: partnerMode,
+    isSingleReplacement: Boolean(regenerateTier),
+  });
+
+  if (!partnerCheck.valid) {
+    const correctionDirective =
+      partnerMode === 'preferred-only'
+        ? `Your previous output violated the mandatory Preferred Partner Only constraint by returning unrelated partner(s): ${partnerCheck.offendingPartners.join(', ')}. Every single concept MUST set partnerBrand strictly to "${targetPartner}" (2 Safe, 2 Balanced, 2 Bold when generating 6), achieving diversity through varied products, services, experiences, campaigns, and creative mechanisms. Disclose any strategic compatibility concerns with "${targetPartner}" instead of replacing the partner.`
+        : `Your previous output omitted the user's preferred partner "${targetPartner}" completely. Under Explore Alternatives mode, include at least 2 concepts featuring "${targetPartner}" alongside relevant alternative partners.`;
+
+    const retry = await runPortfolioCall(correctionDirective);
+    data = retry.data;
+    modelUsed = retry.modelUsed;
+    partnerCheck = validatePortfolioPartnerConstraint({
+      concepts: data.concepts,
+      preferredPartner: targetPartner,
+      mode: partnerMode,
+      isSingleReplacement: Boolean(regenerateTier),
+    });
+
+    if (!partnerCheck.valid) {
+      throw new ApiWorkflowError(
+        422,
+        'MALFORMED_AI_OUTPUT',
+        partnerCheck.reason ||
+          `Generated concepts violated the selected partner constraint for "${targetPartner}". Please retry.`,
+        true
+      );
+    }
+  }
 
   console.info(
     `[CollabForgeAI Grounding] portfolio-concepts-generated ${JSON.stringify({
       conceptsCount: data.concepts.length,
       conceptsWithSourcesCount: data.concepts.filter((c) => c.sources.length > 0).length,
       portfolioSourcesCount: sources.length,
+      partnerMode,
+      preferredPartner: targetPartner || null,
       researchFailed,
     })}`
   );
@@ -1067,6 +1273,8 @@ ${
   const rawOutputSnapshot = JSON.stringify({
     techniqueRationale: data.techniqueRationale,
     recommendedTechniques: data.recommendedTechniques,
+    partnerMode,
+    preferredPartner: targetPartner || null,
     concepts: data.concepts.map((c) => ({
       conceptName: c.conceptName,
       partnerBrand: c.partnerBrand,
@@ -1099,7 +1307,8 @@ export async function generateCollaborativeQuestions(params: {
 }): Promise<{ questions: DiscoveryQuestion[]; modelUsed: string; promptVersion: string }> {
   const { brief, brandProfile, draft } = params;
   const initialDirection = asNonEmptyString(draft.initialDirection);
-  const partnerBrand = asNonEmptyString(draft.partnerBrand);
+  const partnerBrand =
+    asNonEmptyString(draft.partnerBrand) || getActivePreferredPartner(brief);
   const conceptName = asNonEmptyString(draft.conceptName);
 
   if (!initialDirection && !partnerBrand && !conceptName) {
@@ -1199,7 +1408,8 @@ export async function expandCollaborativeConcept(params: {
 }> {
   const { brief, brandProfile, draft, followUpAnswers } = params;
   const initialDirection = asNonEmptyString(draft.initialDirection);
-  const partnerBrand = asNonEmptyString(draft.partnerBrand);
+  const partnerBrand =
+    asNonEmptyString(draft.partnerBrand) || getActivePreferredPartner(brief);
   const conceptName = asNonEmptyString(draft.conceptName);
 
   if (!initialDirection && !partnerBrand && !conceptName) {
@@ -1231,7 +1441,10 @@ export async function expandCollaborativeConcept(params: {
       `Search the live web for real-world brand capabilities, audience fit, and existing collaboration precedents for ${searchSubject}. Verify whether similar collaborations already exist.`,
       SYSTEM_PROMPTS.ideaResearchGrounded,
       'collaborative ideation research',
-      { fallbackQueries }
+      {
+        fallbackQueries,
+        researchedBrands: [brief.primaryBrand, partnerBrand].filter(Boolean),
+      }
     );
     researchText = res.researchText;
     sources = res.sources;
@@ -1241,9 +1454,14 @@ export async function expandCollaborativeConcept(params: {
   } catch (err) {
     if (
       err instanceof ApiWorkflowError &&
-      ['MISSING_API_KEY', 'INVALID_API_KEY', 'QUOTA_EXCEEDED', 'MODEL_UNAVAILABLE'].includes(
-        err.payload.code
-      )
+      [
+        'MISSING_API_KEY',
+        'INVALID_API_KEY',
+        'BILLING_ERROR',
+        'RATE_LIMITED',
+        'QUOTA_EXCEEDED',
+        'MODEL_UNAVAILABLE',
+      ].includes(err.payload.code)
     ) {
       throw err;
     }
@@ -1317,6 +1535,11 @@ Expand and operationally sharpen this collaboration concept while preserving the
         }
       );
       if (partnerBrand) {
+        if (!doesPartnerMatchPreferred(parsed.partnerBrand, partnerBrand)) {
+          throw new Error(
+            `Collaborative expansion replaced the requested partner "${partnerBrand}" with "${parsed.partnerBrand}". Keep "${partnerBrand}" strictly and disclose any compatibility tensions in challenges.`
+          );
+        }
         parsed.partnerBrand = partnerBrand;
       }
       if (
@@ -1455,7 +1678,9 @@ export function parseEvidenceQuality(
     citedSources.every(
       (s) =>
         s.sourceCategory === 'Forums and social media' ||
-        s.sourceCategory === 'Unclassified or insufficient information'
+        s.sourceCategory === 'Commercial and affiliate publications' ||
+        s.sourceCategory === 'Collaborative reference sources' ||
+        s.sourceCategory === 'Unclassified sources'
     );
 
   let sourceAuthority = parseQualityRating(
@@ -1693,7 +1918,10 @@ export async function evaluateConcept(params: {
       researchPrompt,
       SYSTEM_PROMPTS.evaluationResearchGrounded,
       'evidence-based concept evaluation research',
-      { fallbackQueries }
+      {
+        fallbackQueries,
+        researchedBrands: [brief.primaryBrand, concept.partnerBrand].filter(Boolean),
+      }
     );
     researchText = res.researchText;
     sources = res.sources;
@@ -1702,9 +1930,14 @@ export async function evaluateConcept(params: {
   } catch (err) {
     if (
       err instanceof ApiWorkflowError &&
-      ['MISSING_API_KEY', 'INVALID_API_KEY', 'QUOTA_EXCEEDED', 'MODEL_UNAVAILABLE'].includes(
-        err.payload.code
-      )
+      [
+        'MISSING_API_KEY',
+        'INVALID_API_KEY',
+        'BILLING_ERROR',
+        'RATE_LIMITED',
+        'QUOTA_EXCEEDED',
+        'MODEL_UNAVAILABLE',
+      ].includes(err.payload.code)
     ) {
       throw err;
     }
@@ -1790,6 +2023,84 @@ export async function evaluateConcept(params: {
       strategicStrengths: { type: Type.ARRAY, items: { type: Type.STRING } },
       strategicWeaknesses: { type: Type.ARRAY, items: { type: Type.STRING } },
       recommendedValidationSteps: { type: Type.ARRAY, items: { type: Type.STRING } },
+      strategicStrengthFindings: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            text: { type: Type.STRING },
+            criterionIds: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.STRING,
+                enum: [
+                  'brandCompatibility',
+                  'originality',
+                  'consumerAppeal',
+                  'feasibility',
+                  'commercialPotential',
+                  'geoPotential',
+                ],
+              },
+            },
+            subcriterionIds: { type: Type.ARRAY, items: { type: Type.STRING } },
+            isGeneral: { type: Type.BOOLEAN },
+          },
+          required: ['text', 'criterionIds'],
+        },
+      },
+      strategicWeaknessFindings: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            text: { type: Type.STRING },
+            criterionIds: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.STRING,
+                enum: [
+                  'brandCompatibility',
+                  'originality',
+                  'consumerAppeal',
+                  'feasibility',
+                  'commercialPotential',
+                  'geoPotential',
+                ],
+              },
+            },
+            subcriterionIds: { type: Type.ARRAY, items: { type: Type.STRING } },
+            isGeneral: { type: Type.BOOLEAN },
+          },
+          required: ['text', 'criterionIds'],
+        },
+      },
+      recommendedActionFindings: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            text: { type: Type.STRING },
+            criterionIds: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.STRING,
+                enum: [
+                  'brandCompatibility',
+                  'originality',
+                  'consumerAppeal',
+                  'feasibility',
+                  'commercialPotential',
+                  'geoPotential',
+                ],
+              },
+            },
+            subcriterionIds: { type: Type.ARRAY, items: { type: Type.STRING } },
+            isGeneral: { type: Type.BOOLEAN },
+          },
+          required: ['text', 'criterionIds'],
+        },
+      },
       conditionalFeasibility: {
         type: Type.OBJECT,
         properties: {
@@ -2062,11 +2373,61 @@ export async function evaluateConcept(params: {
         ),
       };
 
+      const parseLinkedFindings = (
+        rawStructured: unknown,
+        fallbackStrings: string[]
+      ): CriterionLinkedFinding[] => {
+        if (Array.isArray(rawStructured) && rawStructured.length > 0) {
+          const parsed = rawStructured
+            .map((entry) => {
+              if (!entry || typeof entry !== 'object') return null;
+              const rec = entry as Record<string, unknown>;
+              const text = asNonEmptyString(rec.text);
+              if (!text) return null;
+              return normalizeCriterionLinkedFinding(
+                {
+                  text,
+                  criterionIds: Array.isArray(rec.criterionIds)
+                    ? (rec.criterionIds as CriterionId[])
+                    : [],
+                  subcriterionIds: Array.isArray(rec.subcriterionIds)
+                    ? (rec.subcriterionIds as string[])
+                    : undefined,
+                  isGeneral: Boolean(rec.isGeneral),
+                },
+                normalizedCriteria
+              );
+            })
+            .filter((x): x is CriterionLinkedFinding => Boolean(x));
+          if (parsed.length > 0) return parsed;
+        }
+        return fallbackStrings.map((text) =>
+          normalizeCriterionLinkedFinding({ text }, normalizedCriteria)
+        );
+      };
+
+      const rawStrengths = asStringArray(obj.strategicStrengths);
+      const rawWeaknesses = asStringArray(obj.strategicWeaknesses);
+      const rawActions = asStringArray(obj.recommendedValidationSteps);
+      const strategicStrengthFindings = parseLinkedFindings(
+        obj.strategicStrengthFindings,
+        rawStrengths
+      );
+      const strategicWeaknessFindings = parseLinkedFindings(
+        obj.strategicWeaknessFindings,
+        rawWeaknesses
+      );
+      const recommendedActionFindings = parseLinkedFindings(
+        obj.recommendedActionFindings,
+        rawActions
+      );
+
       return {
         conceptId: concept.id,
         versionNumber: concept.versionNumber,
         evaluatedAt: new Date().toISOString(),
         modelUsed: '',
+        promptVersion: PROMPT_VERSIONS.structuredEvaluation,
         rubricVersion: RUBRIC_VERSION,
         criteria: normalizedCriteria,
         confidence: {
@@ -2080,9 +2441,21 @@ export async function evaluateConcept(params: {
             `${sources.length} grounded external source(s) retrieved.`
           ),
         },
-        strategicStrengths: asStringArray(obj.strategicStrengths),
-        strategicWeaknesses: asStringArray(obj.strategicWeaknesses),
-        recommendedValidationSteps: asStringArray(obj.recommendedValidationSteps),
+        strategicStrengths:
+          rawStrengths.length > 0
+            ? rawStrengths
+            : strategicStrengthFindings.map((f) => f.text),
+        strategicWeaknesses:
+          rawWeaknesses.length > 0
+            ? rawWeaknesses
+            : strategicWeaknessFindings.map((f) => f.text),
+        recommendedValidationSteps:
+          rawActions.length > 0
+            ? rawActions
+            : recommendedActionFindings.map((f) => f.text),
+        strategicStrengthFindings,
+        strategicWeaknessFindings,
+        recommendedActionFindings,
         conditionalFeasibility,
         strategicValidationPlan,
         businessOutcomeFramework,
@@ -2246,20 +2619,47 @@ export function mergeReassessedCriterionIntoEvaluation(params: {
   };
 }
 
-// 5B. Targeted Single-Criterion Reassessment (avoids re-running all 18 subcriteria)
+export function shouldFetchFreshWebResearchForCriterion(params: {
+  existingSourcesCount: number;
+  brandProfileSourcesCount: number;
+  userEvidenceCount: number;
+  explicitFetchFresh?: boolean;
+}): boolean {
+  if (typeof params.explicitFetchFresh === 'boolean') {
+    return params.explicitFetchFresh;
+  }
+  // Reuse existing evaluation/brand sources or newly supplied user evidence by default
+  // to avoid redundant search calls and quota exhaustion during targeted reassessment.
+  const hasExistingOrUserEvidence =
+    params.existingSourcesCount > 0 ||
+    params.brandProfileSourcesCount > 0 ||
+    params.userEvidenceCount > 0;
+  return !hasExistingOrUserEvidence;
+}
+
+// 5B. Targeted Single-Criterion Reassessment (reuses existing/user evidence by default; avoids redundant API calls)
 export async function reassessSingleCriterion(params: {
   brief: BusinessBrief;
   brandProfile: BrandIntelligenceProfile | null;
   concept: CollaborationConcept;
   existingEvaluation: ConceptEvaluation;
   criterionId: CriterionId;
+  fetchFreshWebResearch?: boolean;
 }): Promise<{
   evaluation: ConceptEvaluation;
   reassessedCriterionId: CriterionId;
   newSourcesAddedCount: number;
+  usedFreshWebResearch: boolean;
   promptVersion: string;
 }> {
-  const { brief, brandProfile, concept, existingEvaluation, criterionId } = params;
+  const {
+    brief,
+    brandProfile,
+    concept,
+    existingEvaluation,
+    criterionId,
+    fetchFreshWebResearch,
+  } = params;
   const rubricDef = EVALUATION_RUBRIC.find((c) => c.id === criterionId);
   if (!rubricDef) {
     throw new ApiWorkflowError(
@@ -2290,7 +2690,38 @@ export async function reassessSingleCriterion(params: {
         .join('\n')
     : 'No prior assessment for this criterion.';
 
-  const researchPrompt = `Search the live web for targeted evidence specifically to assess "${rubricDef.label}" (${rubricDef.description}) for a proposed ${concept.collaborationType} collaboration between "${brief.primaryBrand}" and "${concept.partnerBrand}" ("${concept.conceptName}").
+  const combinedUserEvidence: UserEvidenceItem[] = [
+    ...(brandProfile?.userEvidence || []),
+    ...(concept.userEvidence || []),
+  ];
+
+  // Assemble reusable catalog from existing evaluation + brand profile + concept sources
+  const reusableSources: GroundedSource[] = [];
+  const seenReuseUrls = new Set<string>();
+  const addReusable = (list: GroundedSource[] | undefined) => {
+    for (const src of list || []) {
+      if (!src.url || seenReuseUrls.has(src.url)) continue;
+      seenReuseUrls.add(src.url);
+      reusableSources.push({ ...src });
+    }
+  };
+  addReusable(existingEvaluation.sources);
+  addReusable(brandProfile?.sources);
+  addReusable(concept.sources);
+
+  const willFetchFresh = shouldFetchFreshWebResearchForCriterion({
+    existingSourcesCount: existingEvaluation.sources?.length || 0,
+    brandProfileSourcesCount: brandProfile?.sources?.length || 0,
+    userEvidenceCount: combinedUserEvidence.length,
+    explicitFetchFresh: fetchFreshWebResearch,
+  });
+
+  let newSources: GroundedSource[] = [];
+  let researchText = '';
+  let claimSupports: Array<{ claimText: string; sourceIds: string[] }> = [];
+
+  if (willFetchFresh) {
+    const researchPrompt = `Search the live web for targeted evidence specifically to assess "${rubricDef.label}" (${rubricDef.description}) for a proposed ${concept.collaborationType} collaboration between "${brief.primaryBrand}" and "${concept.partnerBrand}" ("${concept.conceptName}").
 
 Focus queries specifically on resolving these gaps:
 ${priorGapSummary}
@@ -2300,44 +2731,69 @@ Concept details:
 - Objective: ${concept.businessObjectiveAddressed}
 - Target Audience: ${concept.targetAudience || concept.consumerProblemOrOpportunity}`;
 
-  const fallbackQueries = [
-    `"${concept.partnerBrand}" "${rubricDef.label}" "${brief.primaryBrand}"`,
-    `"${concept.partnerBrand}" ${rubricDef.id === 'commercialPotential' ? 'revenue pricing business model partnerships' : rubricDef.id === 'feasibility' ? 'manufacturing operations licensing supply chain' : 'collaborations consumer perception'}`,
-  ];
+    const fallbackQueries = [
+      `"${concept.partnerBrand}" "${rubricDef.label}" "${brief.primaryBrand}"`,
+      `"${concept.partnerBrand}" ${
+        rubricDef.id === 'commercialPotential'
+          ? 'revenue pricing business model partnerships'
+          : rubricDef.id === 'feasibility'
+            ? 'manufacturing operations licensing supply chain'
+            : 'collaborations consumer perception'
+      }`,
+    ];
 
-  let newSources: GroundedSource[] = [];
-  let researchText = '';
-  let claimSupports: Array<{ claimText: string; sourceIds: string[] }> = [];
-
-  try {
-    const res = await runGroundedResearch(
-      researchPrompt,
-      SYSTEM_PROMPTS.evaluationResearchGrounded,
-      `targeted reassessment research (${criterionId})`,
-      { fallbackQueries }
-    );
-    researchText = res.researchText;
-    newSources = res.sources;
-    claimSupports = res.claimSupports;
-  } catch (err) {
-    if (
-      err instanceof ApiWorkflowError &&
-      ['MISSING_API_KEY', 'INVALID_API_KEY', 'QUOTA_EXCEEDED', 'MODEL_UNAVAILABLE'].includes(
-        err.payload.code
-      )
-    ) {
-      throw err;
+    try {
+      const res = await runGroundedResearch(
+        researchPrompt,
+        SYSTEM_PROMPTS.evaluationResearchGrounded,
+        `targeted reassessment research (${criterionId})`,
+        {
+          fallbackQueries,
+          researchedBrands: [brief.primaryBrand, concept.partnerBrand].filter(Boolean),
+        }
+      );
+      researchText = res.researchText;
+      newSources = res.sources;
+      claimSupports = res.claimSupports;
+    } catch (err) {
+      if (
+        err instanceof ApiWorkflowError &&
+        [
+          'MISSING_API_KEY',
+          'INVALID_API_KEY',
+          'BILLING_ERROR',
+          'RATE_LIMITED',
+          'QUOTA_EXCEEDED',
+          'MODEL_UNAVAILABLE',
+        ].includes(err.payload.code)
+      ) {
+        throw err;
+      }
+      researchText =
+        'Additional web research failed; rely carefully on user-supplied evidence and existing verified sources, marking items N/A where evidence remains insufficient.';
     }
+  } else {
     researchText =
-      'Additional web research failed; rely carefully on user-supplied evidence and existing verified sources, marking items N/A where evidence remains insufficient.';
+      'Reusing existing verified evaluation/brand sources and newly supplied user evidence without duplicating web search calls. Mark items N/A where evidence remains insufficient.';
   }
 
-  // Present both existing catalog sources (prefixed nicely if distinct) and freshly retrieved sources:
-  // Map newly retrieved sources locally with IDs SRC-1..N; merge step remaps onto canonical evaluation sources.
-  const combinedUserEvidence: UserEvidenceItem[] = [
-    ...(brandProfile?.userEvidence || []),
-    ...(concept.userEvidence || []),
-  ];
+  // Build prompt catalog combining existing reusable sources + any newly retrieved sources
+  const promptSources: GroundedSource[] = [];
+  const promptUrlSet = new Set<string>();
+  const appendCatalog = (list: GroundedSource[]) => {
+    for (const s of list) {
+      if (!s.url || promptUrlSet.has(s.url)) continue;
+      promptUrlSet.add(s.url);
+      promptSources.push({
+        ...s,
+        id: s.id && !promptSources.some((p) => p.id === s.id)
+          ? s.id
+          : `SRC-${promptSources.length + 1}`,
+      });
+    }
+  };
+  appendCatalog(reusableSources);
+  appendCatalog(newSources);
 
   const schema = {
     type: Type.OBJECT,
@@ -2394,9 +2850,6 @@ Concept details:
         },
         required: ['level', 'explanation', 'evidenceQualityNotes'],
       },
-      strategicStrengths: { type: Type.ARRAY, items: { type: Type.STRING } },
-      strategicWeaknesses: { type: Type.ARRAY, items: { type: Type.STRING } },
-      recommendedValidationSteps: { type: Type.ARRAY, items: { type: Type.STRING } },
     },
     required: ['subcriteria', 'confidence'],
   };
@@ -2425,16 +2878,13 @@ ${priorGapSummary}
 
 ${formatUserEvidenceForPrompt(brandProfile, concept)}
 
-${wrapUntrustedResearch(researchText, newSources, claimSupports)}
+${wrapUntrustedResearch(researchText, promptSources, claimSupports)}
 
 Reassess ONLY the 3 subcriteria of "${rubricDef.label}" (${rubricDef.subcriteria.map((s) => s.id).join(', ')}).`;
 
   const { data, modelUsed } = await runStructuredJson<{
     criterion: CriterionAssessment;
     confidence: ConceptEvaluation['confidence'];
-    strategicStrengths: string[];
-    strategicWeaknesses: string[];
-    recommendedValidationSteps: string[];
   }>(
     prompt,
     SYSTEM_PROMPTS.singleCriterionReassessment,
@@ -2477,7 +2927,7 @@ Reassess ONLY the 3 subcriteria of "${rubricDef.label}" (${rubricDef.subcriteria
 
         const anchorKey =
           parsedRating === null ? 'NA' : (String(parsedRating) as '0' | '1' | '2' | '3' | '4');
-        const validSourceIds = filterValidSourceIds(rawSub.sourceIds, newSources);
+        const validSourceIds = filterValidSourceIds(rawSub.sourceIds, promptSources);
         let evClass = parseEvidenceClassification(rawSub.evidenceClassification);
         if (evClass === 'Source-supported' && validSourceIds.length === 0) {
           evClass = 'Inferred';
@@ -2504,7 +2954,7 @@ Reassess ONLY the 3 subcriteria of "${rubricDef.label}" (${rubricDef.subcriteria
             rawSub.evidenceQuality,
             evClass,
             validSourceIds,
-            newSources,
+            promptSources,
             combinedUserEvidence.length
           ),
           sourceIds: validSourceIds,
@@ -2522,7 +2972,7 @@ Reassess ONLY the 3 subcriteria of "${rubricDef.label}" (${rubricDef.subcriteria
       });
 
       const confObj = (obj.confidence || {}) as Record<string, unknown>;
-      const totalCatalogCount = existingEvaluation.sources.length + newSources.length;
+      const totalCatalogCount = promptSources.length;
       let confLevel: ConceptEvaluation['confidence']['level'] =
         confObj.level === 'High' ||
         confObj.level === 'Moderate' ||
@@ -2554,9 +3004,6 @@ Reassess ONLY the 3 subcriteria of "${rubricDef.label}" (${rubricDef.subcriteria
             existingEvaluation.confidence.evidenceQualityNotes
           ),
         },
-        strategicStrengths: asStringArray(obj.strategicStrengths),
-        strategicWeaknesses: asStringArray(obj.strategicWeaknesses),
-        recommendedValidationSteps: asStringArray(obj.recommendedValidationSteps),
       };
     },
     `targeted reassessment (${rubricDef.label})`,
@@ -2566,20 +3013,20 @@ Reassess ONLY the 3 subcriteria of "${rubricDef.label}" (${rubricDef.subcriteria
   const merged = mergeReassessedCriterionIntoEvaluation({
     existingEvaluation,
     updatedCriterion: data.criterion,
-    newSources,
+    newSources: [...reusableSources, ...newSources],
     confidenceUpdate: data.confidence,
-    strategicStrengths: data.strategicStrengths,
-    strategicWeaknesses: data.strategicWeaknesses,
-    recommendedValidationSteps: data.recommendedValidationSteps,
     combinedUserEvidence,
     conceptVersion: concept.versionNumber,
     modelUsed,
   });
 
+  merged.evaluation.promptVersion = PROMPT_VERSIONS.singleCriterionReassessment;
+
   return {
     evaluation: merged.evaluation,
     reassessedCriterionId: criterionId,
     newSourcesAddedCount: merged.newSourcesAddedCount,
+    usedFreshWebResearch: willFetchFresh,
     promptVersion: PROMPT_VERSIONS.singleCriterionReassessment,
   };
 }
@@ -2608,7 +3055,10 @@ export async function runDevilsAdvocate(params: {
       challengeQuery,
       SYSTEM_PROMPTS.devilsAdvocateResearchGrounded,
       "Devil's Advocate adversarial research",
-      { fallbackQueries }
+      {
+        fallbackQueries,
+        researchedBrands: [brief.primaryBrand, concept.partnerBrand].filter(Boolean),
+      }
     );
     researchText = res.researchText;
     sources = res.sources;
@@ -2617,9 +3067,14 @@ export async function runDevilsAdvocate(params: {
   } catch (err) {
     if (
       err instanceof ApiWorkflowError &&
-      ['MISSING_API_KEY', 'INVALID_API_KEY', 'QUOTA_EXCEEDED', 'MODEL_UNAVAILABLE'].includes(
-        err.payload.code
-      )
+      [
+        'MISSING_API_KEY',
+        'INVALID_API_KEY',
+        'BILLING_ERROR',
+        'RATE_LIMITED',
+        'QUOTA_EXCEEDED',
+        'MODEL_UNAVAILABLE',
+      ].includes(err.payload.code)
     ) {
       throw err;
     }
@@ -2765,6 +3220,7 @@ export async function refineConceptAndReevaluate(params: {
   previousEvaluation?: ConceptEvaluation;
   method?: RefinementMethod;
   scope?: RefinementScope;
+  allowPartnerPivot?: boolean;
   selectedWeaknesses?: string[];
   feedback?: string;
   updatedConstraints?: string;
@@ -2787,6 +3243,7 @@ export async function refineConceptAndReevaluate(params: {
     previousEvaluation,
     method = 'guided',
     scope = 'optimize',
+    allowPartnerPivot = false,
     selectedWeaknesses = [],
     feedback = '',
     updatedConstraints = '',
@@ -2845,7 +3302,9 @@ ${
       ? `REFINEMENT SCOPE: "optimize" (MANDATORY PARTNER LOCK: Keep partnerBrand strictly as "${concept.partnerBrand}". Do NOT substitute partners. Sharpen execution, economics, value exchange, and validation realism.)`
       : scope === 'reimagine'
         ? `REFINEMENT SCOPE: "reimagine" (MANDATORY PARTNER LOCK: Keep partnerBrand strictly as "${concept.partnerBrand}". Do NOT change the partner brand, even while boldly rethinking format, channel mechanics, or consumer experience.)`
-        : `REFINEMENT SCOPE: "strategic-pivot" (Partner replacement is permitted ONLY if evidence demonstrates the current partner cannot fulfill the brief or feedback requests a new partner; otherwise keep "${concept.partnerBrand}" and pivot the business model/format.)`;
+        : allowPartnerPivot
+          ? `REFINEMENT SCOPE: "strategic-pivot" (USER-AUTHORIZED PARTNER PIVOT: The user explicitly authorized exploring alternative partners. Partner replacement is permitted if evidence demonstrates "${concept.partnerBrand}" cannot fulfill the brief or feedback requests a new partner; otherwise keep "${concept.partnerBrand}" and pivot the business model/format.)`
+          : `REFINEMENT SCOPE: "strategic-pivot" (PARTNER LOCKED - NO PARTNER SWAP AUTHORIZED: The user has NOT authorized changing the partner brand. Keep partnerBrand strictly as "${concept.partnerBrand}" and pivot the business model, product format, or channel architecture instead.)`;
 
   const methodInstruction =
     method === 'auto'
@@ -2962,18 +3421,24 @@ Revise the concept thoughtfully, obeying the exact REFINEMENT SCOPE above and ex
     scope,
     originalPartner: concept.partnerBrand,
     proposedPartner: data.refinedConcept.partnerBrand,
+    allowPartnerPivot,
   });
 
   if (!scopeCheck.allowed) {
     // One strict corrective pass locking the original partner brand before throwing
     const retry = await runRefinementCall(
-      `Your previous draft replaced "${concept.partnerBrand}" with "${data.refinedConcept.partnerBrand}". Under "${scope}" scope, partnerBrand MUST remain "${concept.partnerBrand}". Rewrite the refinement keeping "${concept.partnerBrand}" strictly.`
+      `Your previous draft replaced "${concept.partnerBrand}" with "${data.refinedConcept.partnerBrand}". Under "${scope}" scope${
+        scope === 'strategic-pivot' && !allowPartnerPivot
+          ? ' without partner-pivot authorization'
+          : ''
+      }, partnerBrand MUST remain "${concept.partnerBrand}". Rewrite the refinement keeping "${concept.partnerBrand}" strictly.`
     );
     data = retry.data;
     scopeCheck = enforceRefinementPartnerScope({
       scope,
       originalPartner: concept.partnerBrand,
       proposedPartner: data.refinedConcept.partnerBrand,
+      allowPartnerPivot,
     });
     if (!scopeCheck.allowed) {
       throw new ApiWorkflowError(

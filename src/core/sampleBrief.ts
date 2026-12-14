@@ -6,6 +6,7 @@ export const SAMPLE_BUSINESS_BRIEF: BusinessBrief = {
   primaryBrand: 'Aesop',
   preferredPartner: '',
   preferredPartnerUnknown: true,
+  preferredPartnerMode: 'preferred-only',
   businessObjective:
     'Expand brand discovery and daily sensory ritual adoption among design-conscious urban commuters and frequent international travelers without diluting Aesop’s architectural restraint or apothecary heritage.',
   targetAudience:
@@ -29,6 +30,7 @@ export function createEmptyBrief(): BusinessBrief {
     primaryBrand: '',
     preferredPartner: '',
     preferredPartnerUnknown: false,
+    preferredPartnerMode: 'preferred-only',
     businessObjective: '',
     targetAudience: '',
     targetAudienceUnknown: false,

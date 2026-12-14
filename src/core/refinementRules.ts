@@ -75,8 +75,9 @@ export function enforceRefinementPartnerScope(params: {
   scope: RefinementScope;
   originalPartner: string;
   proposedPartner: string;
+  allowPartnerPivot?: boolean;
 }): PartnerScopeEnforcementResult {
-  const { scope, originalPartner, proposedPartner } = params;
+  const { scope, originalPartner, proposedPartner, allowPartnerPivot = true } = params;
   const origNorm = normalizeBrandIdentity(originalPartner);
   const propNorm = normalizeBrandIdentity(proposedPartner);
 
@@ -98,6 +99,14 @@ export function enforceRefinementPartnerScope(params: {
       allowed: false,
       partnerChanged: true,
       reason: `Refinement scope "${scope}" requires preserving both partner brands ("${originalPartner}"), but "${proposedPartner}" was returned.`,
+    };
+  }
+
+  if (scope === 'strategic-pivot' && !allowPartnerPivot) {
+    return {
+      allowed: false,
+      partnerChanged: true,
+      reason: `Strategic Pivot did not receive explicit authorization to replace "${originalPartner}", so "${proposedPartner}" was rejected.`,
     };
   }
 
@@ -259,12 +268,16 @@ export interface PortfolioDiversitySummary {
 }
 
 export function analyzePortfolioDiversity(
-  concepts: CollaborationConcept[]
+  concepts: CollaborationConcept[],
+  options?: { lockedPreferredPartner?: string }
 ): PortfolioDiversitySummary {
   const active = concepts.filter((c) => !c.rejected);
   const partnerCounts = new Map<string, string[]>();
   const formats = new Set<string>();
   const mechanisms = new Set<string>();
+  const lockedNorm = options?.lockedPreferredPartner
+    ? normalizeBrandIdentity(options.lockedPreferredPartner)
+    : '';
 
   for (const c of active) {
     const key = normalizeBrandIdentity(c.partnerBrand);
@@ -278,8 +291,8 @@ export function analyzePortfolioDiversity(
   }
 
   const duplicatePartners: string[] = [];
-  for (const [, names] of partnerCounts.entries()) {
-    if (names.length > 1) {
+  for (const [key, names] of partnerCounts.entries()) {
+    if (names.length > 1 && (!lockedNorm || key !== lockedNorm)) {
       duplicatePartners.push(names[0]);
     }
   }

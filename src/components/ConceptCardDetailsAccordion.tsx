@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
-import { TECHNIQUE_METADATA } from '../core/rubric';
+import { getConceptMethodologyAttribution } from '../core/rubric';
 import type { CollaborationConcept } from '../core/types';
 import { InlineSourceLinks } from './SourcePresentation';
 
@@ -57,6 +57,8 @@ export function ConceptCardDetailsAccordion({
     (concept.sources?.length || 0) + (concept.userEvidence?.length || 0);
   const conflictCount = concept.briefAlignmentCheck?.conflicts?.length || 0;
   const origStatus = concept.originalityAssessment?.searchStatus;
+  const methodologyAttribution = getConceptMethodologyAttribution(concept);
+  const researchedBrands = [primaryBrand, concept.partnerBrand].filter(Boolean);
 
   const sections: Array<{
     key: SectionKey;
@@ -203,31 +205,47 @@ export function ConceptCardDetailsAccordion({
     {
       key: 'methodology',
       label: 'Creativity Methodology',
-      meta:
-        concept.creativeMechanismTag ||
-        TECHNIQUE_METADATA[concept.techniqueUsed]?.shortLabel ||
-        concept.techniqueUsed,
+      meta: methodologyAttribution.methodologyShortLabel,
       available: true,
       render: () => (
         <div className="space-y-1.5 text-xs text-[var(--cf-text-secondary)]">
           <div>
-            <span className="font-medium text-[var(--cf-text)]">Technique: </span>
-            <span>
-              {TECHNIQUE_METADATA[concept.techniqueUsed]?.label ||
-                concept.techniqueUsed}
+            <span className="font-medium text-[var(--cf-text)]">
+              Creativity Methodology:{' '}
             </span>
+            <span>{methodologyAttribution.methodologyLabel}</span>
+            {methodologyAttribution.isUnverified && (
+              <span className="ml-1.5 text-[11px] text-[var(--cf-warn-text)]">
+                (Unverified)
+              </span>
+            )}
           </div>
-          {concept.creativeMechanismTag && (
+          {methodologyAttribution.contributingLabels.length > 0 && (
             <div>
               <span className="font-medium text-[var(--cf-text)]">
-                Mechanism:{' '}
+                Contributing Technique(s):{' '}
               </span>
-              <span>{concept.creativeMechanismTag}</span>
+              <span>
+                {methodologyAttribution.contributingLabels.join(', ')}
+              </span>
             </div>
           )}
-          <p className="leading-relaxed">
-            {concept.techniqueInfluenceDetail ||
-              TECHNIQUE_METADATA[concept.techniqueUsed]?.description}
+          {methodologyAttribution.creativeMechanism && (
+            <div>
+              <span className="font-medium text-[var(--cf-text)]">
+                Creative Mechanism:{' '}
+              </span>
+              <span>{methodologyAttribution.creativeMechanism}</span>
+            </div>
+          )}
+          <div>
+            <span className="font-medium text-[var(--cf-text)]">
+              Ideation Origin:{' '}
+            </span>
+            <span>{methodologyAttribution.originLabel}</span>
+          </div>
+          <p className="leading-relaxed pt-0.5">
+            {methodologyAttribution.detailText}
           </p>
         </div>
       ),
@@ -388,7 +406,10 @@ export function ConceptCardDetailsAccordion({
               <div className="font-medium text-[var(--cf-gold-text)]">
                 Web Grounding Sources ({concept.sources.length})
               </div>
-              <InlineSourceLinks sources={concept.sources} />
+              <InlineSourceLinks
+                sources={concept.sources}
+                researchedBrands={researchedBrands}
+              />
             </div>
           )}
         </div>

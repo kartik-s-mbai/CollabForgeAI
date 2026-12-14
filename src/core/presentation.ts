@@ -1,16 +1,22 @@
+import { EVALUATION_RUBRIC, getCriterionLabel, getSubcriterionMeta } from './rubric.ts';
 import type {
   BrandIntelligenceProfile,
   CollaborationConcept,
   ConceptEvaluation,
   CriterionAssessment,
+  CriterionId,
+  CriterionLinkedFinding,
   DevilsAdvocateCritique,
   GroundedSource,
+  SubcriterionAssessment,
 } from './types.ts';
 
 export interface StructuredFinding {
   id: string;
   summary: string;
   categoryLabel?: string;
+  criterionIds?: CriterionId[];
+  subcriterionIds?: string[];
   severity?: 'info' | 'positive' | 'warning' | 'risk';
   reasoning?: string;
   supportingEvidence?: string;
@@ -20,6 +26,12 @@ export interface StructuredFinding {
   sourceIds?: string[];
   sources?: GroundedSource[];
 }
+
+export const GENERAL_STRATEGIC_FINDING_LABEL = 'General Strategic Finding';
+
+const VALID_CRITERION_IDS = new Set<CriterionId>(
+  EVALUATION_RUBRIC.map((c) => c.id)
+);
 
 /**
  * Strips em/en dashes and compresses whitespace into crisp plain prose.
@@ -176,7 +188,6 @@ export function deriveBrandProfileFindings(
     });
   }
 
-  // Attach claim-backed source links if available
   if (findings.length > 0 && profile.claims.length > 0) {
     const citedIds = Array.from(
       new Set(profile.claims.flatMap((c) => c.sourceIds || []))
@@ -202,7 +213,6 @@ export function deriveConceptKeyFindings(
   const findings: StructuredFinding[] = [];
   const conceptSources = concept.sources || [];
 
-  // Finding 1: Core Strategic Value / Why It Works
   const valueText =
     concept.potentialStrategicValue ||
     concept.businessObjectiveAddressed ||
@@ -219,7 +229,6 @@ export function deriveConceptKeyFindings(
     });
   }
 
-  // Finding 2: Partner Distinctiveness or Precedent Differentiation
   if (concept.partnerReplacementCheck?.assessmentSummary) {
     findings.push({
       id: `${concept.id}-finding-partner`,
@@ -248,8 +257,11 @@ export function deriveConceptKeyFindings(
     });
   }
 
-  // Finding 3: Primary Risk, Brief Conflict, or Key Assumption
-  if (concept.briefAlignmentCheck && !concept.briefAlignmentCheck.aligned && concept.briefAlignmentCheck.conflicts.length > 0) {
+  if (
+    concept.briefAlignmentCheck &&
+    !concept.briefAlignmentCheck.aligned &&
+    concept.briefAlignmentCheck.conflicts.length > 0
+  ) {
     const firstConflict = concept.briefAlignmentCheck.conflicts[0];
     findings.push({
       id: `${concept.id}-finding-risk`,
@@ -276,9 +288,201 @@ export function deriveConceptKeyFindings(
 }
 
 /**
+ * Formats one or more validated criterion IDs into a clean rubric-derived label,
+ * returning "General Strategic Finding" when no criterion can be confidently attributed.
+ */
+export function formatCriterionAssociationLabel(
+  criterionIds: CriterionId[] | undefined,
+  isGeneral?: boolean
+): string {
+  if (isGeneral || !criterionIds || criterionIds.length === 0) {
+    return GENERAL_STRATEGIC_FINDING_LABEL;
+  }
+  const uniqueValid = Array.from(
+    new Set(criterionIds.filter((id) => VALID_CRITERION_IDS.has(id)))
+  );
+  if (uniqueValid.length === 0) {
+    return GENERAL_STRATEGIC_FINDING_LABEL;
+  }
+  return uniqueValid.map((id) => getCriterionLabel(id)).join(' · ');
+}
+
+const CRITERION_SIGNAL_PATTERNS: Record<CriterionId, RegExp[]> = {
+  brandCompatibility: [
+    /\bbrand\s+(fit|alignment|compatibility|identity|heritage|ethos|equity|restraint|positioning|dilution|values)\b/i,
+    /\b(zero[- ]logo|aesthetic\s+(alignment|restraint|fit)|positioning\s+alignment|organizational\s+capabilities\s+complement|audience\s+overlap|brand\s+clash)\b/i,
+  ],
+  originality: [
+    /\b(originality|novelty|differentiation|precedent|unconventional|creative\s+(combination|value|leap)|multi[- ]sensory\s+differentiation|distinctive\s+departure|category\s+clich[eé])\b/i,
+  ],
+  consumerAppeal: [
+    /\b(consumer\s+(demand|appeal|need|needs|preference|rejection|adoption|willingness|pain\s+point|value)|customer\s+(value|appeal|demand|willingness)|target\s+(audience|segment|traveler|commuter|shopper)|price[- ]sensitivity\s+interview|market\s+demand|willingness\s+to\s+pay)\b/i,
+  ],
+  feasibility: [
+    /\b(feasibility|hardware|certification|fcc|ce\b|lithium|battery|hazmat|freight|shipping|fulfillment|logistics|supply\s+chain|manufacturing|tooling|pcb|sku|moq|minimum\s+order|operational\s+(friction|barrier|readiness|complexity)|implementation\s+barrier|regulatory|compliance|timeline|6[- ]9\s+month|pilot\s+capital|capex|engineering\s+lead|warranty)\b/i,
+  ],
+  commercialPotential: [
+    /\b(commercial\s+(potential|viability|terms|scale|model)|revenue|monetization|profitability|margin|gross\s+margin|wholesale|bom\s+cost|unit\s+economics|pricing|cannibalization|cost\s+split|mutual\s+strategic\s+benefit|roi\b|payback)\b/i,
+  ],
+  geoPotential: [
+    /\b(\bgeo\b|generative\s+engine|ai\s+answer\s+engine|discovery\s+quer(y|ies)|discoverable\s+information|citation\s+tracking|semantic\s+association|search\s+visibility|editorial\s+index)\b/i,
+  ],
+};
+
+/**
+ * Conservatively resolves which rubric criterion (or criteria) a legacy string-only
+ * finding actually belongs to. Never matches arbitrarily by array index and never
+ * defaults to Brand Compatibility when uncertain; returns [] ("General Strategic Finding").
+ */
+export function inferCriterionIdsForFindingText(
+  text: string,
+  criteria?: CriterionAssessment[]
+): { criterionIds: CriterionId[]; subcriterionIds: string[] } {
+  const normalized = text.trim();
+  if (!normalized) return { criterionIds: [], subcriterionIds: [] };
+
+  const scores = new Map<CriterionId, number>();
+  const matchedSubIds: string[] = [];
+
+  for (const def of EVALUATION_RUBRIC) {
+    let score = 0;
+
+    // Explicit mention of the criterion's own rubric label
+    if (normalized.toLowerCase().includes(def.label.toLowerCase())) {
+      score += 4;
+    }
+
+    // Domain-specific rubric signal patterns
+    for (const pattern of CRITERION_SIGNAL_PATTERNS[def.id]) {
+      const matches = normalized.match(new RegExp(pattern.source, 'gi'));
+      if (matches && matches.length > 0) {
+        score += matches.length * 3;
+      }
+    }
+
+    // Subcriterion exact label / strong content overlap within this evaluation
+    const evalCrit = criteria?.find((c) => c.criterionId === def.id);
+    if (evalCrit) {
+      const findingTokens = new Set(
+        normalized
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter((t) => t.length >= 5)
+      );
+
+      for (const sub of evalCrit.subcriteria) {
+        if (normalized.toLowerCase().includes(sub.subcriterionLabel.toLowerCase())) {
+          score += 4;
+          if (!matchedSubIds.includes(sub.subcriterionId)) {
+            matchedSubIds.push(sub.subcriterionId);
+          }
+          continue;
+        }
+        const subText = `${sub.explanation} ${sub.supportingEvidence} ${sub.contradictoryEvidence}`.toLowerCase();
+        let tokenHits = 0;
+        for (const tok of findingTokens) {
+          if (subText.includes(tok)) tokenHits += 1;
+        }
+        if (tokenHits >= 4) {
+          score += 2;
+          if (!matchedSubIds.includes(sub.subcriterionId)) {
+            matchedSubIds.push(sub.subcriterionId);
+          }
+        }
+      }
+    }
+
+    if (score > 0) {
+      scores.set(def.id, score);
+    }
+  }
+
+  if (scores.size === 0) {
+    return { criterionIds: [], subcriterionIds: [] };
+  }
+
+  const ranked = Array.from(scores.entries()).sort((a, b) => b[1] - a[1]);
+  const topScore = ranked[0][1];
+
+  // Require at least a clear signal (>= 3) so weak accidental word overlap falls back to General Strategic Finding
+  if (topScore < 3) {
+    return { criterionIds: [], subcriterionIds: [] };
+  }
+
+  // Keep primary criterion plus a genuine secondary criterion if it is comparably strong
+  const selectedCriteria = ranked
+    .filter(([, sc], idx) => idx === 0 || (sc >= 3 && sc >= topScore - 1))
+    .slice(0, 2)
+    .map(([id]) => id);
+
+  const validSubIds = matchedSubIds.filter((sid) => {
+    const meta = getSubcriterionMeta(sid);
+    return meta ? selectedCriteria.includes(meta.criterionId) : false;
+  });
+
+  return {
+    criterionIds: selectedCriteria,
+    subcriterionIds: validSubIds,
+  };
+}
+
+/**
+ * Validates and normalizes an explicit CriterionLinkedFinding coming from the server
+ * or saved session against EVALUATION_RUBRIC.
+ */
+export function normalizeCriterionLinkedFinding(
+  raw: Partial<CriterionLinkedFinding> & { text: string },
+  criteria?: CriterionAssessment[]
+): CriterionLinkedFinding {
+  const cleanText = raw.text.trim();
+  const explicitSubIds = Array.isArray(raw.subcriterionIds)
+    ? raw.subcriterionIds.filter((sid) => Boolean(getSubcriterionMeta(sid)))
+    : [];
+
+  const derivedCriteriaFromSubs = explicitSubIds
+    .map((sid) => getSubcriterionMeta(sid)?.criterionId)
+    .filter((id): id is CriterionId => Boolean(id));
+
+  const explicitCriteria = Array.isArray(raw.criterionIds)
+    ? raw.criterionIds.filter((id): id is CriterionId => VALID_CRITERION_IDS.has(id))
+    : [];
+
+  const mergedCriteria = Array.from(
+    new Set([...explicitCriteria, ...derivedCriteriaFromSubs])
+  );
+
+  if (raw.isGeneral) {
+    return {
+      text: cleanText,
+      criterionIds: [],
+      subcriterionIds: [],
+      isGeneral: true,
+    };
+  }
+
+  if (mergedCriteria.length > 0) {
+    return {
+      text: cleanText,
+      criterionIds: mergedCriteria,
+      subcriterionIds: explicitSubIds.length > 0 ? explicitSubIds : undefined,
+      isGeneral: false,
+    };
+  }
+
+  const inferred = inferCriterionIdsForFindingText(cleanText, criteria);
+  return {
+    text: cleanText,
+    criterionIds: inferred.criterionIds,
+    subcriterionIds:
+      inferred.subcriterionIds.length > 0 ? inferred.subcriterionIds : undefined,
+    isGeneral: inferred.criterionIds.length === 0,
+  };
+}
+
+/**
  * Matches evaluation strengths, weaknesses, and recommended next actions
- * to supporting subcriterion context so every bullet expands individually
- * with concrete evidence, sources, contradictions, and assumptions.
+ * strictly to their genuine originating rubric criterion and subcriteria.
+ * Never assigns labels by array index or defaults to Brand Compatibility.
  */
 export function buildEvaluationOverviewFindings(
   evaluation: ConceptEvaluation
@@ -292,85 +496,165 @@ export function buildEvaluationOverviewFindings(
     sourceMap.set(s.id, s);
   }
 
-  const allSubs = evaluation.criteria.flatMap((c: CriterionAssessment) =>
-    c.subcriteria.map((sub) => ({ criterionLabel: c.criterionLabel, sub }))
-  );
-
-  const topPositiveSubs = [...allSubs]
-    .filter((item) => item.sub.rating !== null && item.sub.rating >= 3)
-    .sort((a, b) => (b.sub.rating ?? 0) - (a.sub.rating ?? 0));
-
-  const topRiskSubs = [...allSubs]
-    .filter((item) => item.sub.rating === null || item.sub.rating <= 2)
-    .sort((a, b) => (a.sub.rating ?? -1) - (b.sub.rating ?? -1));
-
   const resolveSources = (ids: string[]) =>
     ids.map((id) => sourceMap.get(id)).filter((s): s is GroundedSource => Boolean(s));
 
-  const strengths: StructuredFinding[] = evaluation.strategicStrengths
-    .slice(0, 3)
-    .map((text, idx) => {
-      const matched = topPositiveSubs[idx] || allSubs[idx];
-      return {
-        id: `eval-strength-${idx}`,
-        categoryLabel: matched ? matched.criterionLabel : 'Strength',
-        severity: 'positive',
-        summary: condenseToBullet(text, 20),
-        reasoning: text !== condenseToBullet(text, 20) ? text : matched?.sub.explanation,
-        supportingEvidence: matched?.sub.supportingEvidence,
-        contradictoryEvidence: matched?.sub.contradictoryEvidence,
-        assumptions: matched?.sub.materialAssumptions,
-        uncertainties: matched?.sub.uncertaintyAndLimitations,
-        sourceIds: matched?.sub.sourceIds,
-        sources: matched ? resolveSources(matched.sub.sourceIds) : [],
-      };
-    });
+  const findLinkedSubcriteria = (
+    linked: CriterionLinkedFinding,
+    preference: 'positive' | 'risk' | 'any'
+  ): SubcriterionAssessment[] => {
+    const out: SubcriterionAssessment[] = [];
+    const seen = new Set<string>();
 
-  const risks: StructuredFinding[] = evaluation.strategicWeaknesses
-    .slice(0, 3)
-    .map((text, idx) => {
-      const matched = topRiskSubs[idx] || allSubs[idx];
-      return {
-        id: `eval-risk-${idx}`,
-        categoryLabel: matched ? matched.criterionLabel : 'Risk',
-        severity: 'risk',
-        summary: condenseToBullet(text, 20),
-        reasoning: text !== condenseToBullet(text, 20) ? text : matched?.sub.explanation,
-        supportingEvidence: matched?.sub.supportingEvidence,
-        contradictoryEvidence: matched?.sub.contradictoryEvidence,
-        assumptions: matched?.sub.materialAssumptions,
-        uncertainties: matched?.sub.uncertaintyAndLimitations,
-        sourceIds: matched?.sub.sourceIds,
-        sources: matched ? resolveSources(matched.sub.sourceIds) : [],
-      };
-    });
+    // 1. Exact subcriterion IDs first
+    if (linked.subcriterionIds && linked.subcriterionIds.length > 0) {
+      for (const crit of evaluation.criteria) {
+        for (const sub of crit.subcriteria) {
+          if (linked.subcriterionIds.includes(sub.subcriterionId) && !seen.has(sub.subcriterionId)) {
+            seen.add(sub.subcriterionId);
+            out.push(sub);
+          }
+        }
+      }
+      if (out.length > 0) return out;
+    }
+
+    // 2. Otherwise pick the best matching subcriterion WITHIN the attributed criterion(s) ONLY
+    for (const cid of linked.criterionIds) {
+      const crit = evaluation.criteria.find((c) => c.criterionId === cid);
+      if (!crit) continue;
+      const sorted = [...crit.subcriteria].sort((a, b) => {
+        if (preference === 'positive') {
+          return (b.rating ?? -1) - (a.rating ?? -1);
+        }
+        if (preference === 'risk') {
+          return (a.rating ?? -1) - (b.rating ?? -1);
+        }
+        return 0;
+      });
+      if (sorted[0] && !seen.has(sorted[0].subcriterionId)) {
+        seen.add(sorted[0].subcriterionId);
+        out.push(sorted[0]);
+      }
+    }
+    return out;
+  };
+
+  const strengthInputs: CriterionLinkedFinding[] =
+    evaluation.strategicStrengthFindings && evaluation.strategicStrengthFindings.length > 0
+      ? evaluation.strategicStrengthFindings.map((f) =>
+          normalizeCriterionLinkedFinding(f, evaluation.criteria)
+        )
+      : (evaluation.strategicStrengths || []).map((text) =>
+          normalizeCriterionLinkedFinding({ text }, evaluation.criteria)
+        );
+
+  const weaknessInputs: CriterionLinkedFinding[] =
+    evaluation.strategicWeaknessFindings && evaluation.strategicWeaknessFindings.length > 0
+      ? evaluation.strategicWeaknessFindings.map((f) =>
+          normalizeCriterionLinkedFinding(f, evaluation.criteria)
+        )
+      : (evaluation.strategicWeaknesses || []).map((text) =>
+          normalizeCriterionLinkedFinding({ text }, evaluation.criteria)
+        );
+
+  const actionInputs: CriterionLinkedFinding[] =
+    evaluation.recommendedActionFindings && evaluation.recommendedActionFindings.length > 0
+      ? evaluation.recommendedActionFindings.map((f) =>
+          normalizeCriterionLinkedFinding(f, evaluation.criteria)
+        )
+      : (evaluation.recommendedValidationSteps || []).map((text) =>
+          normalizeCriterionLinkedFinding({ text }, evaluation.criteria)
+        );
+
+  const strengths: StructuredFinding[] = strengthInputs.slice(0, 3).map((linked, idx) => {
+    const subs = findLinkedSubcriteria(linked, 'positive');
+    const primarySub = subs[0];
+    const sourceIds = Array.from(new Set(subs.flatMap((s) => s.sourceIds || [])));
+    const condensed = condenseToBullet(linked.text, 20);
+    return {
+      id: `eval-strength-${idx}`,
+      categoryLabel: formatCriterionAssociationLabel(linked.criterionIds, linked.isGeneral),
+      criterionIds: linked.criterionIds,
+      subcriterionIds: subs.map((s) => s.subcriterionId),
+      severity: 'positive',
+      summary: condensed,
+      reasoning:
+        linked.text !== condensed
+          ? linked.text
+          : primarySub?.explanation || linked.text,
+      supportingEvidence: primarySub?.supportingEvidence,
+      contradictoryEvidence: primarySub?.contradictoryEvidence,
+      assumptions: primarySub?.materialAssumptions,
+      uncertainties: primarySub?.uncertaintyAndLimitations,
+      sourceIds,
+      sources: resolveSources(sourceIds),
+    };
+  });
+
+  const risks: StructuredFinding[] = weaknessInputs.slice(0, 3).map((linked, idx) => {
+    const subs = findLinkedSubcriteria(linked, 'risk');
+    const primarySub = subs[0];
+    const sourceIds = Array.from(new Set(subs.flatMap((s) => s.sourceIds || [])));
+    const condensed = condenseToBullet(linked.text, 20);
+    return {
+      id: `eval-risk-${idx}`,
+      categoryLabel: formatCriterionAssociationLabel(linked.criterionIds, linked.isGeneral),
+      criterionIds: linked.criterionIds,
+      subcriterionIds: subs.map((s) => s.subcriterionId),
+      severity: 'risk',
+      summary: condensed,
+      reasoning:
+        linked.text !== condensed
+          ? linked.text
+          : primarySub?.explanation || linked.text,
+      supportingEvidence: primarySub?.supportingEvidence,
+      contradictoryEvidence: primarySub?.contradictoryEvidence,
+      assumptions: primarySub?.materialAssumptions,
+      uncertainties: primarySub?.uncertaintyAndLimitations,
+      sourceIds,
+      sources: resolveSources(sourceIds),
+    };
+  });
 
   const validationTests = evaluation.strategicValidationPlan?.lowCostValidationTests || [];
-  const actions: StructuredFinding[] = evaluation.recommendedValidationSteps
-    .slice(0, 3)
-    .map((text, idx) => {
-      const linkedTest = validationTests[idx];
-      return {
-        id: `eval-action-${idx}`,
-        categoryLabel: linkedTest ? 'Validation Test' : 'Next Action',
-        severity: 'info',
-        summary: condenseToBullet(text, 20),
-        reasoning: linkedTest
-          ? `Tests assumption: ${linkedTest.assumption}. Method: ${linkedTest.testMethod}.`
-          : text,
-        supportingEvidence: linkedTest
-          ? `Expected signal: ${linkedTest.expectedSignal}`
-          : evaluation.conditionalFeasibility?.budgetFitNote,
-        assumptions: evaluation.strategicValidationPlan?.materialAssumptions.slice(0, 2),
-      };
+  const actions: StructuredFinding[] = actionInputs.slice(0, 3).map((linked, idx) => {
+    const subs = findLinkedSubcriteria(linked, 'risk');
+    const sourceIds = Array.from(new Set(subs.flatMap((s) => s.sourceIds || [])));
+    const linkedTest = validationTests.find((t) => {
+      const actionWords = linked.text
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 5);
+      const testBlob = `${t.assumption} ${t.testMethod}`.toLowerCase();
+      return actionWords.filter((w) => testBlob.includes(w)).length >= 2;
     });
+    const baseLabel = formatCriterionAssociationLabel(linked.criterionIds, linked.isGeneral);
+    return {
+      id: `eval-action-${idx}`,
+      categoryLabel: baseLabel,
+      criterionIds: linked.criterionIds,
+      subcriterionIds: subs.map((s) => s.subcriterionId),
+      severity: 'info',
+      summary: condenseToBullet(linked.text, 20),
+      reasoning: linkedTest
+        ? `${linked.text} (Tests assumption: ${linkedTest.assumption}. Method: ${linkedTest.testMethod}.)`
+        : linked.text,
+      supportingEvidence: linkedTest
+        ? `Expected signal: ${linkedTest.expectedSignal}`
+        : subs[0]?.uncertaintyAndLimitations,
+      assumptions: evaluation.strategicValidationPlan?.materialAssumptions.slice(0, 2),
+      sourceIds,
+      sources: resolveSources(sourceIds),
+    };
+  });
 
   return { strengths, risks, actions };
 }
 
 /**
  * Converts a Devil's Advocate critique into concise individually expandable findings
- * grouped for rapid risk triage without hiding critical evidence or citations.
+ * with explicit originating rubric criterion labels so risk categories never misattribute.
  */
 export function buildDevilsAdvocateFindings(
   critique: DevilsAdvocateCritique
@@ -380,14 +664,19 @@ export function buildDevilsAdvocateFindings(
 
   const pushGroup = (
     prefix: string,
-    label: string,
+    criterionId: CriterionId | null,
+    subLabel: string,
     severity: StructuredFinding['severity'],
     list: string[]
   ) => {
+    const criterionPrefix = criterionId
+      ? getCriterionLabel(criterionId)
+      : GENERAL_STRATEGIC_FINDING_LABEL;
     list.forEach((entry, i) => {
       items.push({
         id: `da-${prefix}-${i}`,
-        categoryLabel: label,
+        categoryLabel: `${criterionPrefix} · ${subLabel}`,
+        criterionIds: criterionId ? [criterionId] : [],
         severity,
         summary: condenseToBullet(entry, 20),
         reasoning: entry,
@@ -396,17 +685,54 @@ export function buildDevilsAdvocateFindings(
     });
   };
 
-  pushGroup('dilution', 'Brand Dilution', 'risk', critique.brandDilutionRisks || []);
-  pushGroup('rejection', 'Consumer Rejection', 'risk', critique.consumerRejectionRisks || []);
-  pushGroup('contradiction', 'Strategic Contradiction', 'warning', critique.strategicContradictions || []);
-  pushGroup('commercial', 'Commercial Risk', 'warning', critique.commercialWeaknesses || []);
-  pushGroup('barrier', 'Implementation Barrier', 'warning', critique.implementationBarriers || []);
-  pushGroup('reputation', 'Reputational Risk', 'risk', critique.reputationalRisks || []);
+  pushGroup(
+    'dilution',
+    'brandCompatibility',
+    'Brand Dilution',
+    'risk',
+    critique.brandDilutionRisks || []
+  );
+  pushGroup(
+    'rejection',
+    'consumerAppeal',
+    'Consumer Rejection',
+    'risk',
+    critique.consumerRejectionRisks || []
+  );
+  pushGroup(
+    'contradiction',
+    null,
+    'Strategic Contradiction',
+    'warning',
+    critique.strategicContradictions || []
+  );
+  pushGroup(
+    'commercial',
+    'commercialPotential',
+    'Commercial Risk',
+    'warning',
+    critique.commercialWeaknesses || []
+  );
+  pushGroup(
+    'barrier',
+    'feasibility',
+    'Implementation Barrier',
+    'warning',
+    critique.implementationBarriers || []
+  );
+  pushGroup(
+    'reputation',
+    'brandCompatibility',
+    'Reputational Risk',
+    'risk',
+    critique.reputationalRisks || []
+  );
 
   (critique.capabilityGapsAndMitigationPaths || []).forEach((g, i) => {
     items.push({
       id: `da-capability-${i}`,
-      categoryLabel: 'Capability Gap',
+      categoryLabel: `${getCriterionLabel('feasibility')} · Capability Gap`,
+      criterionIds: ['feasibility'],
       severity: 'warning',
       summary: condenseToBullet(g.gap, 20),
       reasoning: g.gap,
@@ -415,7 +741,13 @@ export function buildDevilsAdvocateFindings(
     });
   });
 
-  pushGroup('geo', 'GEO Assumption Risk', 'info', critique.unsupportedGeoAssumptions || []);
+  pushGroup(
+    'geo',
+    'geoPotential',
+    'GEO Assumption Risk',
+    'info',
+    critique.unsupportedGeoAssumptions || []
+  );
 
   return items;
 }

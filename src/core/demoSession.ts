@@ -1,4 +1,5 @@
 import { DEFAULT_CRITERION_WEIGHTS, EVALUATION_RUBRIC } from './rubric.ts';
+import { createEvaluationHistoryEntry } from './evaluationHistory.ts';
 import { calculateEvaluationScores } from './scoring.ts';
 import { SAMPLE_BUSINESS_BRIEF } from './sampleBrief.ts';
 import type {
@@ -10,6 +11,7 @@ import type {
   SessionState,
 } from './types.ts';
 
+const DEMO_TIMESTAMP_V1 = '2026-12-01T09:15:00.000Z';
 const DEMO_TIMESTAMP = '2026-12-01T10:00:00.000Z';
 
 const DEMO_BRAND_PROFILE: BrandIntelligenceProfile = {
@@ -124,6 +126,9 @@ const DEMO_CONCEPTS: CollaborationConcept[] = [
     partnerBrandContribution:
       'Precision anodized aluminum acoustic engineering adapted from an existing portable speaker chassis plus B&O retail curation.',
     techniqueUsed: 'conceptual-blending',
+    generationCondition: 'adaptive-combined',
+    contributingTechniques: ['conceptual-blending'],
+    techniqueAttributionStatus: 'verified',
     creativeMechanismTag: 'Multi-Sensory Chassis Adaptation',
     techniqueInfluenceDetail:
       'Blended B&O’s acoustic aluminum hardware capability with Aesop’s olfactory decompression ritual by adapting an existing speaker architecture rather than commissioning costly net-new electronics.',
@@ -202,6 +207,9 @@ const DEMO_CONCEPTS: CollaborationConcept[] = [
     partnerBrandContribution:
       'Photographic observational prompts, Leica Akademie workshop hosts, and exhibition space.',
     techniqueUsed: 'forced-association',
+    generationCondition: 'adaptive-combined',
+    contributingTechniques: ['forced-association'],
+    techniqueAttributionStatus: 'verified',
     creativeMechanismTag: 'Cultural Slow-Travel Residency',
     techniqueInfluenceDetail:
       'Paired optical craftsmanship with apothecary hospitality around the shared ethos of unhurried sensory attention.',
@@ -255,6 +263,9 @@ const DEMO_CONCEPTS: CollaborationConcept[] = [
     partnerBrandContribution:
       'Gran Class lounge placement, onboard ritual integration, and circular bottle collection logistics.',
     techniqueUsed: 'assumption-reversal',
+    generationCondition: 'adaptive-combined',
+    contributingTechniques: ['assumption-reversal'],
+    techniqueAttributionStatus: 'verified',
     creativeMechanismTag: 'Closed-Loop Transit Hospitality',
     techniqueInfluenceDetail:
       'Reversed the assumption that luxury refillable apothecary rituals cannot operate inside high-throughput public transit.',
@@ -297,6 +308,189 @@ const DEMO_CONCEPTS: CollaborationConcept[] = [
       similarities: 'Premium travel replenishment touchpoints delivered via transport operators.',
       meaningfulDifferences: 'Replaces disposable airline amenity pouches with closed-loop glass refill stations inside intercity rail lounges.',
       remainingUncertainty: 'Saved demonstration snapshot has not queried live web archives for comparable Japanese rail amenity partnerships.',
+      searchStatus: 'search-unavailable',
+    },
+    sources: [],
+    versionNumber: 1,
+    createdAt: DEMO_TIMESTAMP,
+  },
+  {
+    id: 'demo-concept-monocle',
+    isHypothetical: true,
+    sourceOrigin: 'ai-generated',
+    ideationMode: 'ai-led',
+    partnerBrand: 'Monocle',
+    conceptName: 'Quiet Departure City Dispatch & Pocket Ritual Edition',
+    collaborationType: 'campaign',
+    riskTier: 'Safe',
+    description:
+      'A limited-run pocket city dispatch and refillable hand-and-lip travel folio curated across Tokyo, London, and Zurich, uniting Monocle editorial city briefings with Aesop travel care inside joint bookshop-apothecary salons.',
+    businessObjectiveAddressed:
+      'Reaches international urban travelers within a 6-9 month window and modest capex while preserving restrained editorial authority.',
+    consumerProblemOrOpportunity:
+      'Frequent flyers lack thoughtful offline neighborhood guides and compact refillable rituals tailored to dry transit climates.',
+    targetAudience: SAMPLE_BUSINESS_BRIEF.targetAudience,
+    primaryBrandContribution:
+      'Compact botanical travel formulations, zero-logo refill folios, and architectural retail salon hosts.',
+    partnerBrandContribution:
+      'Correspondent-authored neighborhood dispatches, Monocle Shop co-curation, and Monocle Radio audio companions.',
+    techniqueUsed: 'analogical-thinking',
+    generationCondition: 'adaptive-combined',
+    contributingTechniques: ['analogical-thinking'],
+    techniqueAttributionStatus: 'verified',
+    creativeMechanismTag: 'Editorial Dispatch & Apothecary Salon',
+    techniqueInfluenceDetail:
+      'Borrowed the print-subscriber cultural companion model from independent publishing and adapted it into a tactile refillable travel ritual.',
+    partnerReplacementCheck: {
+      primaryDistinctiveValue: 'Botanical travel formulations and sensory store architecture.',
+      partnerDistinctiveValue: 'Global correspondent network, loyal international readership, and physical café-bookshop footprint.',
+      combinedEnablement: 'Co-authored physical travel companions paired with local refillable care kits across shared gateway cities.',
+      substitutabilityAssessment:
+        'Other design magazines could publish booklets, but Monocle pairs editorial authority with physical neighborhood retail in the exact target cities.',
+      isPrimarilyDistributionArrangement: false,
+      assessmentSummary:
+        'Low-risk, high-affinity cultural partnership well inside pilot timeline, though incremental product novelty is moderate.',
+    },
+    briefAlignmentCheck: { aligned: true, conflicts: [] },
+    creativeConnectionExplanation:
+      'Both brands serve globally mobile design readers through restrained print craft and tactile physical spaces.',
+    potentialStrategicValue:
+      'Rapid execution inside 6-9 months with credible international editorial reach and repeat refill footfall.',
+    preliminaryRisksAndAssumptions: [
+      'Print-plus-balm bundles risk feeling familiar unless refill stations sustain post-launch engagement.',
+    ],
+    comparableExistingCollaborations: ['Aesop Queer Library', 'Monocle Travel Top 50 editions'],
+    originalityAssessment: {
+      closestComparable: 'Independent magazine retail pop-ups and branded travel guides',
+      similarities: 'Combines print travel curation with retail lifestyle goods.',
+      meaningfulDifferences: 'Integrates closed-loop botanical refills and correspondent-hosted evening salons across three gateway cities.',
+      remainingUncertainty: 'Saved demonstration snapshot has not queried live web archives for recent Monocle skincare partnerships.',
+      searchStatus: 'search-unavailable',
+    },
+    sources: [],
+    versionNumber: 1,
+    createdAt: DEMO_TIMESTAMP,
+  },
+  {
+    id: 'demo-concept-snowpeak',
+    isHypothetical: true,
+    sourceOrigin: 'ai-generated',
+    ideationMode: 'ai-led',
+    partnerBrand: 'Snow Peak',
+    conceptName: 'Anodized Titanium Field Wash & Urban Shelter Kit',
+    collaborationType: 'product',
+    riskTier: 'Balanced',
+    description:
+      'A durable, featherweight titanium vessel and collapsible rinse-ritual kit engineered in Niigata for restorative weekend escapes and micro-sanctuary travel, paired with Aesop cold-weather botanical cleansers.',
+    businessObjectiveAddressed:
+      'Extends Aesop sensory rituals from urban apartments into outdoor weekend decompression with enduring, refillable hardware.',
+    consumerProblemOrOpportunity:
+      'Design-literate urban dwellers seeking weekend nature resets rely on disposable travel plastics that clash with mindful gear.',
+    targetAudience: SAMPLE_BUSINESS_BRIEF.targetAudience,
+    primaryBrandContribution:
+      'Biodegradable botanical formulations engineered for cool-water field rinsing and restrained vessel ergonomics.',
+    partnerBrandContribution:
+      'Japanese titanium metalworking craft, lifetime hardware durability standards, and Tokyo/Portland/London flagship co-placement.',
+    techniqueUsed: 'conceptual-blending',
+    generationCondition: 'adaptive-combined',
+    contributingTechniques: ['conceptual-blending'],
+    techniqueAttributionStatus: 'verified',
+    creativeMechanismTag: 'Precision Material Vessel Fusion',
+    techniqueInfluenceDetail:
+      'Blended Snow Peak titanium craft durability with Aesop apothecary formulation discipline to replace single-use travel bottles permanently.',
+    partnerReplacementCheck: {
+      primaryDistinctiveValue: 'Botanical formulation craft and apothecary ritual language.',
+      partnerDistinctiveValue: 'Niigata titanium fabrication heritage, repair-for-life ethos, and strong Japan/US/UK design following.',
+      combinedEnablement: 'Refillable heirloom-grade metal care vessels engineered for both transit and field use.',
+      substitutabilityAssessment:
+        'Generic metal bottle makers cannot replicate Snow Peak Japanese craft heritage or overlap with Aesop’s Tokyo and Western design audience.',
+      isPrimarilyDistributionArrangement: false,
+      assessmentSummary:
+        'Strong bilateral material craft synergy and high geographic overlap across Japan, North America, and Europe.',
+    },
+    briefAlignmentCheck: { aligned: true, conflicts: [] },
+    creativeConnectionExplanation:
+      'Unites Japanese outdoor minimalism and material longevity with Australian botanical apothecary rituals.',
+    potentialStrategicValue:
+      'Creates a collectible refillable hardware anchor with strong Japan and Western Europe cross-audience appeal.',
+    preliminaryRisksAndAssumptions: [
+      'Titanium vessel compatibility with essential oils requires stability testing.',
+      'Niigata metalworking production batch lead times require early lock.',
+    ],
+    comparableExistingCollaborations: ['Aesop × Rimowa Köln Travel Kit'],
+    originalityAssessment: {
+      closestComparable: 'Aesop × Rimowa Köln Travel Kit (illustrative historical precedent)',
+      similarities: 'Pairs precision metal travel hardware with curated botanical care refills.',
+      meaningfulDifferences: 'Shifts from hard-shell airport luggage to ultralight outdoor-to-urban titanium rinse vessels with biodegradable formulas.',
+      remainingUncertainty: 'Saved demonstration snapshot has not queried live web archives for newer titanium apothecary collaborations.',
+      searchStatus: 'search-unavailable',
+    },
+    sources: [],
+    versionNumber: 1,
+    createdAt: DEMO_TIMESTAMP,
+  },
+  {
+    id: 'demo-concept-vitra',
+    isHypothetical: true,
+    sourceOrigin: 'ai-generated',
+    ideationMode: 'ai-led',
+    partnerBrand: 'Vitra',
+    conceptName: 'Modular Architectural Quietude Reading & Scent Pavilion',
+    collaborationType: 'experience',
+    riskTier: 'Bold',
+    description:
+      'A demountable, acoustic-felt architectural reading and olfactory decompression pavilion touring cultural districts in Tokyo, London, and New York before reassembling permanently into shared flagship libraries.',
+    businessObjectiveAddressed:
+      'Establishes a category-defining architectural signature that earns global design press and organic discovery without paid hype.',
+    consumerProblemOrOpportunity:
+      'Dense commercial districts lack non-transactional acoustic and sensory sanctuaries for urban recovery.',
+    targetAudience: SAMPLE_BUSINESS_BRIEF.targetAudience,
+    primaryBrandContribution:
+      'Olfactory spatial diffusion architecture, curated literary collections, and trained architectural hosts.',
+    partnerBrandContribution:
+      'Modular acoustic furniture systems, Vitra Design Museum archival curation, and circular disassembly engineering.',
+    techniqueUsed: 'assumption-reversal',
+    generationCondition: 'adaptive-combined',
+    contributingTechniques: ['assumption-reversal'],
+    techniqueAttributionStatus: 'verified',
+    creativeMechanismTag: 'Circular Demountable Civic Sanctuary',
+    techniqueInfluenceDetail:
+      'Reversed the assumption that brand pop-ups must be wasteful short-term retail stalls by engineering a zero-waste civic pavilion that permanently reconfigures into store fixtures.',
+    partnerReplacementCheck: {
+      primaryDistinctiveValue: 'Olfactory spatial design credibility and literary cultural programming.',
+      partnerDistinctiveValue: 'Iconic architectural furniture engineering, museum archive authority, and European design network.',
+      combinedEnablement: 'A museum-grade modular sanctuary uniting spatial acoustics, seating craft, and botanical scent.',
+      substitutabilityAssessment:
+        'Commercial exhibition contractors could build booths, but Vitra brings enduring architectural credibility and modular reuse value.',
+      isPrimarilyDistributionArrangement: false,
+      assessmentSummary:
+        'High cultural authority and originality, balanced against substantial spatial fabrication budgets and municipal permitting timelines.',
+    },
+    briefAlignmentCheck: {
+      aligned: false,
+      conflicts: [
+        {
+          constraint: 'Budget Envelope ($450k - $1.2M)',
+          tension:
+            'Multi-city architectural pavilion fabrication and transport could exceed $1.2M unless scoped to a single flagship courtyard pilot first.',
+          approvalRequired: true,
+        },
+      ],
+    },
+    creativeConnectionExplanation:
+      'Extends both houses’ shared obsession with enduring architecture, material honesty, and civic cultural spaces.',
+    potentialStrategicValue:
+      'Generates enduring architecture press, museum-grade documentation, and reusable interior furniture assets.',
+    preliminaryRisksAndAssumptions: [
+      'Public-space permitting and shipping costs across three continents.',
+      'Direct commercial conversion from free civic sanctuaries requires careful refill-bar adjacency.',
+    ],
+    comparableExistingCollaborations: ['Aesop architectural flagship collaborations', 'Vitra Campus architectural pavilions'],
+    originalityAssessment: {
+      closestComparable: 'Brand architectural pavilions at Salone del Mobile and design weeks',
+      similarities: 'Temporary design installations pairing furniture and lifestyle houses.',
+      meaningfulDifferences: 'Engineered from inception for zero-waste disassembly into permanent flagship library furniture across pilot cities.',
+      remainingUncertainty: 'Saved demonstration snapshot has not queried live web archives for prior Vitra skincare collaborations.',
       searchStatus: 'search-unavailable',
     },
     sources: [],
@@ -632,15 +826,66 @@ function buildDemoEvaluation(concept: CollaborationConcept): ConceptEvaluation {
       'Adapting an existing B&O acoustic hardware SKU keeps pilot capital exposure bounded.',
       'Strong multi-sensory differentiation beyond typical luggage or apparel drops.',
     ],
+    strategicStrengthFindings: [
+      {
+        text: 'Exceptional aesthetic and zero-logo restraint alignment between Aesop and Bang & Olufsen.',
+        criterionIds: ['brandCompatibility'],
+        subcriterionIds: ['identityAlignment'],
+      },
+      {
+        text: 'Adapting an existing B&O acoustic hardware SKU keeps pilot capital exposure bounded.',
+        criterionIds: ['feasibility'],
+        subcriterionIds: ['capabilityAccess', 'resourceRequirements'],
+      },
+      {
+        text: 'Strong multi-sensory differentiation beyond typical luggage or apparel drops.',
+        criterionIds: ['originality'],
+        subcriterionIds: ['differentiation', 'creativeValue'],
+      },
+    ],
     strategicWeaknesses: [
       'Commercial Viability remains N/A without verified hardware BOM costs and wholesale margin split.',
       'Hardware certification and cross-border battery/liquid freight add operational friction within 6-9 months.',
-      'Asymmetric gross margins between electronics and prestige skincare could compress profitability.',
+      'Combined hardware-plus-scent consumer demand and pricing elasticity remain unvalidated.',
+    ],
+    strategicWeaknessFindings: [
+      {
+        text: 'Commercial Viability remains N/A without verified hardware BOM costs and wholesale margin split.',
+        criterionIds: ['commercialPotential'],
+        subcriterionIds: ['commercialViability'],
+      },
+      {
+        text: 'Hardware certification and cross-border battery/liquid freight add operational friction within 6-9 months.',
+        criterionIds: ['feasibility'],
+        subcriterionIds: ['implementationBarriers'],
+      },
+      {
+        text: 'Combined hardware-plus-scent consumer demand and pricing elasticity remain unvalidated.',
+        criterionIds: ['consumerAppeal', 'commercialPotential'],
+        subcriterionIds: ['consumerNeedEvidence', 'revenueOpportunities'],
+      },
     ],
     recommendedValidationSteps: [
       'Validate existing B&O chassis availability and MOQ thresholds with partner engineering leads.',
       'Run 15-person traveler concept preference interviews comparing standalone vs. bundled hardware pricing.',
       'Test local refill fulfillment logistics separately from audio hardware shipping.',
+    ],
+    recommendedActionFindings: [
+      {
+        text: 'Validate existing B&O chassis availability and MOQ thresholds with partner engineering leads.',
+        criterionIds: ['feasibility', 'commercialPotential'],
+        subcriterionIds: ['resourceRequirements', 'commercialViability'],
+      },
+      {
+        text: 'Run 15-person traveler concept preference interviews comparing standalone vs. bundled hardware pricing.',
+        criterionIds: ['consumerAppeal'],
+        subcriterionIds: ['consumerNeedEvidence', 'customerValue'],
+      },
+      {
+        text: 'Test local refill fulfillment logistics separately from audio hardware shipping.',
+        criterionIds: ['feasibility'],
+        subcriterionIds: ['implementationBarriers'],
+      },
     ],
     conditionalFeasibility: {
       majorCostCategories: [
@@ -864,14 +1109,72 @@ function buildDemoPrototype(concept: CollaborationConcept): ConceptPrototype {
 }
 
 export function createSavedDemoSession(): SessionState {
-  const featured = DEMO_CONCEPTS[0];
-  const evaluation = buildDemoEvaluation(featured);
-  const prototype = buildDemoPrototype(featured);
-  const demoScore = calculateEvaluationScores(evaluation.criteria, DEFAULT_CRITERION_WEIGHTS);
+  const featuredV1 = DEMO_CONCEPTS[0];
+  const featuredV2: CollaborationConcept = {
+    ...featuredV1,
+    versionNumber: 2,
+    description:
+      'A co-designed anodized aluminum listening-and-scent ritual adapting an existing Bang & Olufsen portable speaker SKU paired with a separate machined ceramic botanical diffuser stone and flagship listening alcoves in Tokyo, London, and New York.',
+    briefAlignmentCheck: { aligned: true, conflicts: [] },
+    preliminaryRisksAndAssumptions: [
+      'Partner wholesale margin split and minimum finish batch MOQs remain unverified.',
+      'Separate regional botanical liquid shipping required alongside audio hardware distribution.',
+    ],
+  };
+
+  const evalV1Base = buildDemoEvaluation(featuredV1);
+  // Illustrative v1 snapshot before feasibility scoping refinement (resourceRequirements 1 -> 2, implementationBarriers 1 -> 2)
+  const evalV1: ConceptEvaluation = {
+    ...evalV1Base,
+    versionNumber: 1,
+    evaluatedAt: DEMO_TIMESTAMP_V1,
+    criteria: evalV1Base.criteria.map((crit) =>
+      crit.criterionId === 'feasibility'
+        ? {
+            ...crit,
+            subcriteria: crit.subcriteria.map((sub) =>
+              sub.subcriterionId === 'resourceRequirements' ||
+              sub.subcriterionId === 'implementationBarriers'
+                ? {
+                    ...sub,
+                    rating: 1 as const,
+                    explanation:
+                      'Initial v1 draft proposed net-new electronics integration, creating significant 12-18 month tooling and certification barriers.',
+                  }
+                : sub
+            ),
+          }
+        : crit
+    ),
+  };
+
+  const evalV2 = buildDemoEvaluation(featuredV2);
+  const prototype = buildDemoPrototype(featuredV2);
+  const demoScore = calculateEvaluationScores(evalV2.criteria, DEFAULT_CRITERION_WEIGHTS);
   const provText =
     demoScore.provisionalWeightedIndex !== null
       ? demoScore.provisionalWeightedIndex.toFixed(1)
       : 'Incomplete';
+
+  const conceptsPortfolio: CollaborationConcept[] = [
+    featuredV2,
+    ...DEMO_CONCEPTS.slice(1),
+  ];
+
+  const evalHistoryV1 = createEvaluationHistoryEntry({
+    conceptId: featuredV2.id,
+    evaluation: evalV1,
+    weights: DEFAULT_CRITERION_WEIGHTS,
+    changeContext: 'initial',
+    changeNote: 'Illustrative offline demonstration baseline prior to hardware-scope refinement (v1).',
+  });
+  const evalHistoryV2 = createEvaluationHistoryEntry({
+    conceptId: featuredV2.id,
+    evaluation: evalV2,
+    weights: DEFAULT_CRITERION_WEIGHTS,
+    changeContext: 'concept-refinement',
+    changeNote: 'Illustrative offline demonstration snapshot after Optimize refinement decoupling ceramic diffuser from existing B&O speaker chassis (v2).',
+  });
 
   return {
     schemaVersion: '2.0.0',
@@ -899,32 +1202,57 @@ export function createSavedDemoSession(): SessionState {
     brandProfile: DEMO_BRAND_PROFILE,
     selectedTechniques: ['adaptive-combined'],
     techniqueRationale:
-      'Saved Demonstration Portfolio applies Structured Forced Association, Conceptual Blending, and Assumption Reversal across Safe, Balanced, and Bold tiers.',
+      'Saved Demonstration Portfolio illustrates a complete 6-concept balance (2 Safe, 2 Balanced, 2 Bold) applying Forced Association, Conceptual Blending, Analogical Thinking, and Assumption Reversal.',
     suggestedPartner: '',
-    concepts: DEMO_CONCEPTS,
+    concepts: conceptsPortfolio,
     evaluations: {
-      [featured.id]: evaluation,
+      [featuredV2.id]: evalV2,
+    },
+    evaluationHistory: {
+      [featuredV2.id]: [evalHistoryV1, evalHistoryV2],
     },
     criterionWeights: { ...DEFAULT_CRITERION_WEIGHTS },
     versionHistory: {
-      [featured.id]: [
+      [featuredV2.id]: [
         {
           versionNumber: 1,
-          timestamp: DEMO_TIMESTAMP,
+          timestamp: DEMO_TIMESTAMP_V1,
           actor: 'ai',
           editType: 'initial',
-          concept: featured,
-          evaluation,
+          concept: featuredV1,
+          evaluation: evalV1,
+        },
+        {
+          versionNumber: 2,
+          timestamp: DEMO_TIMESTAMP,
+          actor: 'ai',
+          editType: 'ai-refinement',
+          refinementMethod: 'guided',
+          refinementScope: 'optimize',
+          feedbackApplied:
+            'Decouple botanical ceramic diffuser from speaker electronics and adapt an existing B&O SKU to fit the 6-9 month timeline.',
+          changeSummary:
+            'Scoped hardware to a cosmetic anodized finish on an existing B&O speaker paired with a separate machined ceramic scent stone.',
+          whyChanged:
+            'Resolved the 6-9 month timeline and electronics recertification bottleneck identified in v1 evaluation.',
+          strategicTradeOffs: [
+            'Lower bespoke mechanical integration in exchange for avoiding 12-18 month FCC/CE recertification.',
+            'Requires regional liquid refill distribution separate from lithium battery hardware.',
+          ],
+          evidenceVsConceptChanges:
+            'Concept specification changed (hardware decoupling); Commercial Viability remains N/A pending live BOM quotes.',
+          concept: featuredV2,
+          evaluation: evalV2,
         },
       ],
     },
-    activeConceptId: featured.id,
+    activeConceptId: featuredV2.id,
     prototypes: {
-      [featured.id]: prototype,
+      [featuredV2.id]: prototype,
     },
     experimentRuns: [],
     reportSummary:
-      `SAVED DEMONSTRATION SUMMARY (NOT LIVE RESEARCH): Among the illustrative Aesop portfolio options, "Atelier Acoustic Sanctuary" (Aesop × Bang & Olufsen) demonstrates strong positioning fit and multi-sensory differentiation, yielding a Provisional Weighted Index of ${provText} / 100 across ${demoScore.ratedSubcriteriaCount}/${demoScore.totalSubcriteriaCount} subcriteria (Commercial Viability deliberately left N/A pending BOM and wholesale margin terms). Proceed only by adapting an existing B&O hardware SKU within 6-9 months, and complete low-cost traveler pricing interviews before capital commitment.`,
+      `SAVED DEMONSTRATION SUMMARY (NOT LIVE RESEARCH): Across the illustrative 6-concept Aesop portfolio (2 Safe, 2 Balanced, 2 Bold), the refined v2 "Atelier Acoustic Sanctuary" (Aesop × Bang & Olufsen) demonstrates strong positioning fit and multi-sensory differentiation, yielding a Provisional Weighted Index of ${provText} / 100 across ${demoScore.ratedSubcriteriaCount}/${demoScore.totalSubcriteriaCount} subcriteria (Commercial Viability deliberately left N/A pending BOM and wholesale margin terms). Proceed only by adapting an existing B&O hardware SKU within 6-9 months, and complete low-cost traveler pricing interviews before capital commitment.`,
     isDemoSession: true,
     demoLabel: 'Aesop Saved Classroom Demonstration (Illustrative Offline Walkthrough)',
     demoGeneratedAt: DEMO_TIMESTAMP,

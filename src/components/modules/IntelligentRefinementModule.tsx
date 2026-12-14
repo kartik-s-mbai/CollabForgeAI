@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -17,6 +17,7 @@ import {
   countContributionsByActor,
   inferConceptIdeationMode,
 } from '../../core/conceptLifecycle';
+import { getActivePreferredPartner } from '../../core/partnerPreference';
 import {
   checkEvaluationComparability,
   validateRefinementRequestInput,
@@ -119,9 +120,9 @@ const SCOPE_OPTIONS: Array<{
   {
     id: 'strategic-pivot',
     label: 'Strategic Pivot',
-    lockLabel: 'Partner swap allowed',
+    lockLabel: 'Authorization required',
     description:
-      'Permit swapping to a better-fit partner brand if justified. Any partner pivot requires your approval and saves as a linked branch concept.',
+      'Redesign commercial model or explore alternative partners only after explicit authorization below. Any partner pivot saves as a linked branch concept.',
   },
 ];
 
@@ -144,6 +145,7 @@ export function IntelligentRefinementModule({
 }: IntelligentRefinementModuleProps) {
   const [refineMethod, setRefineMethod] = useState<RefinementMethod>('guided');
   const [refineScope, setRefineScope] = useState<RefinementScope>('optimize');
+  const [allowPartnerPivot, setAllowPartnerPivot] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [updatedConstraints, setUpdatedConstraints] = useState('');
   const [selectedWeaknesses, setSelectedWeaknesses] = useState<string[]>([]);
@@ -170,6 +172,11 @@ export function IntelligentRefinementModule({
   const selectedConcept =
     activeConcepts.find((c) => c.id === activeConceptId) || activeConcepts[0] || null;
   const currentEval = selectedConcept ? evaluations[selectedConcept.id] : undefined;
+  const briefPreferredPartner = getActivePreferredPartner(brief);
+
+  useEffect(() => {
+    setAllowPartnerPivot(false);
+  }, [selectedConcept?.id, refineScope]);
 
   const [manualDraft, setManualDraft] = useState<{
     conceptId: string;
@@ -385,6 +392,8 @@ export function IntelligentRefinementModule({
         previousEvaluation: currentEval,
         method: refineMethod,
         scope: refineScope,
+        allowPartnerPivot:
+          refineScope === 'strategic-pivot' && allowPartnerPivot,
         selectedWeaknesses:
           refineMethod === 'auto' ? autoTargetSummary : selectedWeaknesses,
         feedback: effectiveFeedback,
@@ -741,6 +750,37 @@ export function IntelligentRefinementModule({
                     );
                   })}
                 </div>
+
+                {refineScope === 'strategic-pivot' && selectedConcept && (
+                  <div
+                    data-testid="strategic-pivot-auth-panel"
+                    className="border border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] p-3.5 space-y-2 text-xs"
+                  >
+                    <label
+                      htmlFor="allow-partner-pivot-checkbox"
+                      className="flex items-start gap-2.5 cursor-pointer text-[var(--cf-text)] font-medium"
+                    >
+                      <input
+                        id="allow-partner-pivot-checkbox"
+                        type="checkbox"
+                        checked={allowPartnerPivot}
+                        onChange={(e) => setAllowPartnerPivot(e.target.checked)}
+                        className="mt-0.5 accent-[var(--cf-gold)]"
+                      />
+                      <span>
+                        Authorize exploring alternative partner brands for this Strategic Pivot
+                      </span>
+                    </label>
+                    <p className="text-[11px] leading-relaxed text-[var(--cf-text-secondary)] pl-6">
+                      {allowPartnerPivot
+                        ? `Alternative partners authorized. If AI proposes a new partner, your final approval is still required and the result saves as a linked branch without overwriting ${selectedConcept.partnerBrand}.`
+                        : `Partner remains locked to ${selectedConcept.partnerBrand}. Without explicit authorization above, Strategic Pivot will redesign the commercial model and format while retaining ${selectedConcept.partnerBrand}.`}
+                      {briefPreferredPartner
+                        ? ` Brief preferred partner: ${briefPreferredPartner}.`
+                        : ''}
+                    </p>
+                  </div>
+                )}
               </div>
 
               {/* Method-specific body */}

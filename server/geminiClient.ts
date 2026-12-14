@@ -17,7 +17,8 @@ export class ApiWorkflowError extends Error {
     code: ApiErrorPayload['code'],
     message: string,
     retryable: boolean,
-    details?: string
+    details?: string,
+    retryAfterSec?: number
   ) {
     super(message);
     this.statusCode = statusCode;
@@ -25,6 +26,7 @@ export class ApiWorkflowError extends Error {
       error: message,
       code,
       retryable,
+      ...(typeof retryAfterSec === 'number' && retryAfterSec > 0 ? { retryAfterSec } : {}),
       details,
     };
   }
@@ -77,17 +79,89 @@ async function withTimeout<T>(
   }
 }
 
-function isTransientError(err: unknown): boolean {
-  const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+function extractRetryAfterSeconds(rawMessage: string): number | undefined {
+  const retryDelayMatch = rawMessage.match(/retry(?:delay| in| after)[^0-9]*([0-9]+(?:\.[0-9]+)?)\s*(s|sec|seconds|ms)?/i);
+  if (retryDelayMatch) {
+    const val = Number.parseFloat(retryDelayMatch[1]);
+    if (Number.isFinite(val) && val > 0) {
+      const unit = (retryDelayMatch[2] || 's').toLowerCase();
+      return unit === 'ms' ? Math.max(1, Math.ceil(val / 1000)) : Math.min(60, Math.ceil(val));
+    }
+  }
+  return undefined;
+}
+
+function isQuotaExhaustedMessage(lower: string): boolean {
   return (
-    msg.includes('503') ||
-    msg.includes('unavailable') ||
-    msg.includes('high demand') ||
-    msg.includes('overloaded') ||
-    msg.includes('500') ||
-    msg.includes('econnreset') ||
-    msg.includes('etimedout')
+    lower.includes('quota exceeded') ||
+    lower.includes('daily limit') ||
+    lower.includes('per_day') ||
+    lower.includes('per day') ||
+    lower.includes('free_tier') ||
+    lower.includes('exceeded your current quota') ||
+    lower.includes('insufficient quota') ||
+    lower.includes('spending cap') ||
+    lower.includes('limit: 0')
   );
+}
+
+function isBillingOrAccountMessage(lower: string): boolean {
+  return (
+    lower.includes('billing') ||
+    lower.includes('payment required') ||
+    lower.includes('account is not active') ||
+    lower.includes('project has been suspended')
+  );
+}
+
+function isTemporaryRateLimitMessage(lower: string): boolean {
+  if (isQuotaExhaustedMessage(lower)) return false;
+  return (
+    lower.includes('429') ||
+    lower.includes('rate limit') ||
+    lower.includes('rate_limit') ||
+    lower.includes('too many requests') ||
+    lower.includes('requests per minute') ||
+    lower.includes('tokens per minute') ||
+    lower.includes('resource_exhausted')
+  );
+}
+
+export function isRetryableUpstreamError(err: unknown): {
+  retryable: boolean;
+  retryAfterSec?: number;
+} {
+  if (err instanceof ApiWorkflowError) {
+    return {
+      retryable:
+        err.payload.retryable &&
+        err.payload.code !== 'QUOTA_EXCEEDED' &&
+        err.payload.code !== 'BILLING_ERROR' &&
+        err.payload.code !== 'INVALID_API_KEY' &&
+        err.payload.code !== 'MISSING_API_KEY',
+      retryAfterSec: err.payload.retryAfterSec,
+    };
+  }
+  const rawMessage = err instanceof Error ? err.message : String(err || '');
+  const lower = rawMessage.toLowerCase();
+  if (isQuotaExhaustedMessage(lower) || isBillingOrAccountMessage(lower)) {
+    return { retryable: false };
+  }
+  if (isTemporaryRateLimitMessage(lower)) {
+    return {
+      retryable: true,
+      retryAfterSec: extractRetryAfterSeconds(rawMessage),
+    };
+  }
+  const isServerTransient =
+    lower.includes('503') ||
+    lower.includes('unavailable') ||
+    lower.includes('high demand') ||
+    lower.includes('overloaded') ||
+    lower.includes('500') ||
+    lower.includes('econnreset') ||
+    lower.includes('etimedout');
+  return { retryable: isServerTransient };
 }
 
 async function withTransientRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
@@ -96,12 +170,15 @@ async function withTransientRetry<T>(fn: () => Promise<T>, maxRetries = 2): Prom
     try {
       return await fn();
     } catch (err) {
-      if (attempt >= maxRetries || !isTransientError(err)) {
+      const check = isRetryableUpstreamError(err);
+      if (attempt >= maxRetries || !check.retryable) {
         throw err;
       }
-      const delayMs = 1200 * Math.pow(2, attempt);
+      const backoffMs = check.retryAfterSec
+        ? Math.min(10000, check.retryAfterSec * 1000)
+        : 1500 * Math.pow(2, attempt);
       attempt += 1;
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      await new Promise((resolve) => setTimeout(resolve, backoffMs));
     }
   }
 }
@@ -114,6 +191,17 @@ export function classifyGeminiError(err: unknown, context: string): ApiWorkflowE
   const rawMessage =
     err instanceof Error ? err.message : String(err || 'Unknown AI service error');
   const lower = rawMessage.toLowerCase();
+  const retryAfterSec = extractRetryAfterSeconds(rawMessage);
+
+  if (isBillingOrAccountMessage(lower)) {
+    return new ApiWorkflowError(
+      403,
+      'BILLING_ERROR',
+      'Gemini API billing or project permissions appear inactive. Verify billing and API access for your project before retrying.',
+      false,
+      rawMessage
+    );
+  }
 
   if (
     lower.includes('api_key_invalid') ||
@@ -125,19 +213,35 @@ export function classifyGeminiError(err: unknown, context: string): ApiWorkflowE
     return new ApiWorkflowError(
       403,
       'INVALID_API_KEY',
-      'Gemini API key was rejected or lacks permission. Please verify GEMINI_API_KEY in Settings > Secrets.',
+      'Gemini API key was rejected or lacks permission. Verify GEMINI_API_KEY in Settings > Secrets.',
       false,
       rawMessage
     );
   }
 
-  if (lower.includes('resource_exhausted') || lower.includes('429') || lower.includes('quota')) {
+  if (isQuotaExhaustedMessage(lower)) {
     return new ApiWorkflowError(
       429,
       'QUOTA_EXCEEDED',
-      'Gemini API quota or rate limit exceeded. Wait briefly and retry, or check your billing/quota settings.',
+      'Gemini API quota appears exhausted for the current period. Automatic retries were stopped to avoid wasting quota; check your project quota/billing or load the Saved Demonstration Session.',
+      false,
+      rawMessage,
+      retryAfterSec
+    );
+  }
+
+  if (isTemporaryRateLimitMessage(lower)) {
+    return new ApiWorkflowError(
+      429,
+      'RATE_LIMITED',
+      `Temporary Gemini API rate limit reached during ${context}.${
+        retryAfterSec
+          ? ` Wait about ${retryAfterSec}s before retrying.`
+          : ' Wait briefly and retry.'
+      } Your previous results remain intact.`,
       true,
-      rawMessage
+      rawMessage,
+      retryAfterSec
     );
   }
 
@@ -229,6 +333,7 @@ export interface GroundedResearchOutput {
 
 export interface GroundedResearchOptions {
   fallbackQueries?: string[];
+  researchedBrands?: string[];
 }
 
 interface ExtractedGroundingPass {
@@ -256,7 +361,8 @@ function logGroundingDiagnostic(
 
 export function extractGroundingFromResponse(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  response: any
+  response: any,
+  researchedBrands?: string[]
 ): ExtractedGroundingPass {
   const text = (typeof response?.text === 'string' ? response.text : '').trim();
   const candidates = Array.isArray(response?.candidates) ? response.candidates : [];
@@ -266,7 +372,8 @@ export function extractGroundingFromResponse(
   const searchQueries: string[] = [];
   const seenQueries = new Set<string>();
   const claimSupports: Array<{ claimText: string; sourceIds: string[] }> = [];
-  const sourceSnippets = new Map<string, string[]>();
+  const retrievedExcerpts = new Map<string, string>();
+  const singleSourceSynthesis = new Map<string, string[]>();
 
   let rawChunksCount = 0;
   let rawSupportsCount = 0;
@@ -322,12 +429,18 @@ export function extractGroundingFromResponse(
       const existing = sources.find((s) => s.url === sanitized.url);
       if (existing) {
         chunkIndexToSource.set(idx, existing);
+        if (
+          !retrievedExcerpts.has(existing.id) &&
+          typeof retrieved?.text === 'string' &&
+          retrieved.text.trim()
+        ) {
+          retrievedExcerpts.set(existing.id, retrieved.text.trim().slice(0, 280));
+        }
         return;
       }
 
       seenUrls.add(sanitized.url);
 
-      // Extract any authentic structured metadata present on retrieved chunk without guessing missing fields
       const metaEntries = Array.isArray(retrieved?.customMetadata)
         ? retrieved.customMetadata
         : [];
@@ -404,15 +517,18 @@ export function extractGroundingFromResponse(
         domain: resolvedDomain,
         ...(explicitPublisher ? { publisher: explicitPublisher } : {}),
         ...(publicationDate ? { publicationDate } : {}),
-        sourceCategory: classifySourceType({
-          title: safeTitle,
-          url: sanitized.url,
-          domain: resolvedDomain,
-          publisher: explicitPublisher,
-        }),
+        sourceCategory: classifySourceType(
+          {
+            title: safeTitle,
+            url: sanitized.url,
+            domain: resolvedDomain,
+            publisher: explicitPublisher,
+          },
+          { researchedBrands }
+        ),
       };
       if (typeof retrieved?.text === 'string' && retrieved.text.trim()) {
-        sourceSnippets.set(src.id, [retrieved.text.trim().slice(0, 240)]);
+        retrievedExcerpts.set(src.id, retrieved.text.trim().slice(0, 280));
       }
       sources.push(src);
       chunkIndexToSource.set(idx, src);
@@ -436,13 +552,6 @@ export function extractGroundingFromResponse(
         if (!linkedSourceIds.includes(src.id)) {
           linkedSourceIds.push(src.id);
         }
-        if (segmentText) {
-          const list = sourceSnippets.get(src.id) || [];
-          if (list.length < 2 && !list.includes(segmentText)) {
-            list.push(segmentText);
-            sourceSnippets.set(src.id, list);
-          }
-        }
       }
 
       if (segmentText && linkedSourceIds.length > 0) {
@@ -450,14 +559,44 @@ export function extractGroundingFromResponse(
           claimText: segmentText.slice(0, 280),
           sourceIds: linkedSourceIds,
         });
+
+        // NEVER copy a multi-source AI synthesis onto multiple distinct source cards.
+        // Only record single-source AI synthesis as clearly labeled 'ai-synthesis' fallback.
+        if (linkedSourceIds.length === 1) {
+          const soleId = linkedSourceIds[0];
+          const list = singleSourceSynthesis.get(soleId) || [];
+          if (list.length < 1 && !list.includes(segmentText)) {
+            list.push(segmentText);
+            singleSourceSynthesis.set(soleId, list);
+          }
+        }
       }
     }
   }
 
+  // Deduplicate single-source synthesis text across sources so identical AI sentences never repeat
+  const synthesisTextCounts = new Map<string, number>();
+  for (const [, list] of singleSourceSynthesis) {
+    const joined = list.join(' ').trim();
+    if (joined) {
+      synthesisTextCounts.set(joined, (synthesisTextCounts.get(joined) || 0) + 1);
+    }
+  }
+
   for (const src of sources) {
-    const snippets = sourceSnippets.get(src.id);
-    if (snippets && snippets.length > 0) {
-      src.snippet = snippets.join(' | ').slice(0, 360);
+    const retrievedText = retrievedExcerpts.get(src.id);
+    if (retrievedText) {
+      src.snippet = retrievedText;
+      src.snippetType = 'retrieved-excerpt';
+      continue;
+    }
+    const synthList = singleSourceSynthesis.get(src.id);
+    if (synthList && synthList.length > 0) {
+      const joined = synthList.join(' ').trim();
+      if (joined && (synthesisTextCounts.get(joined) || 0) === 1) {
+        src.snippet = joined.slice(0, 280);
+        src.snippetType = 'ai-synthesis';
+      }
     }
   }
 
@@ -552,7 +691,7 @@ export async function runGroundedResearch(
       );
 
     const response1 = await invokeSearchPass(prompt, contextLabel);
-    let extracted = extractGroundingFromResponse(response1);
+    let extracted = extractGroundingFromResponse(response1, options?.researchedBrands);
     let passesExecuted = 1;
 
     logGroundingDiagnostic(extracted.sources.length > 0 ? 'info' : 'warn', 'pass-1', {
@@ -580,7 +719,7 @@ Return concise bulleted findings grounded in the live search results.`;
 
       try {
         const response2 = await invokeSearchPass(retryPrompt, `${contextLabel} (fallback search)`);
-        const extracted2 = extractGroundingFromResponse(response2);
+        const extracted2 = extractGroundingFromResponse(response2, options?.researchedBrands);
         passesExecuted = 2;
 
         logGroundingDiagnostic(extracted2.sources.length > 0 ? 'info' : 'warn', 'pass-2-fallback', {

@@ -97,7 +97,9 @@ test('buildEvaluationOverviewFindings and buildDevilsAdvocateFindings map evalua
   assert.ok(daFindings.length > 0);
   assert.ok(
     daFindings.some(
-      (f) => f.categoryLabel === 'Capability Gap' && Boolean(f.supportingEvidence)
+      (f) =>
+        f.categoryLabel === 'Feasibility · Capability Gap' &&
+        Boolean(f.supportingEvidence)
     )
   );
 });

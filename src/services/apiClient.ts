@@ -11,6 +11,7 @@ import type {
   DevilsAdvocateCritique,
   DiscoveryQuestion,
   GroundedSource,
+  PartnerPreferenceMode,
   RefinementMethod,
   RefinementScope,
   RiskTier,
@@ -20,12 +21,14 @@ import type {
 export class ApiClientError extends Error {
   public readonly code: ApiErrorPayload['code'];
   public readonly retryable: boolean;
+  public readonly retryAfterSec?: number;
   public readonly details?: string;
 
   constructor(payload: ApiErrorPayload) {
     super(payload.error);
     this.code = payload.code;
     this.retryable = payload.retryable;
+    this.retryAfterSec = payload.retryAfterSec;
     this.details = payload.details;
   }
 }
@@ -75,20 +78,50 @@ async function postJson<T>(
       signal: controller.signal,
     });
 
-    const json = (await res.json().catch(() => null)) as
-      | (T & Partial<ApiErrorPayload>)
-      | null;
+    const rawJson = (await res.json().catch(() => null)) as Record<string, unknown> | null;
 
     if (!res.ok) {
+      const nestedErr =
+        rawJson && typeof rawJson.error === 'object' && rawJson.error !== null
+          ? (rawJson.error as Record<string, unknown>)
+          : null;
+      const errMessage =
+        (typeof rawJson?.error === 'string' && rawJson.error) ||
+        (typeof nestedErr?.message === 'string' && nestedErr.message) ||
+        (typeof rawJson?.message === 'string' && rawJson.message) ||
+        `Server returned status ${res.status}. Please check server configuration and retry.`;
+      const errCode = (
+        (typeof rawJson?.code === 'string' && rawJson.code) ||
+        (typeof nestedErr?.code === 'string' && nestedErr.code) ||
+        (res.status === 401 ? 'UNAUTHORIZED' : res.status === 429 ? 'RATE_LIMITED' : 'INTERNAL_ERROR')
+      ) as ApiErrorPayload['code'];
+      const errRetryable =
+        typeof rawJson?.retryable === 'boolean'
+          ? rawJson.retryable
+          : typeof nestedErr?.retryable === 'boolean'
+            ? nestedErr.retryable
+            : res.status >= 500;
+      const errRetryAfterSec =
+        typeof rawJson?.retryAfterSec === 'number'
+          ? rawJson.retryAfterSec
+          : typeof nestedErr?.retryAfterSec === 'number'
+            ? nestedErr.retryAfterSec
+            : undefined;
+      const errDetails =
+        (typeof rawJson?.details === 'string' && rawJson.details) ||
+        (typeof nestedErr?.details === 'string' && nestedErr.details) ||
+        undefined;
+
       throw new ApiClientError({
-        error:
-          json?.error ||
-          `Server returned status ${res.status}. Please check server configuration and retry.`,
-        code: json?.code || (res.status === 401 ? 'UNAUTHORIZED' : 'INTERNAL_ERROR'),
-        retryable: json?.retryable ?? res.status >= 500,
-        details: json?.details,
+        error: errMessage,
+        code: errCode,
+        retryable: errRetryable,
+        retryAfterSec: errRetryAfterSec,
+        details: errDetails,
       });
     }
+
+    const json = rawJson as T | null;
 
     if (!json) {
       throw new ApiClientError({
@@ -181,6 +214,7 @@ export function apiGenerateCollaborations(params: {
   brandProfile: BrandIntelligenceProfile | null;
   techniques: CreativityTechniqueId[];
   suggestedPartner?: string;
+  partnerPreferenceMode?: PartnerPreferenceMode;
   count?: number;
   regenerateTier?: RiskTier;
   excludePartners?: string[];
@@ -267,11 +301,13 @@ export function apiReassessCriterion(params: {
   concept: CollaborationConcept;
   existingEvaluation: ConceptEvaluation;
   criterionId: CriterionId;
+  fetchFreshWebResearch?: boolean;
 }) {
   return postJson<{
     evaluation: ConceptEvaluation;
     reassessedCriterionId: CriterionId;
     newSourcesAddedCount: number;
+    usedFreshWebResearch?: boolean;
     promptVersion: string;
   }>(
     '/api/ai/reassess-criterion',
@@ -298,6 +334,7 @@ export function apiRefineConcept(params: {
   previousEvaluation?: ConceptEvaluation;
   method?: RefinementMethod;
   scope?: RefinementScope;
+  allowPartnerPivot?: boolean;
   selectedWeaknesses?: string[];
   feedback?: string;
   updatedConstraints?: string;

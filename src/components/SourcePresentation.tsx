@@ -1,17 +1,21 @@
 import { ExternalLink } from 'lucide-react';
 import { formatSourceForDisplay } from '../core/sources';
 import type { GroundedSource, SourceTypeCategory } from '../core/types';
+import { SafeInlineMarkdown, stripInlineMarkdown } from './SafeInlineMarkdown';
 
 function categoryBadgeClass(cat: SourceTypeCategory): string {
   switch (cat) {
-    case 'Academic and peer-reviewed research':
+    case 'Peer-reviewed academic research':
     case 'Government and institutional publications':
       return 'border-[var(--cf-ok-border)] bg-[var(--cf-ok-bg)] text-[var(--cf-ok-text)]';
+    case 'Academic institution publications':
     case 'Official company publications':
     case 'Established media and trade publications':
       return 'border-[var(--cf-gold)]/50 bg-[var(--cf-gold-soft-bg)] text-[var(--cf-gold-soft-text)]';
-    case 'Specialist blogs and publications':
+    case 'Specialist publications and blogs':
+    case 'Collaborative reference sources':
       return 'border-[var(--cf-border)] bg-[var(--cf-surface)] text-[var(--cf-text-secondary)]';
+    case 'Commercial and affiliate publications':
     case 'Forums and social media':
       return 'border-[var(--cf-warn-border)] bg-[var(--cf-warn-bg)] text-[var(--cf-warn-text)]';
     default:
@@ -22,9 +26,14 @@ function categoryBadgeClass(cat: SourceTypeCategory): string {
 interface InlineSourceLinksProps {
   sourceIds?: string[];
   sources: GroundedSource[];
+  researchedBrands?: string[];
 }
 
-export function InlineSourceLinks({ sourceIds, sources }: InlineSourceLinksProps) {
+export function InlineSourceLinks({
+  sourceIds,
+  sources,
+  researchedBrands,
+}: InlineSourceLinksProps) {
   const resolved = sourceIds
     ? sourceIds
         .map((sid) => sources.find((s) => s.id === sid))
@@ -36,8 +45,11 @@ export function InlineSourceLinks({ sourceIds, sources }: InlineSourceLinksProps
   return (
     <div className="flex flex-wrap gap-x-3 gap-y-1.5 pt-1">
       {resolved.map((src) => {
-        const display = formatSourceForDisplay(src);
+        const display = formatSourceForDisplay(src, { researchedBrands });
         const badgeText = display.publisherLabel || display.displayTitle;
+        const cleanSnippetForTooltip = display.snippet
+          ? stripInlineMarkdown(display.snippet)
+          : undefined;
         return (
           <a
             key={src.id}
@@ -45,8 +57,8 @@ export function InlineSourceLinks({ sourceIds, sources }: InlineSourceLinksProps
             target="_blank"
             rel="noopener noreferrer"
             title={
-              display.snippet
-                ? `[${display.sourceCategory}] ${display.displayTitle}: ${display.snippet}`
+              cleanSnippetForTooltip
+                ? `[${display.sourceCategory}] ${display.displayTitle}: ${cleanSnippetForTooltip}`
                 : `[${display.sourceCategory}] ${display.displayTitle}`
             }
             className="inline-flex items-center gap-1 text-[11px] text-[var(--cf-gold-soft-text)] hover:text-[var(--cf-gold-text)] underline underline-offset-2"
@@ -73,19 +85,40 @@ interface SourceCardListProps {
   sources: Array<GroundedSource & { stages?: string[] }>;
   showSnippets?: boolean;
   compact?: boolean;
+  researchedBrands?: string[];
 }
 
 export function SourceCardList({
   sources,
   showSnippets = true,
   compact = false,
+  researchedBrands,
 }: SourceCardListProps) {
   if (sources.length === 0) return null;
+
+  // Detect identical snippet strings duplicated across multiple distinct sources
+  // so legacy or shared AI summaries are never presented as verbatim source-specific excerpts.
+  const snippetFrequency = new Map<string, number>();
+  for (const s of sources) {
+    const trimmed = s.snippet?.trim();
+    if (trimmed) {
+      snippetFrequency.set(trimmed, (snippetFrequency.get(trimmed) || 0) + 1);
+    }
+  }
 
   return (
     <div className={compact ? 'grid gap-2 sm:grid-cols-2' : 'grid gap-2.5 sm:grid-cols-2'}>
       {sources.map((src) => {
-        const display = formatSourceForDisplay(src);
+        const display = formatSourceForDisplay(src, { researchedBrands });
+        const rawSnippet = display.snippet;
+        const isDuplicatedAcrossSources =
+          Boolean(rawSnippet) && (snippetFrequency.get(rawSnippet!) || 0) > 1;
+        const isRetrievedExcerpt =
+          display.snippetType === 'retrieved-excerpt' && !isDuplicatedAcrossSources;
+        const isAiSynthesis =
+          Boolean(rawSnippet) &&
+          (display.snippetType === 'ai-synthesis' || isDuplicatedAcrossSources);
+
         return (
           <a
             key={`${src.id}-${src.url}`}
@@ -111,7 +144,9 @@ export function SourceCardList({
                     </span>
                   )}
                   {src.stages && src.stages.length > 0 && (
-                    <span className="text-[var(--cf-text-muted)]">· {src.stages.join(', ')}</span>
+                    <span className="text-[var(--cf-text-muted)]">
+                      · {src.stages.join(', ')}
+                    </span>
                   )}
                 </div>
                 <div className="text-[var(--cf-text)] group-hover:text-[var(--cf-gold-text)] leading-snug line-clamp-2 font-medium">
@@ -129,10 +164,22 @@ export function SourceCardList({
               </div>
               <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[var(--cf-text-muted)] group-hover:text-[var(--cf-gold-text)] mt-0.5" />
             </div>
-            {showSnippets && display.snippet && (
-              <p className="text-[11px] leading-relaxed text-[var(--cf-text-secondary)] line-clamp-2 border-t border-[var(--cf-border)]/70 pt-1.5">
-                {display.snippet}
-              </p>
+            {showSnippets && rawSnippet && !isDuplicatedAcrossSources && (
+              <div className="text-[11px] leading-relaxed text-[var(--cf-text-secondary)] line-clamp-3 border-t border-[var(--cf-border)]/70 pt-1.5">
+                <span className="font-medium text-[var(--cf-text-muted)] mr-1">
+                  {isRetrievedExcerpt
+                    ? 'Source excerpt:'
+                    : isAiSynthesis
+                      ? 'Grounded synthesis:'
+                      : 'Source context:'}
+                </span>
+                <SafeInlineMarkdown text={rawSnippet} />
+              </div>
+            )}
+            {showSnippets && (!rawSnippet || isDuplicatedAcrossSources) && (
+              <div className="text-[10px] text-[var(--cf-text-muted)] border-t border-[var(--cf-border)]/50 pt-1">
+                Source-specific excerpt unavailable; open link to verify full text.
+              </div>
             )}
           </a>
         );

@@ -220,8 +220,10 @@ test('extractGroundingFromResponse extracts web/retrievedContext chunks, drops u
   assert.equal(parsed.sources.length, 2);
   assert.equal(parsed.sources[0].id, 'SRC-1');
   assert.equal(parsed.sources[0].domain, 'aesop.com');
-  assert.ok(parsed.sources[0].snippet?.includes('aluminium travel kit'));
+  assert.equal(parsed.sources[0].snippet, undefined);
   assert.equal(parsed.sources[1].id, 'SRC-2');
+  assert.ok(parsed.sources[1].snippet?.includes('Aluminium travel case'));
+  assert.equal(parsed.sources[1].snippetType, 'retrieved-excerpt');
   assert.equal(parsed.claimSupports.length, 1);
   assert.deepEqual(parsed.claimSupports[0].sourceIds, ['SRC-1', 'SRC-2']);
 
@@ -564,7 +566,7 @@ test('extractGroundingFromResponse populates conservative sourceCategory on extr
   });
 
   assert.equal(res.sources[0].sourceCategory, 'Established media and trade publications');
-  assert.equal(res.sources[1].sourceCategory, 'Unclassified or insufficient information');
+  assert.equal(res.sources[1].sourceCategory, 'Unclassified sources');
 });
 
 

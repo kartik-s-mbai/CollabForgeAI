@@ -32,6 +32,7 @@ import type {
   CreativityTechniqueId,
   CriterionId,
   DiscoveryQuestion,
+  PartnerPreferenceMode,
   RefinementMethod,
   RefinementScope,
   RiskTier,
@@ -126,6 +127,11 @@ export function createApiApp(): express.Express {
         : (['adaptive-combined'] as CreativityTechniqueId[]);
       const suggestedPartner =
         typeof req.body?.suggestedPartner === 'string' ? req.body.suggestedPartner : '';
+      const partnerPreferenceMode: PartnerPreferenceMode | undefined =
+        req.body?.partnerPreferenceMode === 'preferred-only' ||
+        req.body?.partnerPreferenceMode === 'explore-alternatives'
+          ? req.body.partnerPreferenceMode
+          : undefined;
       const count =
         typeof req.body?.count === 'number' && req.body.count >= 1 && req.body.count <= 8
           ? Math.floor(req.body.count)
@@ -147,6 +153,7 @@ export function createApiApp(): express.Express {
         brandProfile,
         techniques,
         suggestedPartner,
+        partnerPreferenceMode,
         count,
         regenerateTier,
         excludePartners,
@@ -247,12 +254,18 @@ export function createApiApp(): express.Express {
         );
       }
 
+      const fetchFreshWebResearch =
+        typeof req.body?.fetchFreshWebResearch === 'boolean'
+          ? req.body.fetchFreshWebResearch
+          : undefined;
+
       const result = await reassessSingleCriterion({
         brief,
         brandProfile,
         concept,
         existingEvaluation,
         criterionId,
+        fetchFreshWebResearch,
       });
       res.json(result);
     } catch (err) {
@@ -298,6 +311,7 @@ export function createApiApp(): express.Express {
       const feedback = typeof req.body?.feedback === 'string' ? req.body.feedback : '';
       const updatedConstraints =
         typeof req.body?.updatedConstraints === 'string' ? req.body.updatedConstraints : '';
+      const allowPartnerPivot = Boolean(req.body?.allowPartnerPivot);
 
       if (!concept || !concept.conceptName) {
         throw new ApiWorkflowError(
@@ -315,6 +329,7 @@ export function createApiApp(): express.Express {
         previousEvaluation,
         method,
         scope,
+        allowPartnerPivot,
         selectedWeaknesses,
         feedback,
         updatedConstraints,

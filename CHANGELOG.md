@@ -1,5 +1,15 @@
 # CollabForgeAI: Development Changelog
 
+## V2.2.1: Final Quality Assurance & Reliability Patch
+
+### Key Corrections & Safeguards
+- **Accurate Strategic Criterion Labeling:** Every evaluation strength, risk, and recommended action now maps to its true originating criterion and subcriterion (`criterionIds` / `subcriterionIds`) across Evaluate, Devil's Advocate, Refine, and Report, with multi-criterion display and `"General Strategic Finding"` fallback rather than arbitrary index assignment or defaulting to `Brand Compatibility`.
+- **Conservative 10-Category Source Classification & Excerpt Fidelity:** Upgraded deterministic source classification to 10 categories (`Peer-reviewed academic research`, `Academic institution publications`, `Government and institutional publications`, `Official company publications`, `Established media and trade publications`, `Specialist publications and blogs`, `Collaborative reference sources`, `Commercial and affiliate publications`, `Forums and social media`, `Unclassified sources`), preventing Wikipedia, cashback/affiliate retailers, or opaque redirects from being misclassified. Added safe inline Markdown rendering (`SafeInlineMarkdown`) without `dangerouslySetInnerHTML` and prevented shared multi-source AI synthesis from duplicating beneath multiple source cards.
+- **Strict Creativity Technique Attribution:** Validated all technique IDs against recognized CollabForgeAI identifiers (mapping unrecognized/fabricated names to `'unverified'`) and separated `Creativity Methodology`, `Contributing Technique(s)`, `Creative Mechanism`, and `Ideation Origin` across Ideate, comparison views, and Report.
+- **Evaluation Preservation, Confirmation & History Comparison:** Added confirmation dialogs before full and targeted reassessments, preserved all prior evaluations in `session.evaluationHistory` with full metadata and change-context comparison (`Concept Refinement`, `Evidence Update`, `Targeted Criterion Reassessment`, `Repeated Assessment (Unchanged Concept)`), and kept current evaluations visible while requests run or fail.
+- **Targeted Reassessment Efficiency & Quota Recovery:** Targeted single-criterion reassessment now reuses existing evaluation/brand/concept sources and user-provided evidence by default (1 Gemini API call instead of 2) with an opt-in checkbox for fresh search, leaves all 5 unaffected criteria intact, and distinguishes temporary `RATE_LIMITED` (retryable with `Retry-After`) from `QUOTA_EXCEEDED` / `BILLING_ERROR` (non-retryable; automatic retries halted immediately).
+- **Accurate Status, Unknown Counts, Consecutive Report Numbering & Complete 6-Concept Demo:** Removed fabricated progress indicators in `AiLoadingPanel`, separated `Answered` vs. `Marked Unknown` counts in Discover, enforced strictly consecutive `01..N` section numbering in Report UI and Markdown export, and expanded the offline Saved Demonstration Session to a complete 6-concept portfolio (2 Safe, 2 Balanced, 2 Bold) with v1-to-v2 refinement and evaluation history snapshots.
+
 ## V2.2.0: Visual Brand Recognition, Progressive Disclosure & Concise Executive Presentation
 
 ### Key Additions

@@ -3,12 +3,17 @@ import { SAMPLE_BUSINESS_BRIEF } from './core/sampleBrief';
 import { createSavedDemoSession } from './core/demoSession';
 import { applyManualConceptEdit, normalizeConceptProvenance } from './core/conceptLifecycle';
 import { createBranchedConceptFromPivot } from './core/refinementRules';
+import { appendEvaluationHistory } from './core/evaluationHistory';
+import { getActivePreferredPartner } from './core/partnerPreference';
 import { RUBRIC_VERSION } from './core/rubric';
 import type {
   CollaborationConcept,
   ConceptEvaluation,
   ConceptVersion,
+  CriterionId,
+  EvaluationChangeContext,
   ModuleId,
+  PartnerPreferenceMode,
   RefinementMethod,
   RefinementScope,
   SessionState,
@@ -177,10 +182,16 @@ export default function App() {
 
   const handleSaveEvaluation = (
     conceptId: string,
-    evaluation: ConceptEvaluation
+    evaluation: ConceptEvaluation,
+    meta?: {
+      changeContext?: EvaluationChangeContext;
+      changeNote?: string;
+      targetedCriterionId?: CriterionId;
+    }
   ) => {
     updateSession((prev) => {
       const concept = prev.concepts.find((c) => c.id === conceptId);
+      const previousEval = prev.evaluations[conceptId];
       const existingHistory = prev.versionHistory[conceptId] || [];
       let nextHistory = existingHistory;
 
@@ -201,11 +212,40 @@ export default function App() {
         }
       }
 
+      const inferredContext: EvaluationChangeContext =
+        meta?.changeContext ||
+        (meta?.targetedCriterionId
+          ? 'targeted-criterion-reassessment'
+          : !previousEval || previousEval.criteria.length === 0
+            ? 'initial'
+            : previousEval.needsReassessment &&
+                /user-provided evidence|evidence|source/i.test(
+                  previousEval.reassessmentReason || ''
+                )
+              ? 'evidence-update'
+              : previousEval.versionNumber !== evaluation.versionNumber
+                ? 'concept-refinement'
+                : 'repeated-unchanged-concept');
+
+      const nextEvalSnapshots = appendEvaluationHistory({
+        existingHistory: prev.evaluationHistory?.[conceptId] || [],
+        previousEvaluation: previousEval,
+        newEvaluation: evaluation,
+        weights: prev.criterionWeights,
+        changeContext: inferredContext,
+        changeNote: meta?.changeNote,
+        targetedCriterionId: meta?.targetedCriterionId,
+      });
+
       return {
         ...prev,
         evaluations: {
           ...prev.evaluations,
           [conceptId]: evaluation,
+        },
+        evaluationHistory: {
+          ...(prev.evaluationHistory || {}),
+          [conceptId]: nextEvalSnapshots,
         },
         versionHistory: {
           ...prev.versionHistory,
@@ -408,6 +448,15 @@ export default function App() {
         evaluation: params.newEvaluation,
       };
 
+      const nextEvalSnapshots = appendEvaluationHistory({
+        existingHistory: prev.evaluationHistory?.[params.conceptId] || [],
+        previousEvaluation: prev.evaluations[params.conceptId],
+        newEvaluation: params.newEvaluation,
+        weights: prev.criterionWeights,
+        changeContext: 'concept-refinement',
+        changeNote: params.changeSummary || 'Evaluated after concept refinement.',
+      });
+
       return {
         ...prev,
         concepts: prev.concepts.map((c) =>
@@ -416,6 +465,10 @@ export default function App() {
         evaluations: {
           ...prev.evaluations,
           [params.conceptId]: params.newEvaluation,
+        },
+        evaluationHistory: {
+          ...(prev.evaluationHistory || {}),
+          [params.conceptId]: nextEvalSnapshots,
         },
         versionHistory: {
           ...prev.versionHistory,
@@ -533,7 +586,11 @@ export default function App() {
           discoveryQuestions={session.discoveryQuestions}
           brandProfile={session.brandProfile}
           onUpdateBrief={(brief) =>
-            updateSession((prev) => ({ ...prev, brief }))
+            updateSession((prev) => ({
+              ...prev,
+              brief,
+              suggestedPartner: getActivePreferredPartner(brief),
+            }))
           }
           onUpdateQuestions={(discoveryQuestions) =>
             updateSession((prev) => ({ ...prev, discoveryQuestions }))
@@ -572,6 +629,24 @@ export default function App() {
               techniqueRationale,
               suggestedPartner,
             }))
+          }
+          onUpdatePartnerPreference={(
+            preferredPartner: string,
+            mode: PartnerPreferenceMode
+          ) =>
+            updateSession((prev) => {
+              const trimmed = preferredPartner.trim();
+              return {
+                ...prev,
+                suggestedPartner: trimmed,
+                brief: {
+                  ...prev.brief,
+                  preferredPartner,
+                  preferredPartnerUnknown: trimmed.length === 0,
+                  preferredPartnerMode: mode,
+                },
+              };
+            })
           }
           onUpdateConcepts={(concepts) =>
             updateSession((prev) => ({
@@ -633,6 +708,7 @@ export default function App() {
           concepts={session.concepts}
           activeConceptId={session.activeConceptId}
           evaluations={session.evaluations}
+          evaluationHistory={session.evaluationHistory || {}}
           weights={session.criterionWeights}
           onSelectActiveConcept={(activeConceptId) =>
             updateSession((prev) => ({ ...prev, activeConceptId }))

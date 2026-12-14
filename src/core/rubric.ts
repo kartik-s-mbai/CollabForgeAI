@@ -1,4 +1,9 @@
-import type { CriterionId, CriterionWeights } from './types.ts';
+import type {
+  CollaborationConcept,
+  CreativityTechniqueId,
+  CriterionId,
+  CriterionWeights,
+} from './types.ts';
 
 export const RUBRIC_VERSION = 'v1.0.0';
 
@@ -396,7 +401,175 @@ export const TECHNIQUE_METADATA = {
     description:
       'Co-developed from a human creative seed through targeted follow-up inquiry and grounded AI expansion that preserves human intent.',
   },
+  unverified: {
+    label: 'Unverified Technique',
+    shortLabel: 'Unverified',
+    description:
+      'Historical concept without verified creativity methodology attribution recorded at generation time.',
+  },
 } as const;
+
+export const STRUCTURED_CREATIVITY_TECHNIQUES: readonly CreativityTechniqueId[] = [
+  'forced-association',
+  'conceptual-blending',
+  'analogical-thinking',
+  'assumption-reversal',
+] as const;
+
+export const ALL_VALID_TECHNIQUE_IDS: readonly CreativityTechniqueId[] = [
+  'forced-association',
+  'conceptual-blending',
+  'analogical-thinking',
+  'assumption-reversal',
+  'adaptive-combined',
+  'baseline-direct',
+  'human-supplied',
+  'collaborative-co-creation',
+  'unverified',
+] as const;
+
+export function isValidCreativityTechniqueId(
+  value: unknown
+): value is CreativityTechniqueId {
+  return (
+    typeof value === 'string' &&
+    (ALL_VALID_TECHNIQUE_IDS as readonly string[]).includes(value)
+  );
+}
+
+export function isStructuredCreativityTechniqueId(
+  value: unknown
+): value is
+  | 'forced-association'
+  | 'conceptual-blending'
+  | 'analogical-thinking'
+  | 'assumption-reversal' {
+  return (
+    typeof value === 'string' &&
+    (STRUCTURED_CREATIVITY_TECHNIQUES as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * Normalizes a creativity technique identifier strictly against recognized CollabForgeAI identifiers.
+ * Rejects invented or unrecognized AI labels; falls back to 'unverified' unless an explicit verified fallback is supplied.
+ */
+export function normalizeCreativityTechniqueId(
+  raw: unknown,
+  verifiedFallback: CreativityTechniqueId = 'unverified'
+): CreativityTechniqueId {
+  if (isValidCreativityTechniqueId(raw)) {
+    return raw;
+  }
+  return verifiedFallback;
+}
+
+/**
+ * Returns clean, strictly separated labels for a concept's Creativity Methodology,
+ * Contributing Techniques (only when explicitly recorded), and Creative Mechanism.
+ */
+export function getConceptMethodologyAttribution(
+  concept: Pick<
+    CollaborationConcept,
+    | 'techniqueUsed'
+    | 'generationCondition'
+    | 'contributingTechniques'
+    | 'techniqueAttributionStatus'
+    | 'creativeMechanismTag'
+    | 'sourceOrigin'
+  > & { techniqueInfluenceDetail?: string }
+): {
+  methodologyId: CreativityTechniqueId;
+  methodologyLabel: string;
+  methodologyShortLabel: string;
+  contributingLabels: string[];
+  creativeMechanism: string | null;
+  originLabel: string;
+  detailText: string;
+  isUnverified: boolean;
+} {
+  const expectedFallback: CreativityTechniqueId =
+    concept.sourceOrigin === 'human-supplied'
+      ? 'human-supplied'
+      : concept.sourceOrigin === 'collaborative'
+        ? 'collaborative-co-creation'
+        : 'unverified';
+
+  const rawPrimary = concept.generationCondition || concept.techniqueUsed;
+  const methodologyId = normalizeCreativityTechniqueId(rawPrimary, expectedFallback);
+  const meta = TECHNIQUE_METADATA[methodologyId] || TECHNIQUE_METADATA.unverified;
+
+  const validContributing = Array.isArray(concept.contributingTechniques)
+    ? concept.contributingTechniques.filter(isStructuredCreativityTechniqueId)
+    : concept.generationCondition === 'adaptive-combined' &&
+        isStructuredCreativityTechniqueId(concept.techniqueUsed)
+      ? [concept.techniqueUsed]
+      : [];
+
+  const uniqueContributing = Array.from(new Set(validContributing));
+  const contributingLabels = uniqueContributing.map(
+    (id) => TECHNIQUE_METADATA[id].label
+  );
+
+  const creativeMechanism =
+    typeof concept.creativeMechanismTag === 'string' &&
+    concept.creativeMechanismTag.trim().length > 0
+      ? concept.creativeMechanismTag.trim()
+      : null;
+
+  const originLabel =
+    concept.sourceOrigin === 'human-supplied'
+      ? 'Human-Authored'
+      : concept.sourceOrigin === 'collaborative'
+        ? 'Human-AI Co-Created'
+        : 'AI-Generated';
+
+  const detailText =
+    typeof concept.techniqueInfluenceDetail === 'string' &&
+    concept.techniqueInfluenceDetail.trim().length > 0
+      ? concept.techniqueInfluenceDetail.trim()
+      : meta.description;
+
+  return {
+    methodologyId,
+    methodologyLabel: meta.label,
+    methodologyShortLabel: meta.shortLabel,
+    contributingLabels,
+    creativeMechanism,
+    originLabel,
+    detailText,
+    isUnverified:
+      methodologyId === 'unverified' ||
+      concept.techniqueAttributionStatus === 'unverified',
+  };
+}
+
+export function getCriterionLabel(criterionId: CriterionId): string {
+  return (
+    EVALUATION_RUBRIC.find((c) => c.id === criterionId)?.label ||
+    'General Strategic Finding'
+  );
+}
+
+export function getSubcriterionMeta(
+  subcriterionId: string
+): {
+  criterionId: CriterionId;
+  criterionLabel: string;
+  subcriterionLabel: string;
+} | null {
+  for (const crit of EVALUATION_RUBRIC) {
+    const sub = crit.subcriteria.find((s) => s.id === subcriterionId);
+    if (sub) {
+      return {
+        criterionId: crit.id,
+        criterionLabel: crit.label,
+        subcriterionLabel: sub.label,
+      };
+    }
+  }
+  return null;
+}
 
 export const IDEATION_MODE_METADATA = {
   'ai-led': {

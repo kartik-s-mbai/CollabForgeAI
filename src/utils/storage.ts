@@ -1,4 +1,8 @@
-import { DEFAULT_CRITERION_WEIGHTS, RUBRIC_VERSION } from '../core/rubric';
+import {
+  DEFAULT_CRITERION_WEIGHTS,
+  normalizeCreativityTechniqueId,
+  RUBRIC_VERSION,
+} from '../core/rubric';
 import { createEmptyBrief } from '../core/sampleBrief';
 import {
   countContributionsByActor,
@@ -10,8 +14,12 @@ import {
   STANDARDIZED_BRIEFS_STORAGE_KEY,
 } from '../core/experimentPacks';
 import { calculateEvaluationScores } from '../core/scoring';
+import { normalizeLegacySourceCategory } from '../core/sources';
 import type {
+  CollaborationConcept,
+  ConceptEvaluation,
   ExperimentRun,
+  GroundedSource,
   HumanBlindEvaluation,
   SessionState,
   StandardizedExperimentalBrief,
@@ -19,6 +27,41 @@ import type {
 
 export const SESSION_STORAGE_KEY = 'collabforge_ai_session_v1';
 export const SESSION_SCHEMA_VERSION = '2.0.0';
+
+function normalizeStoredSources(sources?: GroundedSource[]): GroundedSource[] {
+  if (!Array.isArray(sources)) return [];
+  return sources.map((src) => ({
+    ...src,
+    sourceCategory: normalizeLegacySourceCategory(src.sourceCategory),
+  }));
+}
+
+function normalizeStoredConcept(concept: CollaborationConcept): CollaborationConcept {
+  const normalized = normalizeConceptProvenance(concept);
+  const rawTech = normalized.techniqueUsed;
+  const validTech = normalizeCreativityTechniqueId(rawTech);
+  return {
+    ...normalized,
+    techniqueUsed: validTech,
+    techniqueAttributionStatus:
+      normalized.techniqueAttributionStatus ||
+      (validTech === 'unverified' ? 'unverified' : 'verified'),
+    sources: normalizeStoredSources(normalized.sources),
+  };
+}
+
+function normalizeStoredEvaluation(evalItem: ConceptEvaluation): ConceptEvaluation {
+  return {
+    ...evalItem,
+    sources: normalizeStoredSources(evalItem.sources),
+    devilsAdvocate: evalItem.devilsAdvocate
+      ? {
+          ...evalItem.devilsAdvocate,
+          sources: normalizeStoredSources(evalItem.devilsAdvocate.sources),
+        }
+      : undefined,
+  };
+}
 
 export function createInitialSessionState(): SessionState {
   return {
@@ -33,6 +76,7 @@ export function createInitialSessionState(): SessionState {
     suggestedPartner: '',
     concepts: [],
     evaluations: {},
+    evaluationHistory: {},
     criterionWeights: { ...DEFAULT_CRITERION_WEIGHTS },
     versionHistory: {},
     activeConceptId: null,
@@ -55,24 +99,69 @@ export function migrateSessionState(parsed: Partial<SessionState>): SessionState
         briefVersion: r.briefVersion || 'v0',
         briefSnapshot: { ...base.brief, ...(r.briefSnapshot || {}) },
         concepts: Array.isArray(r.concepts)
-          ? r.concepts.map((c) => normalizeConceptProvenance(c))
+          ? r.concepts.map((c) => normalizeStoredConcept(c))
           : [],
         humanEvaluations: r.humanEvaluations || {},
       }))
     : [];
 
+  const normalizedEvaluations: Record<string, ConceptEvaluation> = {};
+  if (parsed.evaluations && typeof parsed.evaluations === 'object') {
+    for (const [k, v] of Object.entries(parsed.evaluations)) {
+      if (v && typeof v === 'object') {
+        normalizedEvaluations[k] = normalizeStoredEvaluation(v);
+      }
+    }
+  }
+
+  const normalizedEvalHistory: NonNullable<SessionState['evaluationHistory']> = {};
+  if (parsed.evaluationHistory && typeof parsed.evaluationHistory === 'object') {
+    for (const [k, entries] of Object.entries(parsed.evaluationHistory)) {
+      if (Array.isArray(entries)) {
+        normalizedEvalHistory[k] = entries.map((entry) => ({
+          ...entry,
+          evaluation: normalizeStoredEvaluation(entry.evaluation),
+        }));
+      }
+    }
+  }
+
+  const migratedBrief = {
+    ...base.brief,
+    ...(parsed.brief || {}),
+    preferredPartnerMode:
+      parsed.brief?.preferredPartnerMode === 'explore-alternatives'
+        ? ('explore-alternatives' as const)
+        : ('preferred-only' as const),
+    timeRequirements: parsed.brief?.timeRequirements ?? '',
+  };
+
+  const activeBriefPartner =
+    !migratedBrief.preferredPartnerUnknown && migratedBrief.preferredPartner.trim()
+      ? migratedBrief.preferredPartner.trim()
+      : '';
+  const migratedSuggestedPartner =
+    typeof parsed.suggestedPartner === 'string' && parsed.suggestedPartner.trim().length > 0
+      ? parsed.suggestedPartner.trim()
+      : activeBriefPartner;
+
   return {
     ...base,
     ...parsed,
     schemaVersion: SESSION_SCHEMA_VERSION,
-    brief: {
-      ...base.brief,
-      ...(parsed.brief || {}),
-      timeRequirements: parsed.brief?.timeRequirements ?? '',
-    },
+    brief: migratedBrief,
+    suggestedPartner: migratedSuggestedPartner,
+    brandProfile: parsed.brandProfile
+      ? {
+          ...parsed.brandProfile,
+          sources: normalizeStoredSources(parsed.brandProfile.sources),
+        }
+      : null,
     concepts: Array.isArray(parsed.concepts)
-      ? parsed.concepts.map((c) => normalizeConceptProvenance(c))
+      ? parsed.concepts.map((c) => normalizeStoredConcept(c))
       : [],
+    evaluations: normalizedEvaluations,
+    evaluationHistory: normalizedEvalHistory,
     criterionWeights: {
       ...DEFAULT_CRITERION_WEIGHTS,
       ...(parsed.criterionWeights || {}),
@@ -216,6 +305,8 @@ export function exportExperimentsToCsv(runs: ExperimentRun[]): string {
     'repeat_total',
     'grounded_research',
     'primary_brand',
+    'preferred_partner',
+    'partner_preference_mode',
     'concept_id',
     'source_origin',
     'human_contributions',
@@ -269,6 +360,13 @@ export function exportExperimentsToCsv(runs: ExperimentRun[]): string {
           run.repeatTotal ?? '',
           run.groundedResearchEnabled,
           run.briefSnapshot.primaryBrand,
+          run.briefSnapshot.preferredPartnerUnknown
+            ? ''
+            : run.briefSnapshot.preferredPartner || '',
+          !run.briefSnapshot.preferredPartnerUnknown &&
+          run.briefSnapshot.preferredPartner?.trim()
+            ? run.briefSnapshot.preferredPartnerMode || 'preferred-only'
+            : 'autonomous',
           '',
           '',
           '',
@@ -353,6 +451,13 @@ export function exportExperimentsToCsv(runs: ExperimentRun[]): string {
           run.repeatTotal ?? '',
           run.groundedResearchEnabled,
           run.briefSnapshot.primaryBrand,
+          run.briefSnapshot.preferredPartnerUnknown
+            ? ''
+            : run.briefSnapshot.preferredPartner || '',
+          !run.briefSnapshot.preferredPartnerUnknown &&
+          run.briefSnapshot.preferredPartner?.trim()
+            ? run.briefSnapshot.preferredPartnerMode || 'preferred-only'
+            : 'autonomous',
           concept.id,
           concept.sourceOrigin,
           contribCounts.human,

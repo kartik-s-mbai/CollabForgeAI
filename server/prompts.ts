@@ -4,14 +4,14 @@ export const PROMPT_VERSIONS = {
   discoveryQuestions: 'discovery-v1.2.0',
   brandResearch: 'research-v1.2.0',
   techniqueSelection: 'technique-v1.0.0',
-  ideaGeneration: 'ideation-v2.2.0',
+  ideaGeneration: 'ideation-v2.2.1',
   baselineGeneration: 'baseline-v1.2.0',
   collaborativeQuestions: 'collab-questions-v1.0.0',
   collaborativeExpansion: 'collab-expand-v2.2.0',
   evaluationResearch: 'eval-research-v1.1.0',
-  structuredEvaluation: `eval-scoring-v2.2.0-${RUBRIC_VERSION}`,
-  singleCriterionReassessment: `eval-criterion-v1.2.0-${RUBRIC_VERSION}`,
-  devilsAdvocate: 'devils-advocate-v1.2.0',
+  structuredEvaluation: `eval-scoring-v2.2.1-${RUBRIC_VERSION}`,
+  singleCriterionReassessment: `eval-criterion-v1.2.1-${RUBRIC_VERSION}`,
+  devilsAdvocate: 'devils-advocate-v1.2.1',
   refinement: 'refinement-v2.2.0',
   conceptPrototype: 'prototype-v2.2.0',
   reportSummary: 'report-v2.2.0',
@@ -104,7 +104,7 @@ Rules:
    - Honest disclosure ("isPrimarilyDistributionArrangement": true/false) of whether the partnership is genuinely differentiated or primarily a convenient distribution/channel arrangement.
 3. BRIEF ALIGNMENT & CONFLICT CHECK: Respect the brief's objective, target audience, geographic market, budget flexibility, timeline/time requirements, risk tolerance, and brand values/constraints. Populate "briefAlignmentCheck": set "aligned" to false and list concrete tensions in "conflicts" whenever a concept introduces a trade-off with budget, timeline, values, or constraints.
 4. TRANSPARENT ORIGINALITY CHECK: For EVERY concept, populate "originalityAssessment" ("closestComparable", "supportingSource", "similarities", "meaningfulDifferences", "remainingUncertainty"). Compare honestly against existing collaborations found in search. If live search succeeded without finding any comparable precedent, state exactly: "No comparable precedent found in the available search results." Never claim zero search hits prove true market novelty.
-5. TECHNIQUE ATTRIBUTION: Populate "creativeMechanismTag" (2 to 4 word mechanism label, e.g., "Sensory Ritual Translation") and "techniqueInfluenceDetail" explaining concretely how the chosen creativity technique shaped this concept.
+5. TECHNIQUE ATTRIBUTION: Set "techniqueUsed" strictly to one of the four recognized methodology IDs ("forced-association", "conceptual-blending", "analogical-thinking", "assumption-reversal"). Never invent new methodology names. Keep "creativeMechanismTag" strictly separate as a 2 to 4 word descriptive mechanism label (e.g., "Sensory Ritual Translation") and explain in "techniqueInfluenceDetail" how the methodology shaped this concept.
 6. NEVER equate "Bold" with poor strategic fit, and clearly avoid duplicating established collaborations surfaced in research.
 7. For each concept's "sourceIds", cite ONLY exact [SRC-n] IDs from GROUNDED SOURCE CATALOG that genuinely relate to that partner brand, category, or precedent; leave sourceIds empty ([]) if none match.`,
 
@@ -182,6 +182,9 @@ ADDITIONAL V2 STRUCTURED DELIVERABLES (MUST POPULATE):
 12. BUSINESS OUTCOME FRAMEWORK ("businessOutcomeFramework"):
    - Strictly separate funnel stages into 7 distinct arrays: "awarenessMetrics", "participationMetrics", "productTrialMetrics", "engagementMetrics", "storeVisitMetrics", "purchaseConversionMetrics", and "repeatPurchaseMetrics".
    - NEVER misclassify QR scans, consultations, content engagement, product trials, or store visits as purchases or purchase conversion. Reinforce that rule in "funnelDisciplineNote".
+13. ACCURATE CRITERION-TO-FINDING ATTRIBUTION ("strategicStrengthFindings", "strategicWeaknessFindings", "recommendedActionFindings"):
+   - For EVERY strength, weakness/risk, and recommended validation action, attach the exact originating rubric "criterionIds" (e.g. consumer demand -> ["consumerAppeal"], hardware/certification/supply risks -> ["feasibility"], unit economics/margin -> ["commercialPotential"], brand fit -> ["brandCompatibility"], differentiation -> ["originality"], AI discovery -> ["geoPotential"]) and matching "subcriterionIds" from the rubric.
+   - Support multiple criterionIds when a finding genuinely spans two criteria. Set "isGeneral": true (and empty criterionIds) ONLY if the finding cannot be reliably attributed to a specific rubric criterion. NEVER default to "brandCompatibility".
 
 RUBRIC SPECIFICATION (${RUBRIC_VERSION}):
 ${formatRubricForPrompt()}`,

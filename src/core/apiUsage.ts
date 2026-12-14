@@ -86,8 +86,8 @@ export function estimateWorkflowApiCalls(
         estimatedCalls: grounded ? 2 : 1,
         label: `Approx. ${grounded ? 2 : 1} API request${grounded ? 's' : ''}`,
         breakdown: grounded
-          ? '1 targeted Google Search evidence call + 1 targeted criterion re-audit call.'
-          : '1 targeted criterion re-audit call.',
+          ? '1 targeted Google Search evidence call + 1 single-criterion re-audit call.'
+          : '1 single-criterion re-audit call (reusing existing verified and user-supplied evidence).',
         disclaimer: ESTIMATE_DISCLAIMER,
       };
     case 'devils-advocate':

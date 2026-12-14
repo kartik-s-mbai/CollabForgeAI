@@ -5,23 +5,27 @@ import {
   formatSourceForDisplay,
   isGoogleGroundingRedirectUrl,
   looksLikeHostname,
+  normalizeLegacySourceCategory,
   SOURCE_TYPE_CATEGORIES,
 } from './sources.ts';
 import type { GroundedSource } from './types.ts';
 
-test('SOURCE_TYPE_CATEGORIES contains the exact 7 academic classification labels', () => {
+test('SOURCE_TYPE_CATEGORIES contains the exact 10 conservative classification labels', () => {
   assert.deepEqual(SOURCE_TYPE_CATEGORIES, [
-    'Academic and peer-reviewed research',
+    'Peer-reviewed academic research',
+    'Academic institution publications',
     'Government and institutional publications',
     'Official company publications',
     'Established media and trade publications',
-    'Specialist blogs and publications',
+    'Specialist publications and blogs',
+    'Collaborative reference sources',
+    'Commercial and affiliate publications',
     'Forums and social media',
-    'Unclassified or insufficient information',
+    'Unclassified sources',
   ]);
 });
 
-test('classifySourceType accurately maps verifiable domains and publishers across categories', () => {
+test('classifySourceType accurately and conservatively maps domains and publishers across all 10 categories', () => {
   assert.equal(
     classifySourceType({
       title: 'Cross-brand sensory alliances study',
@@ -29,7 +33,17 @@ test('classifySourceType accurately maps verifiable domains and publishers acros
       domain: 'journals.sagepub.com',
       publisher: 'Journal of Marketing',
     }),
-    'Academic and peer-reviewed research'
+    'Peer-reviewed academic research'
+  );
+
+  assert.equal(
+    classifySourceType({
+      title: 'MBA retail branding case overview',
+      url: 'https://www.hbs.edu/faculty/Pages/item.aspx?num=12345',
+      domain: 'hbs.edu',
+      publisher: 'Harvard Business School',
+    }),
+    'Academic institution publications'
   );
 
   assert.equal(
@@ -43,12 +57,15 @@ test('classifySourceType accurately maps verifiable domains and publishers acros
   );
 
   assert.equal(
-    classifySourceType({
-      title: 'Aesop Annual Sustainability Report',
-      url: 'https://www.aesop.com/us/r/sustainability',
-      domain: 'aesop.com',
-      publisher: 'Aesop',
-    }),
+    classifySourceType(
+      {
+        title: 'Aesop Annual Sustainability Report',
+        url: 'https://www.aesop.com/us/r/sustainability',
+        domain: 'aesop.com',
+        publisher: 'Aesop',
+      },
+      { researchedBrands: ['Aesop'] }
+    ),
     'Official company publications'
   );
 
@@ -69,7 +86,27 @@ test('classifySourceType accurately maps verifiable domains and publishers acros
       domain: 'brandstrategy.substack.com',
       publisher: 'Retail Strategy Substack',
     }),
-    'Specialist blogs and publications'
+    'Specialist publications and blogs'
+  );
+
+  assert.equal(
+    classifySourceType({
+      title: 'Aesop (brand) - Wikipedia',
+      url: 'https://en.wikipedia.org/wiki/Aesop_(brand)',
+      domain: 'en.wikipedia.org',
+      publisher: 'Wikipedia',
+    }),
+    'Collaborative reference sources'
+  );
+
+  assert.equal(
+    classifySourceType({
+      title: 'ShopBack Aesop Cashback Deals',
+      url: 'https://www.shopback.sg/aesop',
+      domain: 'shopback.sg',
+      publisher: 'ShopBack',
+    }),
+    'Commercial and affiliate publications'
   );
 
   assert.equal(
@@ -83,7 +120,7 @@ test('classifySourceType accurately maps verifiable domains and publishers acros
   );
 });
 
-test('classifySourceType stays strictly conservative for opaque redirect URLs or unknown domains', () => {
+test('classifySourceType stays strictly conservative for opaque redirect URLs or unverified commercial domains', () => {
   assert.equal(
     classifySourceType({
       id: 'SRC-1',
@@ -92,7 +129,7 @@ test('classifySourceType stays strictly conservative for opaque redirect URLs or
       domain: 'vertexaisearch.cloud.google.com',
       publisher: 'vertexaisearch.cloud.google.com',
     } as GroundedSource),
-    'Unclassified or insufficient information'
+    'Unclassified sources'
   );
 
   assert.equal(
@@ -101,7 +138,35 @@ test('classifySourceType stays strictly conservative for opaque redirect URLs or
       url: 'https://unknown-example-portal-xyz.org/page',
       domain: 'unknown-example-portal-xyz.org',
     }),
-    'Unclassified or insufficient information'
+    'Unclassified sources'
+  );
+
+  // Unrelated .com domain without researched brand match or pressroom path stays Unclassified
+  assert.equal(
+    classifySourceType(
+      {
+        title: 'Random Skincare Overview',
+        url: 'https://random-unverified-site-123.com/article',
+        domain: 'random-unverified-site-123.com',
+      },
+      { researchedBrands: ['Aesop'] }
+    ),
+    'Unclassified sources'
+  );
+});
+
+test('normalizeLegacySourceCategory maps prior 7-category strings safely into the 10-category taxonomy', () => {
+  assert.equal(
+    normalizeLegacySourceCategory('Academic and peer-reviewed research'),
+    'Peer-reviewed academic research'
+  );
+  assert.equal(
+    normalizeLegacySourceCategory('Specialist blogs and publications'),
+    'Specialist publications and blogs'
+  );
+  assert.equal(
+    normalizeLegacySourceCategory('Unclassified or insufficient information'),
+    'Unclassified sources'
   );
 });
 
@@ -120,6 +185,6 @@ test('isGoogleGroundingRedirectUrl, looksLikeHostname, and formatSourceForDispla
     url: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/token',
     domain: 'vertexaisearch.cloud.google.com',
   });
-  assert.equal(formatted.sourceCategory, 'Unclassified or insufficient information');
+  assert.equal(formatted.sourceCategory, 'Unclassified sources');
   assert.equal(formatted.displayTitle.includes('\u2014'), false);
 });

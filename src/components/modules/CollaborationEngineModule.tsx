@@ -25,8 +25,18 @@ import {
   countContributionsByActor,
   inferConceptIdeationMode,
 } from '../../core/conceptLifecycle';
+import {
+  filterExcludePartnersForConstraint,
+  formatPartnerPreferenceSummary,
+  getActivePreferredPartner,
+  getEffectivePartnerMode,
+} from '../../core/partnerPreference';
 import { analyzePortfolioDiversity } from '../../core/refinementRules';
-import { IDEATION_MODE_METADATA, TECHNIQUE_METADATA } from '../../core/rubric';
+import {
+  getConceptMethodologyAttribution,
+  IDEATION_MODE_METADATA,
+  TECHNIQUE_METADATA,
+} from '../../core/rubric';
 import type {
   BrandIntelligenceProfile,
   BusinessBrief,
@@ -37,6 +47,7 @@ import type {
   DiscoveryQuestion,
   GroundedSource,
   IdeationMode,
+  PartnerPreferenceMode,
   RiskTier,
   UserEvidenceItem,
 } from '../../core/types';
@@ -82,6 +93,10 @@ interface CollaborationEngineModuleProps {
     techniques: CreativityTechniqueId[],
     rationale: string,
     suggestedPartner: string
+  ) => void;
+  onUpdatePartnerPreference: (
+    preferredPartner: string,
+    mode: PartnerPreferenceMode
   ) => void;
   onUpdateConcepts: (concepts: CollaborationConcept[]) => void;
   onManualEditConcept: (
@@ -136,6 +151,7 @@ export function CollaborationEngineModule({
   onRestoreDeletedConcept,
   onDismissDeletedConcept,
   onUpdateTechniqueState,
+  onUpdatePartnerPreference,
   onUpdateConcepts,
   onManualEditConcept,
   onDeleteConcept,
@@ -146,6 +162,22 @@ export function CollaborationEngineModule({
   onProceedToEvaluation,
   onLoadDemoSession,
 }: CollaborationEngineModuleProps) {
+  const activePreferredPartner =
+    getActivePreferredPartner(brief) || suggestedPartner.trim();
+  const preferredPartnerDraft = brief.preferredPartnerUnknown
+    ? suggestedPartner
+    : brief.preferredPartner || suggestedPartner;
+  const selectedPartnerMode: PartnerPreferenceMode =
+    brief.preferredPartnerMode || 'preferred-only';
+  const effectivePartnerMode = getEffectivePartnerMode(
+    brief,
+    undefined,
+    activePreferredPartner
+  );
+  const partnerSummary = formatPartnerPreferenceSummary(
+    brief,
+    activePreferredPartner
+  );
   const [activeMode, setActiveMode] = useState<IdeationMode>('ai-led');
   const [studioOpen, setStudioOpen] = useState<boolean>(
     () => concepts.filter((c) => !c.rejected).length === 0
@@ -190,7 +222,8 @@ export function CollaborationEngineModule({
   );
 
   // Human-Led Ideation Form State (synced cleanly from Brief unless edited)
-  const [humanPartner, setHumanPartner] = useState('');
+  const [humanPartner, setHumanPartner] = useState(activePreferredPartner);
+  const [humanPartnerTouched, setHumanPartnerTouched] = useState(false);
   const [humanName, setHumanName] = useState('');
   const [humanType, setHumanType] =
     useState<Exclude<CollaborationType, 'open'>>('product');
@@ -215,6 +248,12 @@ export function CollaborationEngineModule({
   const [humanAddedNotice, setHumanAddedNotice] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!humanPartnerTouched) {
+      setHumanPartner(activePreferredPartner);
+    }
+  }, [activePreferredPartner, humanPartnerTouched]);
+
+  useEffect(() => {
     if (!humanObjectiveTouched) {
       setHumanObjective(brief.businessObjective || '');
     }
@@ -229,7 +268,8 @@ export function CollaborationEngineModule({
   }, [brief.targetAudience, brief.targetAudienceUnknown, humanAudienceTouched]);
 
   // Collaborative Ideation State
-  const [collabPartner, setCollabPartner] = useState('');
+  const [collabPartner, setCollabPartner] = useState(activePreferredPartner);
+  const [collabPartnerTouched, setCollabPartnerTouched] = useState(false);
   const [collabName, setCollabName] = useState('');
   const [collabType, setCollabType] =
     useState<Exclude<CollaborationType, 'open'>>('product');
@@ -245,6 +285,12 @@ export function CollaborationEngineModule({
     challenges: string[];
     researchDisclosure?: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (!collabPartnerTouched) {
+      setCollabPartner(activePreferredPartner);
+    }
+  }, [activePreferredPartner, collabPartnerTouched]);
 
   // Inline Edit Concept State
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -302,12 +348,20 @@ export function CollaborationEngineModule({
     }
     setLoadingMode('portfolio');
     try {
-      const existingPartners = concepts.map((c) => c.partnerBrand);
+      const existingPartners = filterExcludePartnersForConstraint(
+        concepts.map((c) => c.partnerBrand),
+        activePreferredPartner,
+        effectivePartnerMode
+      );
       const res = await apiGenerateCollaborations({
         brief,
         brandProfile,
         techniques: selectedTechniques,
-        suggestedPartner,
+        suggestedPartner: activePreferredPartner || undefined,
+        partnerPreferenceMode:
+          effectivePartnerMode === 'autonomous'
+            ? undefined
+            : effectivePartnerMode,
         count: 6,
         excludePartners: existingPartners,
         groundedResearch: true,
@@ -325,7 +379,7 @@ export function CollaborationEngineModule({
       onUpdateTechniqueState(
         selectedTechniques,
         res.techniqueRationale,
-        suggestedPartner
+        activePreferredPartner
       );
       setPortfolioResearchInfo({
         sources: res.sources || [],
@@ -354,12 +408,20 @@ export function CollaborationEngineModule({
     setConfirmReplaceId(null);
     setLoadingMode(target.id);
     try {
-      const excludePartners = concepts.map((c) => c.partnerBrand);
+      const excludePartners = filterExcludePartnersForConstraint(
+        concepts.map((c) => c.partnerBrand),
+        activePreferredPartner,
+        effectivePartnerMode
+      );
       const res = await apiGenerateCollaborations({
         brief,
         brandProfile,
         techniques: selectedTechniques,
-        suggestedPartner,
+        suggestedPartner: activePreferredPartner || undefined,
+        partnerPreferenceMode:
+          effectivePartnerMode === 'autonomous'
+            ? undefined
+            : effectivePartnerMode,
         count: 1,
         regenerateTier: target.riskTier,
         excludePartners,
@@ -489,7 +551,8 @@ export function CollaborationEngineModule({
   };
 
   const resetHumanForm = () => {
-    setHumanPartner('');
+    setHumanPartner(activePreferredPartner);
+    setHumanPartnerTouched(false);
     setHumanName('');
     setHumanDesc('');
     setHumanConsumerOpp('');
@@ -610,7 +673,8 @@ export function CollaborationEngineModule({
     onUpdateConcepts([accepted, ...concepts]);
     setStagedProposal(null);
     setCollabQuestions([]);
-    setCollabPartner('');
+    setCollabPartner(activePreferredPartner);
+    setCollabPartnerTouched(false);
     setCollabName('');
     setCollabDirection('');
     setCollabTargetAudience('');
@@ -710,8 +774,16 @@ export function CollaborationEngineModule({
   const rejectedCount = concepts.filter((c) => c.rejected).length;
 
   const diversitySummary = useMemo(
-    () => (activeConceptsCount >= 3 ? analyzePortfolioDiversity(concepts) : null),
-    [concepts, activeConceptsCount]
+    () =>
+      activeConceptsCount >= 3
+        ? analyzePortfolioDiversity(concepts, {
+            lockedPreferredPartner:
+              effectivePartnerMode === 'preferred-only'
+                ? activePreferredPartner
+                : undefined,
+          })
+        : null,
+    [concepts, activeConceptsCount, effectivePartnerMode, activePreferredPartner]
   );
 
   const nextActionHint =
@@ -1031,35 +1103,48 @@ export function CollaborationEngineModule({
               </div>
 
               {/* Clean Unboxed Classification Line */}
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--cf-text-muted)]">
-                <span className="font-semibold text-[var(--cf-gold-text)]">
-                  {concept.riskTier}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="capitalize">{concept.collaborationType}</span>
-                <span aria-hidden="true">·</span>
-                <span className="inline-flex items-center gap-1">
-                  {concept.creativeMechanismTag ||
-                    TECHNIQUE_METADATA[concept.techniqueUsed]?.shortLabel ||
-                    concept.techniqueUsed}
-                  <ContextualHint
-                    label={`Creativity technique: ${TECHNIQUE_METADATA[concept.techniqueUsed]?.label || concept.techniqueUsed}`}
-                    detail={
-                      concept.techniqueInfluenceDetail ||
-                      TECHNIQUE_METADATA[concept.techniqueUsed]?.description ||
-                      'Structured creative mechanism used to originate this partnership.'
-                    }
-                  />
-                </span>
-                {concept.branchedFromConceptId && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="text-[11px] font-medium text-[var(--cf-gold-text)]">
-                      Pivot Branch (from v{concept.branchedFromVersion || 1})
+              {(() => {
+                const attr = getConceptMethodologyAttribution(concept);
+                return (
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--cf-text-muted)]">
+                    <span className="font-semibold text-[var(--cf-gold-text)]">
+                      {concept.riskTier}
                     </span>
-                  </>
-                )}
-              </div>
+                    <span aria-hidden="true">·</span>
+                    <span className="capitalize">{concept.collaborationType}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="text-[var(--cf-text)]">
+                        {attr.methodologyShortLabel}
+                      </span>
+                      <ContextualHint
+                        label={`Creativity Methodology: ${attr.methodologyLabel}`}
+                        detail={
+                          attr.creativeMechanism
+                            ? `Methodology: ${attr.methodologyLabel}. Creative Mechanism: ${attr.creativeMechanism}. ${attr.detailText}`
+                            : attr.detailText
+                        }
+                      />
+                    </span>
+                    {attr.creativeMechanism && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-[11px] text-[var(--cf-text-secondary)]">
+                          Mechanism: {attr.creativeMechanism}
+                        </span>
+                      </>
+                    )}
+                    {concept.branchedFromConceptId && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-[11px] font-medium text-[var(--cf-gold-text)]">
+                          Pivot Branch (from v{concept.branchedFromVersion || 1})
+                        </span>
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Always-Visible Critical Warnings */}
               {needsReassessment && (
@@ -1428,6 +1513,131 @@ export function CollaborationEngineModule({
         </div>
       )}
 
+      {/* Persistent Preferred Partner & Mode Control Bar */}
+      <section
+        aria-label="Partner Preference Settings"
+        data-testid="ideate-partner-preference-bar"
+        className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-4 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="text-xs uppercase tracking-[0.14em] text-[var(--cf-gold-text)] font-medium">
+              Partner Preference
+            </span>
+            <ContextualHint
+              label="Partner preference mode hint"
+              detail="Synced with Brand Discovery. Choose Preferred Partner Only to generate 6 diverse concepts with your chosen brand, or Explore Alternatives to prioritize it alongside other candidates."
+            />
+          </div>
+          <span
+            data-testid="ideate-partner-status"
+            className="text-[11px] font-mono text-[var(--cf-text-muted)]"
+          >
+            {partnerSummary.label}
+          </span>
+        </div>
+
+        <div className="grid gap-3 lg:grid-cols-12 items-start">
+          <div className="lg:col-span-5 space-y-1">
+            <label
+              htmlFor="ideate-preferred-partner"
+              className="block text-[11px] font-medium text-[var(--cf-gold-soft-text)]"
+            >
+              Preferred Partner Brand (Synced with Discover)
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                id="ideate-preferred-partner"
+                type="text"
+                value={preferredPartnerDraft}
+                onChange={(e) => {
+                  onUpdatePartnerPreference(e.target.value, selectedPartnerMode);
+                  if (!humanPartnerTouched) setHumanPartner(e.target.value.trim());
+                  if (!collabPartnerTouched) setCollabPartner(e.target.value.trim());
+                }}
+                placeholder="Leave blank for autonomous cross-industry discovery"
+                className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-1.5 text-sm text-[var(--cf-text)] placeholder:text-[var(--cf-text-muted)]/60 focus:border-[var(--cf-gold)] focus:outline-none"
+              />
+              {activePreferredPartner && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdatePartnerPreference('', 'preferred-only');
+                    setHumanPartnerTouched(false);
+                    setCollabPartnerTouched(false);
+                  }}
+                  className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-2.5 py-1.5 text-xs text-[var(--cf-text-muted)] hover:text-[var(--cf-text)] whitespace-nowrap"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="lg:col-span-7 space-y-1.5">
+            {activePreferredPartner ? (
+              <>
+                <span className="block text-[11px] font-medium text-[var(--cf-gold-soft-text)]">
+                  Ideation Partner Constraint
+                </span>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {(
+                    [
+                      {
+                        id: 'preferred-only',
+                        title: 'Preferred Partner Only (Default)',
+                        detail: `All 6 concepts pair ${brief.primaryBrand.trim() || 'your brand'} with ${activePreferredPartner} across varied formats and mechanisms.`,
+                      },
+                      {
+                        id: 'explore-alternatives',
+                        title: 'Explore Alternatives',
+                        detail: `Prioritize ${activePreferredPartner} while allowing strategically relevant alternative partners.`,
+                      },
+                    ] as Array<{
+                      id: PartnerPreferenceMode;
+                      title: string;
+                      detail: string;
+                    }>
+                  ).map((option) => {
+                    const isSelected = selectedPartnerMode === option.id;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        data-testid={`partner-mode-${option.id}`}
+                        aria-pressed={isSelected}
+                        onClick={() =>
+                          onUpdatePartnerPreference(preferredPartnerDraft, option.id)
+                        }
+                        className={`border px-3 py-2 text-left transition-colors space-y-0.5 ${
+                          isSelected
+                            ? 'border-[var(--cf-gold)] bg-[var(--cf-gold-soft-bg)]'
+                            : 'border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] hover:border-[var(--cf-gold)]/70'
+                        }`}
+                      >
+                        <div className="text-xs font-medium text-[var(--cf-text)]">
+                          {option.title}
+                        </div>
+                        <p className="text-[11px] leading-snug text-[var(--cf-text-muted)]">
+                          {option.detail}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
+              <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3.5 py-2.5 text-xs text-[var(--cf-text-muted)] mt-4">
+                <strong className="text-[var(--cf-text)] font-medium">
+                  Autonomous Cross-Industry Discovery Active:
+                </strong>{' '}
+                No preferred partner is specified. AI will discover diverse partners across industries, or enter a brand on the left to constrain ideation.
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
       {/* Three Distinct Ideation Mode Cards */}
       <section aria-label="Ideation Modes" className="grid gap-2.5 md:grid-cols-3">
         {MODE_ORDER.map((mode) => {
@@ -1586,30 +1796,26 @@ export function CollaborationEngineModule({
               </p>
             </div>
 
-            <div className="lg:col-span-4 space-y-2">
-              <label
-                htmlFor="suggested-partner"
-                className="block text-xs uppercase tracking-wider text-[var(--cf-gold-text)] font-medium"
-              >
-                Suggest Specific Partner Brand (Optional)
-              </label>
-              <input
-                id="suggested-partner"
-                type="text"
-                value={suggestedPartner}
-                onChange={(e) =>
-                  onUpdateTechniqueState(
-                    selectedTechniques,
-                    techniqueRationale,
-                    e.target.value
-                  )
-                }
-                placeholder="e.g., Bang & Olufsen, Leica, Rimowa"
-                className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3.5 py-2 text-sm text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
-              />
-              <p className="text-[11px] text-[var(--cf-text-muted)]">
-                Leave blank for cross-industry autonomous partner discovery.
-              </p>
+            <div className="lg:col-span-4 border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-3.5 space-y-2 text-xs">
+              <div className="text-[11px] uppercase tracking-wider text-[var(--cf-gold-text)] font-medium">
+                Active Generation Scope
+              </div>
+              {activePreferredPartner ? (
+                <>
+                  <p className="text-[var(--cf-text)] font-medium">
+                    {brief.primaryBrand.trim() || 'Focal Brand'} × {activePreferredPartner}
+                  </p>
+                  <p className="text-[11px] leading-relaxed text-[var(--cf-text-muted)]">
+                    {effectivePartnerMode === 'preferred-only'
+                      ? `Mandatory constraint: every generated concept (2 Safe, 2 Balanced, 2 Bold) must use ${activePreferredPartner}. Compatibility concerns will be disclosed candidly rather than replacing the partner.`
+                      : `Prioritizing ${activePreferredPartner} while permitting strategically relevant alternative partners across tiers.`}
+                  </p>
+                </>
+              ) : (
+                <p className="text-[11px] leading-relaxed text-[var(--cf-text-muted)]">
+                  Open discovery: generating 2 Safe, 2 Balanced, and 2 Bold partnerships across distinct cross-industry brands. Enter a Preferred Partner above to lock or prioritize a specific brand.
+                </p>
+              )}
             </div>
           </div>
 
@@ -1661,7 +1867,10 @@ export function CollaborationEngineModule({
                 id="h-partner"
                 type="text"
                 value={humanPartner}
-                onChange={(e) => setHumanPartner(e.target.value)}
+                onChange={(e) => {
+                  setHumanPartner(e.target.value);
+                  setHumanPartnerTouched(true);
+                }}
                 placeholder="e.g., Teenage Engineering"
                 className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-sm text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
               />
@@ -1933,7 +2142,10 @@ export function CollaborationEngineModule({
                 id="c-partner"
                 type="text"
                 value={collabPartner}
-                onChange={(e) => setCollabPartner(e.target.value)}
+                onChange={(e) => {
+                  setCollabPartner(e.target.value);
+                  setCollabPartnerTouched(true);
+                }}
                 placeholder="e.g., Leica, Muji, or leave blank"
                 className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-sm text-[var(--cf-text)]"
               />
@@ -2281,14 +2493,12 @@ export function CollaborationEngineModule({
         <AiLoadingPanel
           title="Formulating Strategic Follow-Up Questions"
           stageDescription="Inspecting your creative seed to surface only high-leverage unknowns around capabilities, channels, or positioning."
-          activeStepIndex={0}
         />
       )}
       {loadingMode === 'collab-expand' && (
         <AiLoadingPanel
           title="Expanding & Stress-Testing Your Concept Seed"
           stageDescription="Researching partner capabilities and precedents while preserving your original creative intent."
-          activeStepIndex={0}
         />
       )}
 
@@ -2526,8 +2736,8 @@ export function CollaborationEngineModule({
                       </div>
                       <div className="text-[11px] text-[var(--cf-text-muted)] mt-0.5">
                         {c.riskTier} · <span className="capitalize">{c.collaborationType}</span> ·{' '}
-                        {c.creativeMechanismTag ||
-                          TECHNIQUE_METADATA[c.techniqueUsed]?.shortLabel}
+                        {getConceptMethodologyAttribution(c).methodologyShortLabel}
+                        {c.creativeMechanismTag ? ` · Mechanism: ${c.creativeMechanismTag}` : ''}
                       </div>
                     </div>
                     <p className="text-[var(--cf-text-secondary)] leading-relaxed">
