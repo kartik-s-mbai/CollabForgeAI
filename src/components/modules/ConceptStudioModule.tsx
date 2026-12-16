@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -24,8 +24,13 @@ import {
   condenseToShortSummary,
 } from '../../core/presentation';
 import {
+  getConceptEffectiveBrief,
+  getConceptPrimaryBrand,
+} from '../../core/sessionContext';
+import {
   apiGeneratePrototype,
   ApiClientError,
+  isSessionAbortError,
 } from '../../services/apiClient';
 import { AiLoadingPanel, ApiEstimateNotice, ErrorBanner } from '../ErrorBanner';
 import { ExpandableFindingList } from '../ExpandableFinding';
@@ -40,6 +45,8 @@ import {
 } from '../WorkflowChrome';
 
 interface ConceptStudioModuleProps {
+  sessionId: string;
+  briefId: string;
   brief: BusinessBrief;
   brandProfile: BrandIntelligenceProfile | null;
   concepts: CollaborationConcept[];
@@ -58,10 +65,16 @@ type StudioTab = 'blueprint' | 'partner-roadmap' | 'geo';
 
 function createEmptyManualPrototype(
   brief: BusinessBrief,
-  concept: CollaborationConcept
+  concept: CollaborationConcept,
+  sessionId: string,
+  briefId: string
 ): ConceptPrototype {
+  const conceptBrand = getConceptPrimaryBrand(concept, brief.primaryBrand);
   return {
     conceptId: concept.id,
+    primaryBrand: conceptBrand,
+    sessionId,
+    briefId: concept.briefId || briefId,
     versionNumber: concept.versionNumber,
     generatedAt: new Date().toISOString(),
     modelUsed: 'human-authored',
@@ -158,7 +171,7 @@ function createEmptyManualPrototype(
       disclaimer:
         'Hypothetical GEO considerations for future testing; not measured AI visibility.',
       consumerDiscoveryQueries: [
-        `best ${concept.collaborationType} collaboration between ${brief.primaryBrand || 'focal brand'} and ${concept.partnerBrand}`,
+        `best ${concept.collaborationType} collaboration between ${conceptBrand} and ${concept.partnerBrand}`,
       ],
       potentialNewBrandAssociations: [
         'Cross-industry innovation',
@@ -176,6 +189,8 @@ function createEmptyManualPrototype(
 }
 
 export function ConceptStudioModule({
+  sessionId,
+  briefId,
   brief,
   brandProfile,
   concepts,
@@ -189,6 +204,7 @@ export function ConceptStudioModule({
   onGoToIdeation,
   onLoadDemoSession,
 }: ConceptStudioModuleProps) {
+  const sessionIdRef = useRef(sessionId);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<ApiClientError | Error | string | null>(null);
   const [activeJourneyStage, setActiveJourneyStage] = useState(0);
@@ -199,31 +215,62 @@ export function ConceptStudioModule({
     Record<string, boolean>
   >({});
 
+  useEffect(() => {
+    sessionIdRef.current = sessionId;
+    setLoading(false);
+    setError(null);
+    setConfirmOverwriteRegen(false);
+    setEditDraft(null);
+    setActiveJourneyStage(0);
+  }, [sessionId]);
+
   const activeConcepts = concepts.filter((c) => !c.rejected);
   const selectedConcept =
     activeConcepts.find((c) => c.id === activeConceptId) || activeConcepts[0] || null;
   const prototype = selectedConcept ? prototypes[selectedConcept.id] : undefined;
+  const conceptPrimaryBrand = getConceptPrimaryBrand(
+    selectedConcept,
+    brief.primaryBrand
+  );
+  const conceptBrief = useMemo(
+    () =>
+      selectedConcept
+        ? getConceptEffectiveBrief(selectedConcept, brief)
+        : brief,
+    [selectedConcept, brief]
+  );
 
   const executeGeneratePrototype = async () => {
     if (!selectedConcept) return;
+    const requestSessionId = sessionId;
+    const targetConceptId = selectedConcept.id;
+    const targetBriefId = selectedConcept.briefId || briefId;
     setError(null);
     setConfirmOverwriteRegen(false);
     setEditDraft(null);
     setLoading(true);
     try {
       const res = await apiGeneratePrototype({
-        brief,
+        brief: conceptBrief,
         brandProfile,
         concept: selectedConcept,
-        evaluation: evaluations[selectedConcept.id],
+        evaluation: evaluations[targetConceptId],
+        sessionId: requestSessionId,
+        briefId: targetBriefId,
       });
-      onSavePrototype(selectedConcept.id, res.prototype);
+      if (sessionIdRef.current !== requestSessionId) return;
+      onSavePrototype(targetConceptId, res.prototype);
       setActiveJourneyStage(0);
       setStudioTab('blueprint');
     } catch (err) {
+      if (sessionIdRef.current !== requestSessionId || isSessionAbortError(err)) {
+        return;
+      }
       setError(err instanceof Error ? err : String(err));
     } finally {
-      setLoading(false);
+      if (sessionIdRef.current === requestSessionId) {
+        setLoading(false);
+      }
     }
   };
 
@@ -237,7 +284,12 @@ export function ConceptStudioModule({
 
   const handleStartManualPrototype = () => {
     if (!selectedConcept) return;
-    const blank = createEmptyManualPrototype(brief, selectedConcept);
+    const blank = createEmptyManualPrototype(
+      conceptBrief,
+      selectedConcept,
+      sessionId,
+      selectedConcept.briefId || briefId
+    );
     setEditDraft(blank);
   };
 
@@ -245,6 +297,9 @@ export function ConceptStudioModule({
     if (!selectedConcept || !editDraft) return;
     onSavePrototype(selectedConcept.id, {
       ...editDraft,
+      primaryBrand: editDraft.primaryBrand || conceptPrimaryBrand,
+      sessionId: editDraft.sessionId || sessionId,
+      briefId: editDraft.briefId || selectedConcept.briefId || briefId,
       hasManualEdits: true,
       generatedAt: new Date().toISOString(),
     });
@@ -411,7 +466,7 @@ export function ConceptStudioModule({
         <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-10 text-center space-y-4">
           <div className="flex justify-center">
             <BrandLogoPair
-              primaryBrand={brief.primaryBrand || 'Focal Brand'}
+              primaryBrand={conceptPrimaryBrand}
               partnerBrand={selectedConcept.partnerBrand}
               sources={selectedConcept.sources}
               size="md"
@@ -776,7 +831,7 @@ export function ConceptStudioModule({
           <section className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--cf-border)] pb-3">
               <BrandLogoPair
-                primaryBrand={brief.primaryBrand || 'Focal Brand'}
+                primaryBrand={conceptPrimaryBrand}
                 partnerBrand={selectedConcept.partnerBrand}
                 sources={selectedConcept.sources}
                 size="md"
@@ -1087,7 +1142,7 @@ export function ConceptStudioModule({
                     findings={[
                       {
                         id: 'proto-primary-role',
-                        categoryLabel: brief.primaryBrand || 'Focal Brand',
+                        categoryLabel: conceptPrimaryBrand,
                         severity: 'info',
                         summary: condenseToBullet(
                           prototype.partnerRoles.primaryBrandContributions[0] || '',
@@ -1159,7 +1214,7 @@ export function ConceptStudioModule({
                 }
                 rightSummary={
                   <span className="font-mono text-[11px] text-[var(--cf-text-muted)]">
-                    {brief.primaryBrand || 'Focal'} × {selectedConcept.partnerBrand}
+                    {conceptPrimaryBrand} × {selectedConcept.partnerBrand}
                   </span>
                 }
               >
@@ -1167,7 +1222,7 @@ export function ConceptStudioModule({
                   <div className="grid gap-4 sm:grid-cols-2 text-xs">
                     <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 space-y-2">
                       <div className="text-[var(--cf-gold-text)] font-medium">
-                        {brief.primaryBrand || 'Focal Brand'} Contributes
+                        {conceptPrimaryBrand} Contributes
                       </div>
                       <ul className="space-y-1 text-[var(--cf-text-muted)]">
                         {prototype.partnerRoles.primaryBrandContributions.map((x, i) => (

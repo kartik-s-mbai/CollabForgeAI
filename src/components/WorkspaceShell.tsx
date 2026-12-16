@@ -3,24 +3,28 @@ import {
   BarChart3,
   BookOpen,
   Check,
+  ChevronDown,
+  ChevronRight,
   Compass,
   Download,
   FileText,
   FlaskConical,
   GitBranch,
+  History,
   Home,
   Info,
   Layers,
   Lock,
   Menu,
   PlayCircle,
+  Plus,
   RotateCcw,
   Scale,
   Sparkles,
   Upload,
   X,
 } from 'lucide-react';
-import type { ModuleId, SessionState } from '../core/types';
+import type { ModuleId, SavedSessionRecord, SessionState } from '../core/types';
 import { BrandLogo } from './BrandLogo';
 import { ThemeToggle } from './ThemeToggle';
 
@@ -37,6 +41,9 @@ export interface ModuleNavItem {
 
 interface WorkspaceShellProps {
   session: SessionState;
+  sessionHistory?: SavedSessionRecord[];
+  onSwitchSession?: (sessionId: string) => void;
+  onStartNewSession?: () => void;
   onSelectModule: (id: ModuleId) => void;
   onGoHome: () => void;
   onLoadSampleBrief: () => void;
@@ -53,6 +60,9 @@ interface WorkspaceShellProps {
 
 export function WorkspaceShell({
   session,
+  sessionHistory = [],
+  onSwitchSession,
+  onStartNewSession,
   onSelectModule,
   onGoHome,
   onLoadSampleBrief,
@@ -67,6 +77,7 @@ export function WorkspaceShell({
   children,
 }: WorkspaceShellProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sessionsOpen, setSessionsOpen] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [passcodeInput, setPasscodeInput] = useState('');
   const [passcodeError, setPasscodeError] = useState<string | null>(null);
@@ -314,7 +325,7 @@ export function WorkspaceShell({
           </div>
 
           {/* Compact Progress Summary */}
-          <div className="border-b border-[var(--cf-border)] px-4 py-3 space-y-1.5">
+          <div className="border-b border-[var(--cf-border)] px-4 py-3 space-y-2">
             <div className="flex items-center justify-between text-[11px] text-[var(--cf-text-secondary)]">
               <span className="truncate font-medium">
                 {session.brief.primaryBrand || 'New Session'}
@@ -329,6 +340,83 @@ export function WorkspaceShell({
                 style={{ width: `${Math.round((completedStages / 6) * 100)}%` }}
               />
             </div>
+
+            {onSwitchSession && (
+              <div data-testid="session-history-switcher" className="pt-1">
+                <button
+                  type="button"
+                  data-testid="session-history-toggle"
+                  aria-expanded={sessionsOpen}
+                  onClick={() => setSessionsOpen((v) => !v)}
+                  className="w-full flex items-center justify-between gap-2 text-[11px] text-[var(--cf-text-muted)] hover:text-[var(--cf-text)] py-1 transition-colors"
+                >
+                  <span className="inline-flex items-center gap-1.5 truncate">
+                    <History className="h-3 w-3 text-[var(--cf-gold-text)] shrink-0" />
+                    <span>
+                      Sessions ({Math.max(sessionHistory.length, 1)})
+                    </span>
+                  </span>
+                  {sessionsOpen ? (
+                    <ChevronDown className="h-3 w-3 shrink-0" />
+                  ) : (
+                    <ChevronRight className="h-3 w-3 shrink-0" />
+                  )}
+                </button>
+
+                {sessionsOpen && (
+                  <div className="mt-1.5 space-y-1 max-h-44 overflow-y-auto border-t border-[var(--cf-border)] pt-1.5">
+                    {sessionHistory.map((item) => {
+                      const isCurrent = item.sessionId === session.sessionId;
+                      return (
+                        <button
+                          key={item.sessionId}
+                          type="button"
+                          data-testid={`saved-session-${item.sessionId}`}
+                          onClick={() => {
+                            onSwitchSession(item.sessionId);
+                            setSessionsOpen(false);
+                            setMobileMenuOpen(false);
+                          }}
+                          className={`w-full text-left px-2 py-1.5 text-[11px] border transition-colors ${
+                            isCurrent
+                              ? 'border-[var(--cf-gold)] bg-[var(--cf-gold-soft-bg)] text-[var(--cf-text)] font-medium'
+                              : 'border-transparent hover:border-[var(--cf-border)] hover:bg-[var(--cf-surface)] text-[var(--cf-text-secondary)]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="truncate">{item.title}</span>
+                            {isCurrent && (
+                              <span className="font-mono text-[9px] uppercase text-[var(--cf-gold-text)] shrink-0">
+                                Active
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] font-mono text-[var(--cf-text-muted)]">
+                            {item.conceptCount} concept{item.conceptCount === 1 ? '' : 's'}
+                            {item.evaluationCount > 0 ? ` · ${item.evaluationCount} eval` : ''}
+                          </div>
+                        </button>
+                      );
+                    })}
+                    {onStartNewSession && (
+                      <button
+                        type="button"
+                        data-testid="start-new-session-btn"
+                        onClick={() => {
+                          onStartNewSession();
+                          setSessionsOpen(false);
+                          setMobileMenuOpen(false);
+                        }}
+                        className="w-full inline-flex items-center justify-center gap-1 border border-[var(--cf-border)] bg-[var(--cf-surface)] px-2 py-1 text-[11px] text-[var(--cf-gold-soft-text)] hover:border-[var(--cf-gold)] transition-colors"
+                      >
+                        <Plus className="h-3 w-3 text-[var(--cf-gold-text)]" />
+                        New Brand Session
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Primary Navigation: Home + Workflow */}

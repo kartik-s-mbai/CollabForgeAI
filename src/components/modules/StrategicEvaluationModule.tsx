@@ -59,10 +59,15 @@ import type {
   UserEvidenceItem,
 } from '../../core/types';
 import {
+  getConceptEffectiveBrief,
+  getConceptPrimaryBrand,
+} from '../../core/sessionContext';
+import {
   apiDevilsAdvocate,
   apiEvaluateConcept,
   apiReassessCriterion,
   ApiClientError,
+  isSessionAbortError,
 } from '../../services/apiClient';
 import { useTheme } from '../../contexts/ThemeContext';
 import {
@@ -85,6 +90,8 @@ import {
 } from '../WorkflowChrome';
 
 interface StrategicEvaluationModuleProps {
+  sessionId: string;
+  briefId: string;
   brief: BusinessBrief;
   brandProfile: BrandIntelligenceProfile | null;
   concepts: CollaborationConcept[];
@@ -181,6 +188,8 @@ function RadarCustomTooltip({
 }
 
 export function StrategicEvaluationModule({
+  sessionId,
+  briefId,
   brief,
   brandProfile,
   concepts,
@@ -200,6 +209,7 @@ export function StrategicEvaluationModule({
 }: StrategicEvaluationModuleProps) {
   const { isDark } = useTheme();
   const inFlightRef = useRef(false);
+  const sessionIdRef = useRef(sessionId);
   const [loadingMode, setLoadingMode] = useState<'evaluate' | 'advocate' | null>(null);
   const [reassessingCriterionId, setReassessingCriterionId] = useState<CriterionId | null>(
     null
@@ -214,6 +224,17 @@ export function StrategicEvaluationModule({
     useState<PendingReassessmentRequest | null>(null);
   const [error, setError] = useState<ApiClientError | Error | string | null>(null);
   const [activeTab, setActiveTab] = useState<EvaluationTab>('rubric');
+
+  useEffect(() => {
+    sessionIdRef.current = sessionId;
+    inFlightRef.current = false;
+    setLoadingMode(null);
+    setReassessingCriterionId(null);
+    setPendingConfirm(null);
+    setError(null);
+    setLastAttemptedAction(null);
+    setCriterionEvidenceDrafts({});
+  }, [sessionId]);
 
   const [expandedCriteria, setExpandedCriteria] = useState<Record<string, boolean>>({});
   const [expandedSubDetails, setExpandedSubDetails] = useState<Record<string, boolean>>({});
@@ -266,10 +287,22 @@ export function StrategicEvaluationModule({
     return compareEvaluationHistoryEntries(earlier, later);
   }, [conceptHistoryEntries, compareFromId, compareToId]);
 
+  const conceptPrimaryBrand = getConceptPrimaryBrand(
+    selectedConcept,
+    brief.primaryBrand
+  );
+  const conceptBrief = useMemo(
+    () =>
+      selectedConcept
+        ? getConceptEffectiveBrief(selectedConcept, brief)
+        : brief,
+    [selectedConcept, brief]
+  );
+
   const researchedBrands = useMemo(
     () =>
-      [brief.primaryBrand, selectedConcept?.partnerBrand || ''].filter(Boolean),
-    [brief.primaryBrand, selectedConcept?.partnerBrand]
+      [conceptPrimaryBrand, selectedConcept?.partnerBrand || ''].filter(Boolean),
+    [conceptPrimaryBrand, selectedConcept?.partnerBrand]
   );
 
   const scoreSummary = useMemo(() => {
@@ -340,30 +373,41 @@ export function StrategicEvaluationModule({
 
   const executeFullEvaluation = async () => {
     if (!selectedConcept || inFlightRef.current) return;
+    const requestSessionId = sessionId;
+    const targetConceptId = selectedConcept.id;
+    const targetBriefId = selectedConcept.briefId || briefId;
     inFlightRef.current = true;
     setError(null);
     setLastAttemptedAction({ kind: 'full' });
     setLoadingMode('evaluate');
     try {
       const res = await apiEvaluateConcept({
-        brief,
+        brief: conceptBrief,
         brandProfile,
         concept: selectedConcept,
+        sessionId: requestSessionId,
+        briefId: targetBriefId,
       });
+      if (sessionIdRef.current !== requestSessionId) return;
       const existingAdv =
         currentEval?.versionNumber === selectedConcept.versionNumber
           ? currentEval.devilsAdvocate
           : undefined;
-      onSaveEvaluation(selectedConcept.id, {
+      onSaveEvaluation(targetConceptId, {
         ...res.evaluation,
         devilsAdvocate: existingAdv,
       });
       setActiveTab('rubric');
     } catch (err) {
+      if (sessionIdRef.current !== requestSessionId || isSessionAbortError(err)) {
+        return;
+      }
       setError(err instanceof Error ? err : String(err));
     } finally {
-      inFlightRef.current = false;
-      setLoadingMode(null);
+      if (sessionIdRef.current === requestSessionId) {
+        inFlightRef.current = false;
+        setLoadingMode(null);
+      }
     }
   };
 
@@ -378,23 +422,34 @@ export function StrategicEvaluationModule({
 
   const handleRunDevilsAdvocate = async () => {
     if (!selectedConcept || inFlightRef.current) return;
+    const requestSessionId = sessionId;
+    const targetConceptId = selectedConcept.id;
+    const targetBriefId = selectedConcept.briefId || briefId;
     inFlightRef.current = true;
     setError(null);
     setLastAttemptedAction({ kind: 'advocate' });
     setLoadingMode('advocate');
     try {
       const res = await apiDevilsAdvocate({
-        brief,
+        brief: conceptBrief,
         concept: selectedConcept,
         evaluation: currentEval,
+        sessionId: requestSessionId,
+        briefId: targetBriefId,
       });
-      onSaveDevilsAdvocate(selectedConcept.id, res.critique);
+      if (sessionIdRef.current !== requestSessionId) return;
+      onSaveDevilsAdvocate(targetConceptId, res.critique);
       setActiveTab('advocate');
     } catch (err) {
+      if (sessionIdRef.current !== requestSessionId || isSessionAbortError(err)) {
+        return;
+      }
       setError(err instanceof Error ? err : String(err));
     } finally {
-      inFlightRef.current = false;
-      setLoadingMode(null);
+      if (sessionIdRef.current === requestSessionId) {
+        inFlightRef.current = false;
+        setLoadingMode(null);
+      }
     }
   };
 
@@ -404,6 +459,9 @@ export function StrategicEvaluationModule({
     fetchFreshWebResearch = false
   ) => {
     if (!selectedConcept || !currentEval || inFlightRef.current) return;
+    const requestSessionId = sessionId;
+    const targetConceptId = selectedConcept.id;
+    const targetBriefId = selectedConcept.briefId || briefId;
     inFlightRef.current = true;
     setError(null);
     setLastAttemptedAction({
@@ -418,7 +476,7 @@ export function StrategicEvaluationModule({
         : selectedConcept.userEvidence || [];
 
       if (optionalEvidenceItem) {
-        onUpdateConceptUserEvidence(selectedConcept.id, nextUserEvidence);
+        onUpdateConceptUserEvidence(targetConceptId, nextUserEvidence);
       }
 
       const conceptPayload: CollaborationConcept = {
@@ -427,16 +485,20 @@ export function StrategicEvaluationModule({
       };
 
       const res = await apiReassessCriterion({
-        brief,
+        brief: conceptBrief,
         brandProfile,
         concept: conceptPayload,
         existingEvaluation: currentEval,
         criterionId,
         fetchFreshWebResearch,
+        sessionId: requestSessionId,
+        briefId: targetBriefId,
       });
 
+      if (sessionIdRef.current !== requestSessionId) return;
+
       onSaveEvaluation(
-        selectedConcept.id,
+        targetConceptId,
         {
           ...res.evaluation,
           devilsAdvocate: currentEval.devilsAdvocate,
@@ -463,10 +525,15 @@ export function StrategicEvaluationModule({
         });
       }
     } catch (err) {
+      if (sessionIdRef.current !== requestSessionId || isSessionAbortError(err)) {
+        return;
+      }
       setError(err instanceof Error ? err : String(err));
     } finally {
-      inFlightRef.current = false;
-      setReassessingCriterionId(null);
+      if (sessionIdRef.current === requestSessionId) {
+        inFlightRef.current = false;
+        setReassessingCriterionId(null);
+      }
     }
   };
 
@@ -754,7 +821,7 @@ export function StrategicEvaluationModule({
         <div className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-10 text-center space-y-4">
           <div className="flex justify-center">
             <BrandLogoPair
-              primaryBrand={brief.primaryBrand || 'Focal Brand'}
+              primaryBrand={conceptPrimaryBrand}
               partnerBrand={selectedConcept.partnerBrand}
               sources={selectedConcept.sources}
               size="md"
@@ -840,7 +907,7 @@ export function StrategicEvaluationModule({
               <div className="space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--cf-border)] pb-3">
                   <BrandLogoPair
-                    primaryBrand={brief.primaryBrand || 'Focal Brand'}
+                    primaryBrand={conceptPrimaryBrand}
                     partnerBrand={selectedConcept.partnerBrand}
                     sources={[...(selectedConcept.sources || []), ...(currentEval.sources || [])]}
                     size="sm"
@@ -2243,7 +2310,7 @@ export function StrategicEvaluationModule({
               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--cf-border)] pb-4">
                 <div className="space-y-2">
                   <BrandLogoPair
-                    primaryBrand={brief.primaryBrand || 'Focal Brand'}
+                    primaryBrand={conceptPrimaryBrand}
                     partnerBrand={selectedConcept.partnerBrand}
                     sources={currentEval.devilsAdvocate?.sources || selectedConcept.sources}
                     size="sm"
@@ -2474,7 +2541,7 @@ export function StrategicEvaluationModule({
                       <td className="py-3 pr-4">
                         <div className="flex items-center gap-2.5">
                           <BrandLogoPair
-                            primaryBrand={brief.primaryBrand || 'Focal Brand'}
+                            primaryBrand={getConceptPrimaryBrand(concept, brief.primaryBrand)}
                             partnerBrand={concept.partnerBrand}
                             sources={concept.sources}
                             size="xs"

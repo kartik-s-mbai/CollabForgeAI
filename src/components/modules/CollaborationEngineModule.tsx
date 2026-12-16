@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -9,6 +9,7 @@ import {
   ChevronUp,
   Edit3,
   GitBranch,
+  History,
   Layers,
   MessageSquarePlus,
   Plus,
@@ -21,10 +22,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import {
-  countContributionsByActor,
-  inferConceptIdeationMode,
-} from '../../core/conceptLifecycle';
+import { inferConceptIdeationMode } from '../../core/conceptLifecycle';
 import {
   filterExcludePartnersForConstraint,
   formatPartnerPreferenceSummary,
@@ -37,12 +35,19 @@ import {
   IDEATION_MODE_METADATA,
   TECHNIQUE_METADATA,
 } from '../../core/rubric';
+import {
+  getConceptPrimaryBrand,
+  partitionConceptsByActiveBrief,
+  stampConceptContext,
+  summarizeBriefDifferences,
+} from '../../core/sessionContext';
 import type {
   BrandIntelligenceProfile,
   BusinessBrief,
   CollaborationConcept,
   CollaborationType,
   ConceptEvaluation,
+  ConceptVersion,
   CreativityTechniqueId,
   DiscoveryQuestion,
   GroundedSource,
@@ -56,6 +61,7 @@ import {
   apiCollaborativeQuestions,
   apiGenerateCollaborations,
   ApiClientError,
+  isSessionAbortError,
 } from '../../services/apiClient';
 import {
   condenseToBullet,
@@ -78,6 +84,9 @@ import {
 } from '../WorkflowChrome';
 
 interface CollaborationEngineModuleProps {
+  sessionId: string;
+  briefId: string;
+  versionHistory?: Record<string, ConceptVersion[]>;
   brief: BusinessBrief;
   brandProfile: BrandIntelligenceProfile | null;
   selectedTechniques: CreativityTechniqueId[];
@@ -139,6 +148,9 @@ const TIER_GROUP_META: Record<RiskTier, { title: string; subtitle: string }> = {
 };
 
 export function CollaborationEngineModule({
+  sessionId,
+  briefId,
+  versionHistory = {},
   brief,
   brandProfile,
   selectedTechniques,
@@ -162,6 +174,9 @@ export function CollaborationEngineModule({
   onProceedToEvaluation,
   onLoadDemoSession,
 }: CollaborationEngineModuleProps) {
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
+
   const activePreferredPartner =
     getActivePreferredPartner(brief) || suggestedPartner.trim();
   const preferredPartnerDraft = brief.preferredPartnerUnknown
@@ -178,10 +193,21 @@ export function CollaborationEngineModule({
     brief,
     activePreferredPartner
   );
+
+  const { activeBriefConcepts, historicalBriefConcepts } = useMemo(
+    () => partitionConceptsByActiveBrief(concepts, brief, sessionId),
+    [concepts, brief, sessionId]
+  );
+  const historicalActiveConcepts = useMemo(
+    () => historicalBriefConcepts.filter((c) => !c.rejected),
+    [historicalBriefConcepts]
+  );
+
   const [activeMode, setActiveMode] = useState<IdeationMode>('ai-led');
   const [studioOpen, setStudioOpen] = useState<boolean>(
-    () => concepts.filter((c) => !c.rejected).length === 0
+    () => activeBriefConcepts.filter((c) => !c.rejected).length === 0
   );
+  const [showHistoricalSection, setShowHistoricalSection] = useState<boolean>(true);
   const [loadingMode, setLoadingMode] = useState<
     'portfolio' | 'collab-questions' | 'collab-expand' | string | null
   >(null);
@@ -329,7 +355,31 @@ export function CollaborationEngineModule({
     );
   };
 
-  const uneditedAiConceptsExist = concepts.some(
+  // Reset all session-scoped transient UI state whenever switching sessions
+  useEffect(() => {
+    setLoadingMode(null);
+    setError(null);
+    setPortfolioResearchInfo(null);
+    setStagedProposal(null);
+    setCollabQuestions([]);
+    setCompareIds([]);
+    setEditingId(null);
+    setEditDraft(null);
+    setConfirmPortfolioReplace(false);
+    setConfirmReplaceId(null);
+    setConfirmDeleteId(null);
+    setRejectingId(null);
+    setRejectionReason('');
+    setHumanPartnerTouched(false);
+    setHumanObjectiveTouched(false);
+    setHumanAudienceTouched(false);
+    setCollabPartnerTouched(false);
+    setExpandedConceptDetails({});
+    setTierFilter('All');
+    setOriginFilter('all');
+  }, [sessionId]);
+
+  const uneditedAiConceptsExist = activeBriefConcepts.some(
     (c) =>
       inferConceptIdeationMode(c) === 'ai-led' &&
       !c.hasManualEdits &&
@@ -346,15 +396,18 @@ export function CollaborationEngineModule({
       );
       return;
     }
+    const requestSessionId = sessionId;
+    const requestBriefId = briefId;
+    const requestBriefSnapshot = { ...brief };
     setLoadingMode('portfolio');
     try {
       const existingPartners = filterExcludePartnersForConstraint(
-        concepts.map((c) => c.partnerBrand),
+        activeBriefConcepts.map((c) => c.partnerBrand),
         activePreferredPartner,
         effectivePartnerMode
       );
       const res = await apiGenerateCollaborations({
-        brief,
+        brief: requestBriefSnapshot,
         brandProfile,
         techniques: selectedTechniques,
         suggestedPartner: activePreferredPartner || undefined,
@@ -366,9 +419,23 @@ export function CollaborationEngineModule({
         excludePartners: existingPartners,
         groundedResearch: true,
         dedupKey: 'generate-portfolio',
+        sessionId: requestSessionId,
+        briefId: requestBriefId,
       });
-      // Always preserve human-supplied, collaborative, manually edited, evaluated, and rejected concepts
-      const preserved = concepts.filter(
+      if (sessionIdRef.current !== requestSessionId) return;
+
+      const stampedNewConcepts = res.concepts.map((c) =>
+        stampConceptContext(c, {
+          brief: requestBriefSnapshot,
+          sessionId: requestSessionId,
+          briefId: res.briefId || requestBriefId,
+          forceOverwrite: true,
+        })
+      );
+
+      // Preserve ALL historical-brief concepts separately + preserved active-brief work
+      // Replace ONLY unedited, unevaluated AI-led concepts belonging to the CURRENT active brief
+      const preservedActive = activeBriefConcepts.filter(
         (c) =>
           c.sourceOrigin === 'human-supplied' ||
           c.sourceOrigin === 'collaborative' ||
@@ -386,12 +453,19 @@ export function CollaborationEngineModule({
         researchFailed: res.researchFailed,
         disclosure: res.researchDisclosure,
       });
-      onUpdateConcepts([...preserved, ...res.concepts]);
+      onUpdateConcepts([
+        ...preservedActive,
+        ...stampedNewConcepts,
+        ...historicalBriefConcepts,
+      ]);
       setStudioOpen(false);
     } catch (err) {
+      if (sessionIdRef.current !== requestSessionId || isSessionAbortError(err)) return;
       setError(err instanceof Error ? err : String(err));
     } finally {
-      setLoadingMode(null);
+      if (sessionIdRef.current === requestSessionId) {
+        setLoadingMode(null);
+      }
     }
   };
 
@@ -406,15 +480,18 @@ export function CollaborationEngineModule({
   const executeRegenerateSingle = async (target: CollaborationConcept) => {
     setError(null);
     setConfirmReplaceId(null);
+    const requestSessionId = sessionId;
+    const requestBriefId = briefId;
+    const requestBriefSnapshot = { ...brief };
     setLoadingMode(target.id);
     try {
       const excludePartners = filterExcludePartnersForConstraint(
-        concepts.map((c) => c.partnerBrand),
+        activeBriefConcepts.map((c) => c.partnerBrand),
         activePreferredPartner,
         effectivePartnerMode
       );
       const res = await apiGenerateCollaborations({
-        brief,
+        brief: requestBriefSnapshot,
         brandProfile,
         techniques: selectedTechniques,
         suggestedPartner: activePreferredPartner || undefined,
@@ -427,8 +504,18 @@ export function CollaborationEngineModule({
         excludePartners,
         groundedResearch: true,
         dedupKey: `regen-${target.id}`,
+        sessionId: requestSessionId,
+        briefId: requestBriefId,
       });
-      const replacement = res.concepts[0];
+      if (sessionIdRef.current !== requestSessionId) return;
+      const replacement = res.concepts[0]
+        ? stampConceptContext(res.concepts[0], {
+            brief: requestBriefSnapshot,
+            sessionId: requestSessionId,
+            briefId: res.briefId || requestBriefId,
+            forceOverwrite: true,
+          })
+        : null;
       if (replacement) {
         onUpdateConcepts(
           concepts.map((c) => (c.id === target.id ? replacement : c))
@@ -445,9 +532,12 @@ export function CollaborationEngineModule({
         }));
       }
     } catch (err) {
+      if (sessionIdRef.current !== requestSessionId || isSessionAbortError(err)) return;
       setError(err instanceof Error ? err : String(err));
     } finally {
-      setLoadingMode(null);
+      if (sessionIdRef.current === requestSessionId) {
+        setLoadingMode(null);
+      }
     }
   };
 
@@ -547,7 +637,12 @@ export function CollaborationEngineModule({
       createdAt: now,
     };
 
-    return newConcept;
+    return stampConceptContext(newConcept, {
+      brief,
+      sessionId,
+      briefId,
+      forceOverwrite: true,
+    });
   };
 
   const resetHumanForm = () => {
@@ -591,6 +686,7 @@ export function CollaborationEngineModule({
       );
       return;
     }
+    const requestSessionId = sessionId;
     setLoadingMode('collab-questions');
     try {
       const res = await apiCollaborativeQuestions({
@@ -608,12 +704,18 @@ export function CollaborationEngineModule({
           additionalNotes: collabAdditionalNotes.trim() || undefined,
           userEvidence: collabEvidence,
         },
+        sessionId: requestSessionId,
+        briefId,
       });
+      if (sessionIdRef.current !== requestSessionId) return;
       setCollabQuestions(res.questions);
     } catch (err) {
+      if (sessionIdRef.current !== requestSessionId || isSessionAbortError(err)) return;
       setError(err instanceof Error ? err : String(err));
     } finally {
-      setLoadingMode(null);
+      if (sessionIdRef.current === requestSessionId) {
+        setLoadingMode(null);
+      }
     }
   };
 
@@ -625,10 +727,13 @@ export function CollaborationEngineModule({
       );
       return;
     }
+    const requestSessionId = sessionId;
+    const requestBriefId = briefId;
+    const requestBriefSnapshot = { ...brief };
     setLoadingMode('collab-expand');
     try {
       const res = await apiCollaborativeExpand({
-        brief,
+        brief: requestBriefSnapshot,
         brandProfile,
         draft: {
           partnerBrand: collabPartner.trim() || undefined,
@@ -643,9 +748,18 @@ export function CollaborationEngineModule({
           userEvidence: collabEvidence,
         },
         followUpAnswers: collabQuestions,
+        sessionId: requestSessionId,
+        briefId: requestBriefId,
+      });
+      if (sessionIdRef.current !== requestSessionId) return;
+      const stampedConcept = stampConceptContext(res.concept, {
+        brief: requestBriefSnapshot,
+        sessionId: requestSessionId,
+        briefId: requestBriefId,
+        forceOverwrite: true,
       });
       setStagedProposal({
-        concept: res.concept,
+        concept: stampedConcept,
         creativeIntentPreservationNote: res.creativeIntentPreservationNote,
         challenges: res.challenges,
         researchDisclosure: res.researchDisclosure,
@@ -661,9 +775,12 @@ export function CollaborationEngineModule({
         }));
       }
     } catch (err) {
+      if (sessionIdRef.current !== requestSessionId || isSessionAbortError(err)) return;
       setError(err instanceof Error ? err : String(err));
     } finally {
-      setLoadingMode(null);
+      if (sessionIdRef.current === requestSessionId) {
+        setLoadingMode(null);
+      }
     }
   };
 
@@ -757,7 +874,9 @@ export function CollaborationEngineModule({
     setError(null);
   };
 
-  const filteredConcepts = concepts.filter((c) => {
+  const filteredConcepts = (
+    tierFilter === 'Rejected' ? concepts : activeBriefConcepts
+  ).filter((c) => {
     if (tierFilter === 'Rejected') {
       if (!c.rejected) return false;
     } else {
@@ -770,35 +889,56 @@ export function CollaborationEngineModule({
     return true;
   });
 
+  const activeBriefNonRejectedCount = activeBriefConcepts.filter((c) => !c.rejected).length;
   const activeConceptsCount = concepts.filter((c) => !c.rejected).length;
   const rejectedCount = concepts.filter((c) => c.rejected).length;
 
   const diversitySummary = useMemo(
     () =>
-      activeConceptsCount >= 3
-        ? analyzePortfolioDiversity(concepts, {
+      activeBriefNonRejectedCount >= 3
+        ? analyzePortfolioDiversity(activeBriefConcepts, {
             lockedPreferredPartner:
               effectivePartnerMode === 'preferred-only'
                 ? activePreferredPartner
                 : undefined,
           })
         : null,
-    [concepts, activeConceptsCount, effectivePartnerMode, activePreferredPartner]
+    [
+      activeBriefConcepts,
+      activeBriefNonRejectedCount,
+      effectivePartnerMode,
+      activePreferredPartner,
+    ]
   );
 
-  const nextActionHint =
-    activeConceptsCount === 0
-      ? 'Select AI-Led, Human-Led, or Collaborative mode below to add your first partnership concept.'
-      : `${activeConceptsCount} active concept${activeConceptsCount === 1 ? '' : 's'} ready. Click Evaluate & Research on any card or Continue to Evaluate.`;
+  const briefChangeDiffs = useMemo(() => {
+    if (historicalActiveConcepts.length === 0) return [];
+    const referenceBrief = historicalActiveConcepts[0]?.briefSnapshot;
+    return summarizeBriefDifferences(referenceBrief, brief);
+  }, [historicalActiveConcepts, brief]);
 
-  const renderConceptCard = (concept: CollaborationConcept) => {
+  const nextActionHint =
+    activeBriefNonRejectedCount === 0 && historicalActiveConcepts.length > 0
+      ? 'Brief parameters updated. Click Generate New Portfolio to create concepts for your current brief, or inspect preserved earlier-brief concepts below.'
+      : activeConceptsCount === 0
+        ? 'Select AI-Led, Human-Led, or Collaborative mode below to add your first partnership concept.'
+        : `${activeBriefNonRejectedCount} active brief concept${activeBriefNonRejectedCount === 1 ? '' : 's'} ready. Click Evaluate Concept on any card or Continue to Evaluate.`;
+
+  const renderConceptCard = (
+    concept: CollaborationConcept,
+    options?: { isHistoricalBrief?: boolean }
+  ) => {
     const isRegenerating = loadingMode === concept.id;
     const isEvaluated = evaluatedIds.has(concept.id);
     const currentEval = evaluations[concept.id];
     const needsReassessment = Boolean(currentEval?.needsReassessment);
     const mode = inferConceptIdeationMode(concept);
-    const contribs = countContributionsByActor(concept);
     const isEditing = editingId === concept.id && editDraft !== null;
+    const conceptPrimaryBrand = getConceptPrimaryBrand(concept, brief.primaryBrand);
+    const isHistorical = Boolean(options?.isHistoricalBrief);
+    const originalBriefPartner = concept.briefSnapshot
+      ? formatPartnerPreferenceSummary(concept.briefSnapshot).shortLabel
+      : null;
 
     const originLabel =
       mode === 'human-led'
@@ -816,7 +956,12 @@ export function CollaborationEngineModule({
     return (
       <article
         key={concept.id}
-        className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5 flex flex-col justify-between space-y-4"
+        data-testid={isHistorical ? 'historical-concept-card' : 'active-concept-card'}
+        className={`border bg-[var(--cf-surface)] p-5 flex flex-col justify-between space-y-4 ${
+          isHistorical
+            ? 'border-[var(--cf-border)]/80 opacity-95'
+            : 'border-[var(--cf-border)]'
+        }`}
       >
         {isEditing && editDraft ? (
           /* Inline Manual Edit View */
@@ -950,7 +1095,7 @@ export function CollaborationEngineModule({
               </div>
               <div className="space-y-1">
                 <label className="text-[var(--cf-gold-soft-text)]">
-                  {brief.primaryBrand || 'Focal Brand'} Contribution
+                  {conceptPrimaryBrand} Contribution
                 </label>
                 <input
                   type="text"
@@ -1083,22 +1228,34 @@ export function CollaborationEngineModule({
           /* Read View: Redesigned Summary-First Card (Levels 1 & 2 Upfront + 8 Separate Level 3 Sections) */
           <>
             <div className="space-y-3.5">
-              {/* Top Brand Pairing Row + Unboxed Metadata */}
+              {isHistorical && (
+                <div className="border border-[var(--cf-warn-border)]/70 bg-[var(--cf-warn-bg)] px-3 py-1.5 text-[11px] text-[var(--cf-warn-text)] flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium">
+                    Earlier Brief (Preserved)
+                  </span>
+                  <span className="font-mono text-[10px]">
+                    {conceptPrimaryBrand}
+                    {originalBriefPartner ? ` · ${originalBriefPartner}` : ''}
+                  </span>
+                </div>
+              )}
+
+              {/* Top Brand Pairing Row + Simplified Origin Label */}
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--cf-border)] pb-3">
                 <BrandLogoPair
-                  primaryBrand={brief.primaryBrand || 'Focal Brand'}
+                  primaryBrand={conceptPrimaryBrand}
                   partnerBrand={concept.partnerBrand}
                   sources={concept.sources}
                   size="md"
                   showNames
                 />
-                <div className="text-right space-y-0.5 shrink-0">
-                  <div className="font-mono text-[11px] text-[var(--cf-gold-soft-text)]">
-                    {originLabel} · v{concept.versionNumber}
-                  </div>
-                  <div className="text-[11px] text-[var(--cf-text-muted)]">
-                    H:{contribs.human}/AI:{contribs.ai}
-                  </div>
+                <div className="text-right shrink-0">
+                  <span
+                    data-testid="concept-origin-label"
+                    className="font-mono text-[11px] text-[var(--cf-gold-soft-text)]"
+                  >
+                    {originLabel}
+                  </span>
                 </div>
               </div>
 
@@ -1217,10 +1374,11 @@ export function CollaborationEngineModule({
                 showExpandAllToggle={false}
               />
 
-              {/* Level 3: 8 Separate Expandable Supporting Analysis Sections */}
+              {/* Level 3: Separate Expandable Supporting Analysis & Concept History Sections */}
               <ConceptCardDetailsAccordion
-                primaryBrand={brief.primaryBrand || 'Focal Brand'}
+                primaryBrand={conceptPrimaryBrand}
                 concept={concept}
+                versionHistory={versionHistory[concept.id]}
                 forceExpandedAll={Boolean(expandedConceptDetails[concept.id])}
               />
 
@@ -2414,7 +2572,7 @@ export function CollaborationEngineModule({
               <div className="grid gap-4 sm:grid-cols-2 text-xs border-t border-[var(--cf-border)] pt-4">
                 <div>
                   <span className="text-[var(--cf-gold-text)] font-medium block mb-1">
-                    {brief.primaryBrand || 'Focal Brand'} Contribution
+                    {getConceptPrimaryBrand(stagedProposal.concept, brief.primaryBrand)} Contribution
                   </span>
                   <p className="text-[var(--cf-text-secondary)]">
                     {stagedProposal.concept.primaryBrandContribution}
@@ -2517,6 +2675,42 @@ export function CollaborationEngineModule({
         </ExpandablePanel>
       )}
 
+      {/* Brief / Preferred Partner Change Separation Banner */}
+      {historicalActiveConcepts.length > 0 &&
+        activeBriefConcepts.length === 0 &&
+        loadingMode !== 'portfolio' && (
+        <section
+          aria-label="Brief updated notice"
+          data-testid="brief-changed-banner"
+          className="border border-[var(--cf-gold)] bg-[var(--cf-warn-bg)] p-4 flex flex-wrap items-center justify-between gap-4 text-xs"
+        >
+          <div className="space-y-1 min-w-0 flex-1">
+            <div className="flex items-center gap-2 font-semibold text-[var(--cf-text)]">
+              <History className="h-4 w-4 text-[var(--cf-gold-text)] shrink-0" />
+              <span>
+                Brief Updated ({historicalActiveConcepts.length} Earlier-Brief Concept
+                {historicalActiveConcepts.length === 1 ? '' : 's'} Preserved Separately)
+              </span>
+            </div>
+            <p className="text-[var(--cf-warn-text)] leading-relaxed">
+              Changes detected: {briefChangeDiffs.join(' · ')}. Earlier concepts remain
+              preserved below under their original brief so incompatible results are never
+              mixed into your active portfolio.
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid="generate-new-portfolio-btn"
+            disabled={loadingMode !== null}
+            onClick={() => void executeGeneratePortfolio()}
+            className="inline-flex items-center gap-2 bg-[var(--cf-gold)] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Generate New Portfolio
+          </button>
+        </section>
+      )}
+
       {/* Portfolio Diversity Strip + Filters */}
       {concepts.length > 0 && (
         <div className="space-y-3 pt-2">
@@ -2570,7 +2764,7 @@ export function CollaborationEngineModule({
                       {tab === 'Rejected'
                         ? `Rejected (${rejectedCount})`
                         : tab === 'All'
-                          ? `Active (${activeConceptsCount})`
+                          ? `Active Brief (${activeBriefNonRejectedCount})`
                           : tab}
                     </button>
                   )
@@ -2724,7 +2918,7 @@ export function CollaborationEngineModule({
                 >
                   <div className="space-y-2.5">
                     <BrandLogoPair
-                      primaryBrand={brief.primaryBrand || 'Focal Brand'}
+                      primaryBrand={getConceptPrimaryBrand(c, brief.primaryBrand)}
                       partnerBrand={c.partnerBrand}
                       sources={c.sources}
                       size="sm"
@@ -2781,9 +2975,41 @@ export function CollaborationEngineModule({
         </section>
       )}
 
-      {/* Concept Cards: Grouped by Safe / Balanced / Bold when viewing Active ('All') */}
+      {/* Active Brief Empty Prompt when only Earlier-Brief concepts exist */}
+      {tierFilter !== 'Rejected' &&
+        activeBriefNonRejectedCount === 0 &&
+        historicalActiveConcepts.length > 0 &&
+        loadingMode !== 'portfolio' && (
+          <div
+            data-testid="active-brief-empty-prompt"
+            className="border border-[var(--cf-border)] bg-[var(--cf-surface)] p-7 text-center space-y-3"
+          >
+            <h2 className="font-serif text-xl font-medium text-[var(--cf-text)]">
+              No Concepts Generated Yet for Current Brief ({brief.primaryBrand || 'Focal Brand'}
+              {activePreferredPartner ? ` × ${activePreferredPartner}` : ''})
+            </h2>
+            <p className="mx-auto max-w-xl text-xs text-[var(--cf-text-muted)]">
+              Your {historicalActiveConcepts.length} earlier-brief concept
+              {historicalActiveConcepts.length === 1 ? '' : 's'} remain preserved
+              separately below. Generate a fresh portfolio to match your updated brief
+              requirements.
+            </p>
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={() => void executeGeneratePortfolio()}
+                className="inline-flex items-center gap-2 bg-[var(--cf-gold)] px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)]"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Generate New Portfolio
+              </button>
+            </div>
+          </div>
+        )}
+
+      {/* Active Brief Concept Cards: Grouped by Safe / Balanced / Bold when viewing Active ('All') */}
       {tierFilter === 'All' && filteredConcepts.length > 0 ? (
-        <div className="space-y-8">
+        <div data-testid="active-portfolio-section" className="space-y-8">
           {(['Safe', 'Balanced', 'Bold'] as RiskTier[]).map((tier) => {
             const tierConcepts = filteredConcepts.filter((c) => c.riskTier === tier);
             if (tierConcepts.length === 0) return null;
@@ -2810,10 +3036,55 @@ export function CollaborationEngineModule({
         </div>
       ) : (
         filteredConcepts.length > 0 && (
-          <div className="grid gap-5 lg:grid-cols-2">
+          <div data-testid="active-portfolio-section" className="grid gap-5 lg:grid-cols-2">
             {filteredConcepts.map((concept) => renderConceptCard(concept))}
           </div>
         )
+      )}
+
+      {/* Separated Earlier-Brief Concepts (Preserved under Original Brief) */}
+      {tierFilter !== 'Rejected' && historicalActiveConcepts.length > 0 && (
+        <section
+          aria-label="Earlier brief concepts"
+          data-testid="historical-concepts-section"
+          className="border-t-2 border-[var(--cf-border)] pt-6 space-y-4"
+        >
+          <button
+            type="button"
+            onClick={() => setShowHistoricalSection((v) => !v)}
+            aria-expanded={showHistoricalSection}
+            className="w-full flex flex-wrap items-center justify-between gap-2 border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-4 py-3 text-left hover:border-[var(--cf-gold)] transition-colors"
+          >
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2 text-sm font-medium text-[var(--cf-text)]">
+                <History className="h-4 w-4 text-[var(--cf-gold-text)] shrink-0" />
+                <span>
+                  Earlier Brief Concepts (Preserved · {historicalActiveConcepts.length})
+                </span>
+              </div>
+              <p className="text-xs text-[var(--cf-text-muted)]">
+                Generated under earlier brief or partner settings. Retained for reference
+                and comparison without mixing into the active brief portfolio.
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1 text-xs text-[var(--cf-gold-text)] shrink-0">
+              {showHistoricalSection ? 'Hide' : 'Show'}
+              {showHistoricalSection ? (
+                <ChevronUp className="h-4 w-4" />
+              ) : (
+                <ChevronDown className="h-4 w-4" />
+              )}
+            </span>
+          </button>
+
+          {showHistoricalSection && (
+            <div className="grid gap-5 lg:grid-cols-2">
+              {historicalActiveConcepts.map((concept) =>
+                renderConceptCard(concept, { isHistoricalBrief: true })
+              )}
+            </div>
+          )}
+        </section>
       )}
 
       <WorkflowFooterNav

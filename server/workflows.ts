@@ -20,6 +20,15 @@ import {
   type ResolvedPartnerMode,
   validatePortfolioPartnerConstraint,
 } from '../src/core/partnerPreference.ts';
+import {
+  computeBriefFingerprint,
+  createBriefSnapshot,
+  getConceptEffectiveBrief,
+  getConceptPrimaryBrand,
+  stampConceptContext,
+  validateBrandProfileMatchesBrief,
+  validatePortfolioBrandConsistency,
+} from '../src/core/sessionContext.ts';
 import type {
   BrandIntelligenceProfile,
   BriefAlignmentCheck,
@@ -120,15 +129,40 @@ function parseEvidenceClassification(val: unknown): EvidenceClassification {
   return 'Inferred';
 }
 
-function formatBriefForPrompt(brief: BusinessBrief): string {
+function sanitizeBrandProfileForBrief(
+  brandProfile: BrandIntelligenceProfile | null,
+  brief: BusinessBrief
+): { profile: BrandIntelligenceProfile | null; rejectedBrand?: string } {
+  if (!brandProfile) return { profile: null };
+  const check = validateBrandProfileMatchesBrief(brandProfile, brief);
+  if (!check.valid) {
+    console.warn(
+      `[CollabForgeAI ContextGuard] Dropping mismatched brandProfile: ${check.reason || 'brand mismatch'}`
+    );
+    return {
+      profile: null,
+      rejectedBrand: check.profileBrand,
+    };
+  }
+  return { profile: brandProfile };
+}
+
+function formatBriefForPrompt(
+  brief: BusinessBrief,
+  context?: { sessionId?: string; briefId?: string }
+): string {
   const activePartner = getActivePreferredPartner(brief);
   const modeDesc = !activePartner
     ? 'Autonomous open discovery'
     : brief.preferredPartnerMode === 'explore-alternatives'
       ? 'Explore Alternatives (prioritize preferred partner while allowing relevant alternatives)'
       : 'Preferred Partner Only (mandatory partner constraint: do not substitute unrelated brands)';
-  return `BUSINESS BRIEF:
-- Primary Brand: ${brief.primaryBrand}
+  const contextLine =
+    context?.sessionId || context?.briefId
+      ? `\n- Context Scope: Session=${context.sessionId || 'ephemeral'} | Brief=${context.briefId || computeBriefFingerprint(brief)}`
+      : '';
+  return `BUSINESS BRIEF:${contextLine}
+- Primary Brand (AUTHORITATIVE): ${brief.primaryBrand}
 - Preferred Partner: ${activePartner || (brief.preferredPartnerUnknown ? 'Unknown / Open to discovery' : 'None specified')}
 - Partner Preference Mode: ${modeDesc}
 - Business Objective: ${brief.businessObjective}
@@ -197,7 +231,8 @@ export function validateBriefInput(raw: unknown): BusinessBrief {
 
 // 1. Discovery Follow-Up Questions
 export async function generateDiscoveryQuestions(
-  brief: BusinessBrief
+  brief: BusinessBrief,
+  context?: { sessionId?: string; briefId?: string }
 ): Promise<{ questions: DiscoveryQuestion[]; modelUsed: string; promptVersion: string }> {
   const schema = {
     type: Type.OBJECT,
@@ -219,7 +254,7 @@ export async function generateDiscoveryQuestions(
   };
 
   const { data, modelUsed } = await runStructuredJson<DiscoveryQuestion[]>(
-    `Analyze this partial business brief and generate 3 to 5 high-leverage follow-up questions that expose missing strategic info, conflicting goals, or ambiguity, without repeating anything already clearly answered:\n\n${formatBriefForPrompt(brief)}`,
+    `Analyze this partial business brief and generate 3 to 5 high-leverage follow-up questions that expose missing strategic info, conflicting goals, or ambiguity, without repeating anything already clearly answered:\n\n${formatBriefForPrompt(brief, context)}`,
     SYSTEM_PROMPTS.discoveryQuestions,
     schema,
     (raw) => {
@@ -253,8 +288,10 @@ export async function generateDiscoveryQuestions(
 // 2. Grounded Brand Research + Editable Profile + Strategic Contradictions
 export async function researchBrandProfile(
   brief: BusinessBrief,
-  discoveryQuestions: DiscoveryQuestion[]
+  discoveryQuestions: DiscoveryQuestion[],
+  context?: { sessionId?: string; briefId?: string }
 ): Promise<{ profile: BrandIntelligenceProfile; promptVersion: string }> {
+  const resolvedBriefId = context?.briefId || computeBriefFingerprint(brief);
   const answeredContext = discoveryQuestions
     .map((q) =>
       `- Q: ${q.question}\n  A: ${q.markedUnknown ? 'Marked Unknown by user' : q.answer || 'Not answered'}`
@@ -266,7 +303,7 @@ export async function researchBrandProfile(
       ? ` and candidate partner "${brief.preferredPartner}"`
       : ''
   } in the context of this strategic objective:
-${formatBriefForPrompt(brief)}
+${formatBriefForPrompt(brief, { sessionId: context?.sessionId, briefId: resolvedBriefId })}
 
 Follow-up discovery answers:
 ${answeredContext || 'None provided'}
@@ -444,6 +481,9 @@ Synthesize the Brand Intelligence Profile JSON. Detect 1 to 3 genuine strategic 
       const claimsRaw = Array.isArray(obj.claims) ? obj.claims : [];
 
       return {
+        primaryBrand: brief.primaryBrand,
+        sessionId: context?.sessionId,
+        briefId: resolvedBriefId,
         confirmed: false,
         generatedAt: new Date().toISOString(),
         modelUsed: '',
@@ -961,6 +1001,8 @@ export async function generateCollaborationPortfolio(params: {
   regenerateTier?: RiskTier;
   excludePartners?: string[];
   groundedResearch?: boolean;
+  sessionId?: string;
+  briefId?: string;
 }): Promise<{
   concepts: CollaborationConcept[];
   techniqueRationale: string;
@@ -972,10 +1014,13 @@ export async function generateCollaborationPortfolio(params: {
   researchFailed: boolean;
   researchDisclosure?: string;
   rawOutputSnapshot: string;
+  sessionId?: string;
+  briefId: string;
+  primaryBrand: string;
 }> {
   const {
     brief,
-    brandProfile,
+    brandProfile: rawBrandProfile,
     techniques,
     suggestedPartner = '',
     partnerPreferenceMode,
@@ -983,7 +1028,16 @@ export async function generateCollaborationPortfolio(params: {
     regenerateTier,
     excludePartners = [],
     groundedResearch = true,
+    sessionId,
+    briefId,
   } = params;
+
+  const resolvedBriefId = briefId || computeBriefFingerprint(brief);
+  const { profile: brandProfile, rejectedBrand } = sanitizeBrandProfileForBrief(
+    rawBrandProfile,
+    brief
+  );
+  const disallowedBrands = rejectedBrand ? [rejectedBrand] : [];
 
   const partnerResolution = resolveIdeationPartnerConstraint({
     brief,
@@ -1116,9 +1170,12 @@ Retrieve verifiable information on:
         }. Explain why these techniques suit the brief in techniqueRationale.`
       : `Apply strictly the "${techniques[0]}" (${TECHNIQUE_METADATA[techniques[0]]?.label}) methodology to every concept.`;
 
-  const basePrompt = `${formatBriefForPrompt(brief)}
+  const basePrompt = `${formatBriefForPrompt(brief, { sessionId, briefId: resolvedBriefId })}
 
 ${formatProfileForPrompt(brandProfile)}
+
+PRIMARY BRAND INTEGRITY REQUIREMENT:
+- Every collaboration concept MUST be authored strictly for primary brand "${brief.primaryBrand}" (its actual products, capabilities, audiences, and brand heritage). Never carry over products, positioning, or assumptions from any unrelated brand.
 
 ${partnerConstraint}
 ${exclusionInstruction}
@@ -1181,21 +1238,29 @@ ${
           : isAdaptive
             ? 'adaptive-combined'
             : techniques[0] || 'adaptive-combined';
-        const concepts = canonicalizeMatchedPartnerBrands(
+        const stampedConcepts = canonicalizeMatchedPartnerBrands(
           obj.concepts
             .slice(0, regenerateTier ? 1 : count)
             .map((c) =>
-              parseConceptItem(
-                c,
-                sources,
-                forcedTech,
-                regenerateTier,
+              stampConceptContext(
+                parseConceptItem(
+                  c,
+                  sources,
+                  forcedTech,
+                  regenerateTier,
+                  {
+                    groundedResearchEnabled: groundedResearch,
+                    researchFailed,
+                    totalSourcesCount: sources.length,
+                  },
+                  condition
+                ),
                 {
-                  groundedResearchEnabled: groundedResearch,
-                  researchFailed,
-                  totalSourcesCount: sources.length,
-                },
-                condition
+                  brief,
+                  sessionId: sessionId || '',
+                  briefId: resolvedBriefId,
+                  forceOverwrite: true,
+                }
               )
             ),
           targetPartner
@@ -1210,7 +1275,7 @@ ${
         );
 
         return {
-          concepts,
+          concepts: stampedConcepts,
           techniqueRationale: asNonEmptyString(
             obj.techniqueRationale,
             'Techniques matched to strategic objective and risk posture.'
@@ -1224,21 +1289,35 @@ ${
 
   let { data, modelUsed } = await runPortfolioCall();
 
-  // Programmatically validate generated partner identities against active preference
+  // Programmatically validate generated partner identities AND primary-brand consistency
   let partnerCheck = validatePortfolioPartnerConstraint({
     concepts: data.concepts,
     preferredPartner: targetPartner,
     mode: partnerMode,
     isSingleReplacement: Boolean(regenerateTier),
   });
+  let brandCheck = validatePortfolioBrandConsistency({
+    concepts: data.concepts,
+    expectedPrimaryBrand: brief.primaryBrand,
+    disallowedBrands,
+  });
 
-  if (!partnerCheck.valid) {
-    const correctionDirective =
-      partnerMode === 'preferred-only'
-        ? `Your previous output violated the mandatory Preferred Partner Only constraint by returning unrelated partner(s): ${partnerCheck.offendingPartners.join(', ')}. Every single concept MUST set partnerBrand strictly to "${targetPartner}" (2 Safe, 2 Balanced, 2 Bold when generating 6), achieving diversity through varied products, services, experiences, campaigns, and creative mechanisms. Disclose any strategic compatibility concerns with "${targetPartner}" instead of replacing the partner.`
-        : `Your previous output omitted the user's preferred partner "${targetPartner}" completely. Under Explore Alternatives mode, include at least 2 concepts featuring "${targetPartner}" alongside relevant alternative partners.`;
+  if (!partnerCheck.valid || !brandCheck.valid) {
+    const directives: string[] = [];
+    if (!partnerCheck.valid) {
+      directives.push(
+        partnerMode === 'preferred-only'
+          ? `Your previous output violated the mandatory Preferred Partner Only constraint by returning unrelated partner(s): ${partnerCheck.offendingPartners.join(', ')}. Every single concept MUST set partnerBrand strictly to "${targetPartner}" (2 Safe, 2 Balanced, 2 Bold when generating 6), achieving diversity through varied products, services, experiences, campaigns, and creative mechanisms. Disclose any strategic compatibility concerns with "${targetPartner}" instead of replacing the partner.`
+          : `Your previous output omitted the user's preferred partner "${targetPartner}" completely. Under Explore Alternatives mode, include at least 2 concepts featuring "${targetPartner}" alongside relevant alternative partners.`
+      );
+    }
+    if (!brandCheck.valid) {
+      directives.push(
+        `Your previous output contained primary-brand contamination (${brandCheck.issues.join(' ')}). Regenerate ALL concepts authentically for primary brand "${brief.primaryBrand}" ONLY, grounded in "${brief.primaryBrand}" products, capabilities, and positioning.`
+      );
+    }
 
-    const retry = await runPortfolioCall(correctionDirective);
+    const retry = await runPortfolioCall(directives.join(' '));
     data = retry.data;
     modelUsed = retry.modelUsed;
     partnerCheck = validatePortfolioPartnerConstraint({
@@ -1246,6 +1325,11 @@ ${
       preferredPartner: targetPartner,
       mode: partnerMode,
       isSingleReplacement: Boolean(regenerateTier),
+    });
+    brandCheck = validatePortfolioBrandConsistency({
+      concepts: data.concepts,
+      expectedPrimaryBrand: brief.primaryBrand,
+      disallowedBrands,
     });
 
     if (!partnerCheck.valid) {
@@ -1257,10 +1341,21 @@ ${
         true
       );
     }
+    if (!brandCheck.valid) {
+      throw new ApiWorkflowError(
+        422,
+        'MALFORMED_AI_OUTPUT',
+        `Generated concepts failed primary-brand consistency validation for "${brief.primaryBrand}": ${brandCheck.issues[0] || 'brand mismatch'}. Please retry.`,
+        true
+      );
+    }
   }
 
   console.info(
     `[CollabForgeAI Grounding] portfolio-concepts-generated ${JSON.stringify({
+      primaryBrand: brief.primaryBrand,
+      sessionId: sessionId || null,
+      briefId: resolvedBriefId,
       conceptsCount: data.concepts.length,
       conceptsWithSourcesCount: data.concepts.filter((c) => c.sources.length > 0).length,
       portfolioSourcesCount: sources.length,
@@ -1271,11 +1366,15 @@ ${
   );
 
   const rawOutputSnapshot = JSON.stringify({
+    primaryBrand: brief.primaryBrand,
+    sessionId: sessionId || null,
+    briefId: resolvedBriefId,
     techniqueRationale: data.techniqueRationale,
     recommendedTechniques: data.recommendedTechniques,
     partnerMode,
     preferredPartner: targetPartner || null,
     concepts: data.concepts.map((c) => ({
+      primaryBrand: c.primaryBrand,
       conceptName: c.conceptName,
       partnerBrand: c.partnerBrand,
       riskTier: c.riskTier,
@@ -1296,6 +1395,9 @@ ${
     researchFailed,
     researchDisclosure,
     rawOutputSnapshot,
+    sessionId,
+    briefId: resolvedBriefId,
+    primaryBrand: brief.primaryBrand,
   };
 }
 
@@ -1304,8 +1406,11 @@ export async function generateCollaborativeQuestions(params: {
   brief: BusinessBrief;
   brandProfile: BrandIntelligenceProfile | null;
   draft: CollaborativeDraftInput;
+  sessionId?: string;
+  briefId?: string;
 }): Promise<{ questions: DiscoveryQuestion[]; modelUsed: string; promptVersion: string }> {
-  const { brief, brandProfile, draft } = params;
+  const { brief, brandProfile: rawBrandProfile, draft, sessionId, briefId } = params;
+  const { profile: brandProfile } = sanitizeBrandProfileForBrief(rawBrandProfile, brief);
   const initialDirection = asNonEmptyString(draft.initialDirection);
   const partnerBrand =
     asNonEmptyString(draft.partnerBrand) || getActivePreferredPartner(brief);
@@ -1348,7 +1453,7 @@ export async function generateCollaborativeQuestions(params: {
 - Additional Strategist Notes: ${asNonEmptyString(draft.additionalNotes, 'None')}`;
 
   const { data, modelUsed } = await runStructuredJson<DiscoveryQuestion[]>(
-    `${formatBriefForPrompt(brief)}
+    `${formatBriefForPrompt(brief, { sessionId, briefId })}
 
 ${formatProfileForPrompt(brandProfile)}
 
@@ -1396,6 +1501,8 @@ export async function expandCollaborativeConcept(params: {
   brandProfile: BrandIntelligenceProfile | null;
   draft: CollaborativeDraftInput;
   followUpAnswers: DiscoveryQuestion[];
+  sessionId?: string;
+  briefId?: string;
 }): Promise<{
   concept: CollaborationConcept;
   creativeIntentPreservationNote: string;
@@ -1406,7 +1513,20 @@ export async function expandCollaborativeConcept(params: {
   researchFailed: boolean;
   researchDisclosure?: string;
 }> {
-  const { brief, brandProfile, draft, followUpAnswers } = params;
+  const {
+    brief,
+    brandProfile: rawBrandProfile,
+    draft,
+    followUpAnswers,
+    sessionId,
+    briefId,
+  } = params;
+  const resolvedBriefId = briefId || computeBriefFingerprint(brief);
+  const { profile: brandProfile, rejectedBrand } = sanitizeBrandProfileForBrief(
+    rawBrandProfile,
+    brief
+  );
+  const disallowedBrands = rejectedBrand ? [rejectedBrand] : [];
   const initialDirection = asNonEmptyString(draft.initialDirection);
   const partnerBrand =
     asNonEmptyString(draft.partnerBrand) || getActivePreferredPartner(brief);
@@ -1583,8 +1703,27 @@ Expand and operationally sharpen this collaboration concept while preserving the
         },
       ];
 
+      const stamped = stampConceptContext(parsed, {
+        brief,
+        sessionId: sessionId || '',
+        briefId: resolvedBriefId,
+        forceOverwrite: true,
+      });
+
+      const consistency = validatePortfolioBrandConsistency({
+        concepts: [stamped],
+        expectedPrimaryBrand: brief.primaryBrand,
+        disallowedBrands,
+      });
+      if (!consistency.valid) {
+        throw new Error(
+          consistency.issues[0] ||
+            `Expanded concept failed primary-brand consistency check for "${brief.primaryBrand}".`
+        );
+      }
+
       return {
-        concept: parsed,
+        concept: stamped,
         creativeIntentPreservationNote: note,
         challenges,
       };
@@ -1891,15 +2030,27 @@ export async function evaluateConcept(params: {
   brief: BusinessBrief;
   brandProfile: BrandIntelligenceProfile | null;
   concept: CollaborationConcept;
+  sessionId?: string;
+  briefId?: string;
 }): Promise<{ evaluation: ConceptEvaluation; promptVersion: string }> {
-  const { brief, brandProfile, concept } = params;
+  const {
+    brief: incomingBrief,
+    brandProfile: rawBrandProfile,
+    concept,
+    sessionId,
+    briefId,
+  } = params;
+  const brief = getConceptEffectiveBrief(concept, incomingBrief);
+  const conceptPrimaryBrand = getConceptPrimaryBrand(concept, brief.primaryBrand);
+  const resolvedBriefId = briefId || concept.briefId || computeBriefFingerprint(brief);
+  const { profile: brandProfile } = sanitizeBrandProfileForBrief(rawBrandProfile, brief);
 
-  const researchPrompt = `Search the live web for factual due-diligence evidence regarding "${brief.primaryBrand}" and "${concept.partnerBrand}" to inform an evaluation of a proposed ${concept.collaborationType} partnership:
+  const researchPrompt = `Search the live web for factual due-diligence evidence regarding "${conceptPrimaryBrand}" and "${concept.partnerBrand}" to inform an evaluation of a proposed ${concept.collaborationType} partnership:
 
 1. "${concept.partnerBrand}" brand positioning, core products/services, operational capabilities, target consumers, and recent strategic news.
-2. Existing or past collaborations involving "${brief.primaryBrand}" or "${concept.partnerBrand}", plus comparable cross-industry partnerships.
+2. Existing or past collaborations involving "${conceptPrimaryBrand}" or "${concept.partnerBrand}", plus comparable cross-industry partnerships.
 3. Consumer demand, market trends, or industry evidence related to: ${concept.consumerProblemOrOpportunity}.
-4. Potential capability gaps, regulatory or supply hurdles, or brand dilution controversies involving "${brief.primaryBrand}" or "${concept.partnerBrand}".`;
+4. Potential capability gaps, regulatory or supply hurdles, or brand dilution controversies involving "${conceptPrimaryBrand}" or "${concept.partnerBrand}".`;
 
   const fallbackQueries = [
     `"${concept.partnerBrand}" brand positioning products news`,
@@ -2424,6 +2575,10 @@ export async function evaluateConcept(params: {
 
       return {
         conceptId: concept.id,
+        primaryBrand: conceptPrimaryBrand,
+        partnerBrand: concept.partnerBrand,
+        sessionId: sessionId || concept.sessionId,
+        briefId: resolvedBriefId,
         versionNumber: concept.versionNumber,
         evaluatedAt: new Date().toISOString(),
         modelUsed: '',
@@ -2645,6 +2800,8 @@ export async function reassessSingleCriterion(params: {
   existingEvaluation: ConceptEvaluation;
   criterionId: CriterionId;
   fetchFreshWebResearch?: boolean;
+  sessionId?: string;
+  briefId?: string;
 }): Promise<{
   evaluation: ConceptEvaluation;
   reassessedCriterionId: CriterionId;
@@ -2653,13 +2810,19 @@ export async function reassessSingleCriterion(params: {
   promptVersion: string;
 }> {
   const {
-    brief,
-    brandProfile,
+    brief: incomingBrief,
+    brandProfile: rawBrandProfile,
     concept,
     existingEvaluation,
     criterionId,
     fetchFreshWebResearch,
+    sessionId,
+    briefId,
   } = params;
+  const brief = getConceptEffectiveBrief(concept, incomingBrief);
+  const conceptPrimaryBrand = getConceptPrimaryBrand(concept, brief.primaryBrand);
+  const resolvedBriefId = briefId || concept.briefId || computeBriefFingerprint(brief);
+  const { profile: brandProfile } = sanitizeBrandProfileForBrief(rawBrandProfile, brief);
   const rubricDef = EVALUATION_RUBRIC.find((c) => c.id === criterionId);
   if (!rubricDef) {
     throw new ApiWorkflowError(
@@ -3021,6 +3184,10 @@ Reassess ONLY the 3 subcriteria of "${rubricDef.label}" (${rubricDef.subcriteria
   });
 
   merged.evaluation.promptVersion = PROMPT_VERSIONS.singleCriterionReassessment;
+  merged.evaluation.primaryBrand = conceptPrimaryBrand;
+  merged.evaluation.partnerBrand = concept.partnerBrand;
+  merged.evaluation.sessionId = sessionId || concept.sessionId || existingEvaluation.sessionId;
+  merged.evaluation.briefId = resolvedBriefId;
 
   return {
     evaluation: merged.evaluation,
@@ -3036,8 +3203,11 @@ export async function runDevilsAdvocate(params: {
   brief: BusinessBrief;
   concept: CollaborationConcept;
   evaluation?: ConceptEvaluation;
+  sessionId?: string;
+  briefId?: string;
 }): Promise<{ critique: DevilsAdvocateCritique; promptVersion: string }> {
-  const { brief, concept, evaluation } = params;
+  const { brief: incomingBrief, concept, evaluation } = params;
+  const brief = getConceptEffectiveBrief(concept, incomingBrief);
 
   let researchText = '';
   let sources: GroundedSource[] = [];
@@ -3224,6 +3394,8 @@ export async function refineConceptAndReevaluate(params: {
   selectedWeaknesses?: string[];
   feedback?: string;
   updatedConstraints?: string;
+  sessionId?: string;
+  briefId?: string;
 }): Promise<{
   refinedConcept: CollaborationConcept;
   changeSummary: string;
@@ -3237,8 +3409,8 @@ export async function refineConceptAndReevaluate(params: {
   promptVersion: string;
 }> {
   const {
-    brief,
-    brandProfile,
+    brief: incomingBrief,
+    brandProfile: rawBrandProfile,
     concept,
     previousEvaluation,
     method = 'guided',
@@ -3247,7 +3419,13 @@ export async function refineConceptAndReevaluate(params: {
     selectedWeaknesses = [],
     feedback = '',
     updatedConstraints = '',
+    sessionId,
+    briefId,
   } = params;
+  const brief = getConceptEffectiveBrief(concept, incomingBrief);
+  const conceptPrimaryBrand = getConceptPrimaryBrand(concept, brief.primaryBrand);
+  const resolvedBriefId = briefId || concept.briefId || computeBriefFingerprint(brief);
+  const { profile: brandProfile } = sanitizeBrandProfileForBrief(rawBrandProfile, brief);
 
   const validation = validateRefinementRequestInput({
     method,
@@ -3369,6 +3547,12 @@ Revise the concept thoughtfully, obeying the exact REFINEMENT SCOPE above and ex
           }
         );
         parsed.id = concept.id;
+        parsed.primaryBrand = conceptPrimaryBrand;
+        parsed.sessionId = sessionId || concept.sessionId;
+        parsed.briefId = resolvedBriefId;
+        parsed.briefSnapshot = concept.briefSnapshot
+          ? createBriefSnapshot(concept.briefSnapshot)
+          : createBriefSnapshot(brief);
         parsed.sourceOrigin = concept.sourceOrigin;
         parsed.ideationMode =
           concept.ideationMode ||
@@ -3456,6 +3640,8 @@ Revise the concept thoughtfully, obeying the exact REFINEMENT SCOPE above and ex
     brief,
     brandProfile,
     concept: data.refinedConcept,
+    sessionId: sessionId || concept.sessionId,
+    briefId: resolvedBriefId,
   });
 
   // Preserve verified citations and merge newly discovered relevant sources for the refined concept
@@ -3492,8 +3678,21 @@ export async function generateConceptPrototype(params: {
   brandProfile: BrandIntelligenceProfile | null;
   concept: CollaborationConcept;
   evaluation?: ConceptEvaluation;
+  sessionId?: string;
+  briefId?: string;
 }): Promise<{ prototype: ConceptPrototype; promptVersion: string }> {
-  const { brief, brandProfile, concept, evaluation } = params;
+  const {
+    brief: incomingBrief,
+    brandProfile: rawBrandProfile,
+    concept,
+    evaluation,
+    sessionId,
+    briefId,
+  } = params;
+  const brief = getConceptEffectiveBrief(concept, incomingBrief);
+  const conceptPrimaryBrand = getConceptPrimaryBrand(concept, brief.primaryBrand);
+  const resolvedBriefId = briefId || concept.briefId || computeBriefFingerprint(brief);
+  const { profile: brandProfile } = sanitizeBrandProfileForBrief(rawBrandProfile, brief);
 
   const schema = {
     type: Type.OBJECT,
@@ -3657,6 +3856,10 @@ Build an operational, concrete partial prototype demonstrating exactly how consu
 
       return {
         conceptId: concept.id,
+        primaryBrand: conceptPrimaryBrand,
+        partnerBrand: concept.partnerBrand,
+        sessionId: sessionId || concept.sessionId,
+        briefId: resolvedBriefId,
         versionNumber: concept.versionNumber,
         generatedAt: new Date().toISOString(),
         modelUsed: '',
@@ -3736,8 +3939,14 @@ export async function generateReportExecutiveSummary(params: {
   brief: BusinessBrief;
   concept?: CollaborationConcept;
   evaluation?: ConceptEvaluation;
+  sessionId?: string;
+  briefId?: string;
 }): Promise<{ summary: string; modelUsed: string; promptVersion: string }> {
-  const { brief, concept, evaluation } = params;
+  const { brief: incomingBrief, concept, evaluation, sessionId, briefId } = params;
+  const brief = concept ? getConceptEffectiveBrief(concept, incomingBrief) : incomingBrief;
+  const conceptPrimaryBrand = concept
+    ? getConceptPrimaryBrand(concept, brief.primaryBrand)
+    : brief.primaryBrand;
   const schema = {
     type: Type.OBJECT,
     properties: {
@@ -3746,9 +3955,9 @@ export async function generateReportExecutiveSummary(params: {
     required: ['executiveSummary'],
   };
 
-  const prompt = `${formatBriefForPrompt(brief)}
+  const prompt = `${formatBriefForPrompt(brief, { sessionId, briefId })}
 
-SELECTED CONCEPT: ${concept ? `${concept.conceptName} (${brief.primaryBrand} × ${concept.partnerBrand})` : 'None selected'}
+SELECTED CONCEPT: ${concept ? `${concept.conceptName} (${conceptPrimaryBrand} × ${concept.partnerBrand})` : 'None selected'}
 ${concept ? `Description: ${concept.description}` : ''}
 ${
   evaluation

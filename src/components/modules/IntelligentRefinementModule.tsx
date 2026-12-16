@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -40,7 +40,15 @@ import {
   condenseToBullet,
   condenseToShortSummary,
 } from '../../core/presentation';
-import { apiRefineConcept, ApiClientError } from '../../services/apiClient';
+import {
+  getConceptEffectiveBrief,
+  getConceptPrimaryBrand,
+} from '../../core/sessionContext';
+import {
+  apiRefineConcept,
+  ApiClientError,
+  isSessionAbortError,
+} from '../../services/apiClient';
 import { AiLoadingPanel, ApiEstimateNotice, ErrorBanner } from '../ErrorBanner';
 import { ExpandableFindingList } from '../ExpandableFinding';
 import { BrandLogoPair } from '../PartnerBrandLogo';
@@ -54,6 +62,8 @@ import {
 } from '../WorkflowChrome';
 
 interface IntelligentRefinementModuleProps {
+  sessionId: string;
+  briefId: string;
   brief: BusinessBrief;
   brandProfile: BrandIntelligenceProfile | null;
   concepts: CollaborationConcept[];
@@ -127,6 +137,8 @@ const SCOPE_OPTIONS: Array<{
 ];
 
 export function IntelligentRefinementModule({
+  sessionId,
+  briefId,
   brief,
   brandProfile,
   concepts,
@@ -143,6 +155,7 @@ export function IntelligentRefinementModule({
   onGoToIdeation,
   onLoadDemoSession,
 }: IntelligentRefinementModuleProps) {
+  const sessionIdRef = useRef(sessionId);
   const [refineMethod, setRefineMethod] = useState<RefinementMethod>('guided');
   const [refineScope, setRefineScope] = useState<RefinementScope>('optimize');
   const [allowPartnerPivot, setAllowPartnerPivot] = useState(false);
@@ -172,7 +185,31 @@ export function IntelligentRefinementModule({
   const selectedConcept =
     activeConcepts.find((c) => c.id === activeConceptId) || activeConcepts[0] || null;
   const currentEval = selectedConcept ? evaluations[selectedConcept.id] : undefined;
-  const briefPreferredPartner = getActivePreferredPartner(brief);
+  const conceptPrimaryBrand = getConceptPrimaryBrand(
+    selectedConcept,
+    brief.primaryBrand
+  );
+  const conceptBrief = useMemo(
+    () =>
+      selectedConcept
+        ? getConceptEffectiveBrief(selectedConcept, brief)
+        : brief,
+    [selectedConcept, brief]
+  );
+  const briefPreferredPartner = getActivePreferredPartner(conceptBrief);
+
+  useEffect(() => {
+    sessionIdRef.current = sessionId;
+    setLoading(false);
+    setError(null);
+    setStagedAiRevision(null);
+    setManualDraft(null);
+    setInspectVersionNum(null);
+    setSelectedWeaknesses([]);
+    setFeedback('');
+    setUpdatedConstraints('');
+    setAllowPartnerPivot(false);
+  }, [sessionId]);
 
   useEffect(() => {
     setAllowPartnerPivot(false);
@@ -376,6 +413,9 @@ export function IntelligentRefinementModule({
   const handleRunRefinement = async () => {
     if (!selectedConcept) return;
     if (!requestValidation.valid) return;
+    const requestSessionId = sessionId;
+    const targetConceptId = selectedConcept.id;
+    const targetBriefId = selectedConcept.briefId || briefId;
     setError(null);
     setLoading(true);
     try {
@@ -386,7 +426,7 @@ export function IntelligentRefinementModule({
           : feedback.trim();
 
       const res = await apiRefineConcept({
-        brief,
+        brief: conceptBrief,
         brandProfile,
         concept: selectedConcept,
         previousEvaluation: currentEval,
@@ -398,10 +438,14 @@ export function IntelligentRefinementModule({
           refineMethod === 'auto' ? autoTargetSummary : selectedWeaknesses,
         feedback: effectiveFeedback,
         updatedConstraints,
+        sessionId: requestSessionId,
+        briefId: targetBriefId,
       });
 
+      if (sessionIdRef.current !== requestSessionId) return;
+
       setStagedAiRevision({
-        conceptId: selectedConcept.id,
+        conceptId: targetConceptId,
         refinedConcept: res.refinedConcept,
         newEvaluation: res.newEvaluation,
         feedbackApplied:
@@ -418,9 +462,14 @@ export function IntelligentRefinementModule({
         methodApplied: res.methodApplied || refineMethod,
       });
     } catch (err) {
+      if (sessionIdRef.current !== requestSessionId || isSessionAbortError(err)) {
+        return;
+      }
       setError(err instanceof Error ? err : String(err));
     } finally {
-      setLoading(false);
+      if (sessionIdRef.current === requestSessionId) {
+        setLoading(false);
+      }
     }
   };
 
@@ -638,7 +687,7 @@ export function IntelligentRefinementModule({
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-3">
                 <BrandLogoPair
-                  primaryBrand={brief.primaryBrand || 'Focal Brand'}
+                  primaryBrand={conceptPrimaryBrand}
                   partnerBrand={selectedConcept.partnerBrand}
                   sources={selectedConcept.sources}
                   size="sm"
@@ -993,7 +1042,7 @@ export function IntelligentRefinementModule({
                             Original · v{selectedConcept.versionNumber}
                           </span>
                           <BrandLogoPair
-                            primaryBrand={brief.primaryBrand || 'Focal Brand'}
+                            primaryBrand={conceptPrimaryBrand}
                             partnerBrand={selectedConcept.partnerBrand}
                             sources={selectedConcept.sources}
                             size="xs"
@@ -1009,7 +1058,10 @@ export function IntelligentRefinementModule({
                             Proposed · v{stagedAiRevision.refinedConcept.versionNumber}
                           </span>
                           <BrandLogoPair
-                            primaryBrand={brief.primaryBrand || 'Focal Brand'}
+                            primaryBrand={getConceptPrimaryBrand(
+                              stagedAiRevision.refinedConcept,
+                              conceptPrimaryBrand
+                            )}
                             partnerBrand={stagedAiRevision.refinedConcept.partnerBrand}
                             sources={stagedAiRevision.refinedConcept.sources}
                             size="xs"
@@ -1242,7 +1294,7 @@ export function IntelligentRefinementModule({
                   <div className="grid gap-4 md:grid-cols-2 text-xs">
                     <div className="space-y-1">
                       <label className="text-[var(--cf-text)]">
-                        {brief.primaryBrand || 'Focal Brand'} Contribution
+                        {conceptPrimaryBrand} Contribution
                       </label>
                       <input
                         type="text"

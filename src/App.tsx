@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { SAMPLE_BUSINESS_BRIEF } from './core/sampleBrief';
 import { createSavedDemoSession } from './core/demoSession';
 import { applyManualConceptEdit, normalizeConceptProvenance } from './core/conceptLifecycle';
@@ -6,6 +6,15 @@ import { createBranchedConceptFromPivot } from './core/refinementRules';
 import { appendEvaluationHistory } from './core/evaluationHistory';
 import { getActivePreferredPartner } from './core/partnerPreference';
 import { RUBRIC_VERSION } from './core/rubric';
+import {
+  computeBriefFingerprint,
+  createSessionId,
+  getConceptPrimaryBrand,
+  hasSessionStrategicContext,
+  initializeFreshSessionForBrand,
+  isResponseForActiveSession,
+  stampConceptContext,
+} from './core/sessionContext';
 import type {
   CollaborationConcept,
   ConceptEvaluation,
@@ -16,6 +25,7 @@ import type {
   PartnerPreferenceMode,
   RefinementMethod,
   RefinementScope,
+  SavedSessionRecord,
   SessionState,
   StandardizedExperimentalBrief,
   UserEvidenceItem,
@@ -25,10 +35,15 @@ import {
   createInitialSessionState,
   downloadTextFile,
   loadSessionFromStorage,
+  loadSessionHistory,
+  migrateSessionState,
+  persistSessionInHistory,
   saveSessionToStorage,
+  SESSION_SCHEMA_VERSION,
   validateImportedSession,
 } from './utils/storage';
 import {
+  abortRequestsForSession,
   fetchHealthStatus,
   hasAuthToken,
   verifyTeamAccess,
@@ -57,6 +72,11 @@ export default function App() {
     const saved = loadSessionFromStorage();
     return saved || createInitialSessionState();
   });
+  const [sessionHistory, setSessionHistory] = useState<SavedSessionRecord[]>(() =>
+    loadSessionHistory()
+  );
+  const activeSessionIdRef = useRef<string>(session.sessionId);
+  activeSessionIdRef.current = session.sessionId;
 
   const [inWorkspace, setInWorkspace] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
@@ -77,13 +97,16 @@ export default function App() {
 
   useEffect(() => {
     saveSessionToStorage(session);
-    setHasSavedSession(
-      Boolean(
-        session.brief.primaryBrand ||
-          session.concepts.length > 0 ||
-          session.experimentRuns.length > 0
-      )
+    const hasMeaningfulState = Boolean(
+      session.brief.primaryBrand.trim() ||
+        session.concepts.length > 0 ||
+        session.experimentRuns.length > 0 ||
+        session.brandProfile
     );
+    setHasSavedSession(hasMeaningfulState);
+    if (hasMeaningfulState) {
+      setSessionHistory((prev) => persistSessionInHistory(prev, session));
+    }
   }, [session]);
 
   useEffect(() => {
@@ -104,25 +127,104 @@ export default function App() {
     }));
   };
 
-  const handleLoadSampleBrief = () => {
+  const updateSessionForId = (
+    expectedSessionId: string,
+    updater: (prev: SessionState) => SessionState
+  ) => {
+    setSession((prev) => {
+      if (!isResponseForActiveSession(expectedSessionId, prev.sessionId)) {
+        return prev;
+      }
+      return {
+        ...updater(prev),
+        lastUpdated: new Date().toISOString(),
+      };
+    });
+  };
+
+  const archiveCurrentSession = (current: SessionState) => {
+    if (current.brief.primaryBrand.trim() || hasSessionStrategicContext(current)) {
+      setSessionHistory((prev) => persistSessionInHistory(prev, current));
+    }
+  };
+
+  const handleConfirmPrimaryBrandChange = (nextPrimaryBrand: string) => {
+    const trimmed = nextPrimaryBrand.trim();
+    if (!trimmed) return;
+    const previousBrand =
+      session.committedPrimaryBrand || session.brief.primaryBrand || 'Previous brand';
+    abortRequestsForSession(session.sessionId);
+    archiveCurrentSession(session);
     setDeletedSnapshot(null);
-    updateSession((prev) => ({
-      ...prev,
+
+    const freshSession = initializeFreshSessionForBrand({
+      nextPrimaryBrand: trimmed,
+      schemaVersion: SESSION_SCHEMA_VERSION,
+      criterionWeights: session.criterionWeights,
+    });
+    activeSessionIdRef.current = freshSession.sessionId;
+    setSession(freshSession);
+    setImportNotice(
+      `Previous "${previousBrand}" session preserved in Session History. Initialized a fresh isolated session for "${trimmed}".`
+    );
+    window.setTimeout(() => setImportNotice(null), 5000);
+  };
+
+  const handleSwitchSavedSession = (targetSessionId: string) => {
+    if (targetSessionId === session.sessionId) return;
+    const record = sessionHistory.find((r) => r.sessionId === targetSessionId);
+    if (!record) return;
+
+    abortRequestsForSession(session.sessionId);
+    archiveCurrentSession(session);
+    setDeletedSnapshot(null);
+
+    const restored = migrateSessionState(
+      JSON.parse(JSON.stringify(record.state)) as Partial<SessionState>
+    );
+    activeSessionIdRef.current = restored.sessionId;
+    setSession(restored);
+    setInWorkspace(true);
+    setImportNotice(`Switched to saved session "${record.title}".`);
+    window.setTimeout(() => setImportNotice(null), 3500);
+  };
+
+  const handleStartNewBlankSession = () => {
+    abortRequestsForSession(session.sessionId);
+    archiveCurrentSession(session);
+    setDeletedSnapshot(null);
+    const blank = createInitialSessionState();
+    activeSessionIdRef.current = blank.sessionId;
+    setSession(blank);
+    setInWorkspace(true);
+  };
+
+  const handleLoadSampleBrief = () => {
+    abortRequestsForSession(session.sessionId);
+    archiveCurrentSession(session);
+    setDeletedSnapshot(null);
+    const sampleBrief = { ...SAMPLE_BUSINESS_BRIEF };
+    const fresh: SessionState = {
+      ...createInitialSessionState(),
+      sessionId: createSessionId(),
+      briefId: computeBriefFingerprint(sampleBrief),
+      committedPrimaryBrand: sampleBrief.primaryBrand,
       activeModule: 'brand-intelligence',
-      brief: { ...SAMPLE_BUSINESS_BRIEF },
-      activeStandardizedBrief: undefined,
-      discoveryQuestions: [],
-      brandProfile: null,
-      isDemoSession: false,
-      demoLabel: undefined,
-      demoGeneratedAt: undefined,
-    }));
+      brief: sampleBrief,
+      suggestedPartner: getActivePreferredPartner(sampleBrief),
+      criterionWeights: { ...session.criterionWeights },
+    };
+    activeSessionIdRef.current = fresh.sessionId;
+    setSession(fresh);
     setInWorkspace(true);
   };
 
   const handleLoadDemoSession = () => {
+    abortRequestsForSession(session.sessionId);
+    archiveCurrentSession(session);
     setDeletedSnapshot(null);
     const demo = createSavedDemoSession();
+    activeSessionIdRef.current = demo.sessionId;
     setSession(demo);
     setInWorkspace(true);
   };
@@ -150,7 +252,10 @@ export default function App() {
   const handleImportSessionJson = (rawText: string) => {
     try {
       const imported = validateImportedSession(rawText);
+      abortRequestsForSession(session.sessionId);
+      archiveCurrentSession(session);
       setDeletedSnapshot(null);
+      activeSessionIdRef.current = imported.sessionId;
       setSession(imported);
       setInWorkspace(true);
       setImportNotice('Session imported successfully.');
@@ -163,9 +268,13 @@ export default function App() {
   };
 
   const handleResetSession = () => {
+    abortRequestsForSession(session.sessionId);
+    archiveCurrentSession(session);
     setDeletedSnapshot(null);
     clearSessionStorage();
-    setSession(createInitialSessionState());
+    const fresh = createInitialSessionState();
+    activeSessionIdRef.current = fresh.sessionId;
+    setSession(fresh);
     setHasSavedSession(false);
   };
 
@@ -491,14 +600,25 @@ export default function App() {
     updateSession((prev) => {
       const original = prev.concepts.find((c) => c.id === params.originalConceptId);
       if (!original) return prev;
-      const branched = createBranchedConceptFromPivot({
-        originalConcept: original,
-        pivotedConcept: params.pivotedConcept,
-        rationaleSummary: params.changeSummary,
-      });
+      const branched = stampConceptContext(
+        createBranchedConceptFromPivot({
+          originalConcept: original,
+          pivotedConcept: params.pivotedConcept,
+          rationaleSummary: params.changeSummary,
+        }),
+        {
+          brief: original.briefSnapshot || prev.brief,
+          sessionId: original.sessionId || prev.sessionId,
+          briefId: original.briefId || prev.briefId,
+        }
+      );
       const branchedEval: ConceptEvaluation = {
         ...params.newEvaluation,
         conceptId: branched.id,
+        primaryBrand: getConceptPrimaryBrand(branched, prev.brief.primaryBrand),
+        partnerBrand: branched.partnerBrand,
+        sessionId: branched.sessionId || prev.sessionId,
+        briefId: branched.briefId || prev.briefId,
         versionNumber: branched.versionNumber,
       };
       const initialEntry: ConceptVersion = {
@@ -562,6 +682,9 @@ export default function App() {
   return (
     <WorkspaceShell
       session={session}
+      sessionHistory={sessionHistory}
+      onSwitchSession={handleSwitchSavedSession}
+      onStartNewSession={handleStartNewBlankSession}
       onSelectModule={handleSelectModule}
       onGoHome={() => setInWorkspace(false)}
       onLoadSampleBrief={handleLoadSampleBrief}
@@ -575,29 +698,64 @@ export default function App() {
       onUnlockTeamAccess={handleUnlockTeamAccess}
     >
       {importNotice && (
-        <div className="mb-6 border border-[var(--cf-gold)] bg-[var(--cf-surface)] px-4 py-3 text-xs text-[var(--cf-text)]">
+        <div
+          data-testid="session-notice-banner"
+          className="mb-6 border border-[var(--cf-gold)] bg-[var(--cf-surface)] px-4 py-3 text-xs text-[var(--cf-text)]"
+        >
           {importNotice}
         </div>
       )}
 
       {session.activeModule === 'brand-intelligence' && (
         <BrandIntelligenceModule
+          sessionId={session.sessionId}
+          briefId={session.briefId}
+          hasExistingContext={hasSessionStrategicContext(session)}
+          committedPrimaryBrand={
+            session.committedPrimaryBrand || session.brief.primaryBrand
+          }
+          onConfirmPrimaryBrandChange={handleConfirmPrimaryBrandChange}
           brief={session.brief}
           discoveryQuestions={session.discoveryQuestions}
           brandProfile={session.brandProfile}
-          onUpdateBrief={(brief) =>
-            updateSession((prev) => ({
+          onUpdateBrief={(brief) => {
+            const expectedId = session.sessionId;
+            updateSessionForId(expectedId, (prev) => ({
               ...prev,
               brief,
+              briefId: computeBriefFingerprint(brief),
+              committedPrimaryBrand: hasSessionStrategicContext(prev)
+                ? prev.committedPrimaryBrand || prev.brief.primaryBrand
+                : brief.primaryBrand.trim() || prev.committedPrimaryBrand,
               suggestedPartner: getActivePreferredPartner(brief),
-            }))
-          }
-          onUpdateQuestions={(discoveryQuestions) =>
-            updateSession((prev) => ({ ...prev, discoveryQuestions }))
-          }
-          onUpdateProfile={(brandProfile) =>
-            updateSession((prev) => ({ ...prev, brandProfile }))
-          }
+            }));
+          }}
+          onUpdateQuestions={(discoveryQuestions) => {
+            const expectedId = session.sessionId;
+            updateSessionForId(expectedId, (prev) => ({
+              ...prev,
+              committedPrimaryBrand:
+                prev.committedPrimaryBrand || prev.brief.primaryBrand.trim() || undefined,
+              discoveryQuestions,
+            }));
+          }}
+          onUpdateProfile={(brandProfile) => {
+            const expectedId = session.sessionId;
+            updateSessionForId(expectedId, (prev) => ({
+              ...prev,
+              committedPrimaryBrand:
+                prev.committedPrimaryBrand || prev.brief.primaryBrand.trim() || undefined,
+              brandProfile: brandProfile
+                ? {
+                    ...brandProfile,
+                    primaryBrand:
+                      brandProfile.primaryBrand || prev.brief.primaryBrand.trim() || undefined,
+                    sessionId: brandProfile.sessionId || prev.sessionId,
+                    briefId: brandProfile.briefId || prev.briefId,
+                  }
+                : null,
+            }));
+          }}
           onProceedToIdeation={() => handleSelectModule('collaboration-engine')}
           onGoHome={() => setInWorkspace(false)}
           onLoadSampleBrief={handleLoadSampleBrief}
@@ -607,6 +765,9 @@ export default function App() {
 
       {session.activeModule === 'collaboration-engine' && (
         <CollaborationEngineModule
+          sessionId={session.sessionId}
+          briefId={session.briefId}
+          versionHistory={session.versionHistory}
           brief={session.brief}
           brandProfile={session.brandProfile}
           selectedTechniques={session.selectedTechniques}
@@ -622,43 +783,59 @@ export default function App() {
             selectedTechniques,
             techniqueRationale,
             suggestedPartner
-          ) =>
-            updateSession((prev) => ({
+          ) => {
+            const expectedId = session.sessionId;
+            updateSessionForId(expectedId, (prev) => ({
               ...prev,
               selectedTechniques,
               techniqueRationale,
               suggestedPartner,
-            }))
-          }
+            }));
+          }}
           onUpdatePartnerPreference={(
             preferredPartner: string,
             mode: PartnerPreferenceMode
-          ) =>
-            updateSession((prev) => {
+          ) => {
+            const expectedId = session.sessionId;
+            updateSessionForId(expectedId, (prev) => {
               const trimmed = preferredPartner.trim();
+              const nextBrief = {
+                ...prev.brief,
+                preferredPartner,
+                preferredPartnerUnknown: trimmed.length === 0,
+                preferredPartnerMode: mode,
+              };
               return {
                 ...prev,
                 suggestedPartner: trimmed,
-                brief: {
-                  ...prev.brief,
-                  preferredPartner,
-                  preferredPartnerUnknown: trimmed.length === 0,
-                  preferredPartnerMode: mode,
-                },
+                brief: nextBrief,
+                briefId: computeBriefFingerprint(nextBrief),
               };
-            })
-          }
-          onUpdateConcepts={(concepts) =>
-            updateSession((prev) => ({
-              ...prev,
-              concepts: concepts.map(normalizeConceptProvenance),
-              activeConceptId:
-                prev.activeConceptId &&
-                concepts.some((c) => c.id === prev.activeConceptId && !c.rejected)
-                  ? prev.activeConceptId
-                  : concepts.find((c) => !c.rejected)?.id || null,
-            }))
-          }
+            });
+          }}
+          onUpdateConcepts={(concepts) => {
+            const expectedId = session.sessionId;
+            updateSessionForId(expectedId, (prev) => {
+              const stamped = concepts.map((c) =>
+                stampConceptContext(normalizeConceptProvenance(c), {
+                  brief: prev.brief,
+                  sessionId: prev.sessionId,
+                  briefId: prev.briefId,
+                })
+              );
+              return {
+                ...prev,
+                committedPrimaryBrand:
+                  prev.committedPrimaryBrand || prev.brief.primaryBrand.trim() || undefined,
+                concepts: stamped,
+                activeConceptId:
+                  prev.activeConceptId &&
+                  stamped.some((c) => c.id === prev.activeConceptId && !c.rejected)
+                    ? prev.activeConceptId
+                    : stamped.find((c) => !c.rejected)?.id || null,
+              };
+            });
+          }}
           onManualEditConcept={handleManualEditConcept}
           onDeleteConcept={handleDeleteConcept}
           onSelectForEvaluation={(conceptId) =>
@@ -703,6 +880,8 @@ export default function App() {
 
       {session.activeModule === 'strategic-evaluation' && (
         <StrategicEvaluationModule
+          sessionId={session.sessionId}
+          briefId={session.briefId}
           brief={session.brief}
           brandProfile={session.brandProfile}
           concepts={session.concepts}
@@ -714,8 +893,9 @@ export default function App() {
             updateSession((prev) => ({ ...prev, activeConceptId }))
           }
           onSaveEvaluation={handleSaveEvaluation}
-          onSaveDevilsAdvocate={(conceptId, critique) =>
-            updateSession((prev) => {
+          onSaveDevilsAdvocate={(conceptId, critique) => {
+            const expectedId = session.sessionId;
+            updateSessionForId(expectedId, (prev) => {
               const existing = prev.evaluations[conceptId];
               const concept = prev.concepts.find((c) => c.id === conceptId);
               if (existing) {
@@ -733,6 +913,13 @@ export default function App() {
                   ...prev.evaluations,
                   [conceptId]: {
                     conceptId,
+                    primaryBrand: getConceptPrimaryBrand(
+                      concept,
+                      prev.brief.primaryBrand
+                    ),
+                    partnerBrand: concept?.partnerBrand,
+                    sessionId: concept?.sessionId || prev.sessionId,
+                    briefId: concept?.briefId || prev.briefId,
                     versionNumber: concept?.versionNumber || 1,
                     evaluatedAt: new Date().toISOString(),
                     modelUsed: critique.modelUsed,
@@ -752,8 +939,8 @@ export default function App() {
                   },
                 },
               };
-            })
-          }
+            });
+          }}
           onUpdateConceptUserEvidence={handleUpdateConceptUserEvidence}
           onUpdateWeights={(criterionWeights) =>
             updateSession((prev) => ({ ...prev, criterionWeights }))
@@ -767,6 +954,8 @@ export default function App() {
 
       {session.activeModule === 'intelligent-refinement' && (
         <IntelligentRefinementModule
+          sessionId={session.sessionId}
+          briefId={session.briefId}
           brief={session.brief}
           brandProfile={session.brandProfile}
           concepts={session.concepts}
@@ -789,6 +978,8 @@ export default function App() {
 
       {session.activeModule === 'concept-studio' && (
         <ConceptStudioModule
+          sessionId={session.sessionId}
+          briefId={session.briefId}
           brief={session.brief}
           brandProfile={session.brandProfile}
           concepts={session.concepts}
@@ -798,12 +989,13 @@ export default function App() {
           onSelectActiveConcept={(activeConceptId) =>
             updateSession((prev) => ({ ...prev, activeConceptId }))
           }
-          onSavePrototype={(conceptId, prototype) =>
-            updateSession((prev) => ({
+          onSavePrototype={(conceptId, prototype) => {
+            const expectedId = session.sessionId;
+            updateSessionForId(expectedId, (prev) => ({
               ...prev,
               prototypes: { ...prev.prototypes, [conceptId]: prototype },
-            }))
-          }
+            }));
+          }}
           onGoToRefinement={() => handleSelectModule('intelligent-refinement')}
           onGoToReport={() => handleSelectModule('strategy-report')}
           onGoToIdeation={() => handleSelectModule('collaboration-engine')}
@@ -814,9 +1006,10 @@ export default function App() {
       {session.activeModule === 'strategy-report' && (
         <StrategyReportModule
           session={session}
-          onSaveReportSummary={(reportSummary) =>
-            updateSession((prev) => ({ ...prev, reportSummary }))
-          }
+          onSaveReportSummary={(reportSummary) => {
+            const expectedId = session.sessionId;
+            updateSessionForId(expectedId, (prev) => ({ ...prev, reportSummary }));
+          }}
           onExportSessionJson={handleExportSessionJson}
           onGoToStudio={() => handleSelectModule('concept-studio')}
           onOpenExperimentLab={() => handleSelectModule('experiment-lab')}
@@ -832,22 +1025,29 @@ export default function App() {
           experimentRuns={session.experimentRuns}
           workspaceConcepts={session.concepts}
           workspaceEvaluations={session.evaluations}
-          onApplyStandardizedBrief={(stdBrief: StandardizedExperimentalBrief) =>
-            updateSession((prev) => ({
-              ...prev,
-              brief: { ...stdBrief.brief },
+          onApplyStandardizedBrief={(stdBrief: StandardizedExperimentalBrief) => {
+            abortRequestsForSession(session.sessionId);
+            archiveCurrentSession(session);
+            const nextBrief = { ...stdBrief.brief };
+            const fresh: SessionState = {
+              ...createInitialSessionState(),
+              sessionId: createSessionId(),
+              briefId: computeBriefFingerprint(nextBrief),
+              committedPrimaryBrand: nextBrief.primaryBrand,
+              activeModule: 'experiment-lab',
+              brief: nextBrief,
+              suggestedPartner: getActivePreferredPartner(nextBrief),
               activeStandardizedBrief: {
                 briefId: stdBrief.briefId,
                 version: stdBrief.version,
                 title: stdBrief.title,
               },
-              discoveryQuestions: [],
-              brandProfile: null,
-              isDemoSession: false,
-              demoLabel: undefined,
-              demoGeneratedAt: undefined,
-            }))
-          }
+              experimentRuns: session.experimentRuns,
+              criterionWeights: { ...session.criterionWeights },
+            };
+            activeSessionIdRef.current = fresh.sessionId;
+            setSession(fresh);
+          }}
           onClearStandardizedBrief={() =>
             updateSession((prev) => ({
               ...prev,

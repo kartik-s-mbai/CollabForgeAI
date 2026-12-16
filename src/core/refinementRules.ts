@@ -57,6 +57,8 @@ export function validateRefinementRequestInput(params: {
 
 export function normalizeBrandIdentity(name: string): string {
   return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/&/g, ' and ')
     .replace(/[.,'"’`()\-_/]/g, ' ')

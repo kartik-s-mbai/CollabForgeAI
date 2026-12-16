@@ -35,6 +35,10 @@ export class ApiClientError extends Error {
 
 let inMemoryAuthToken: string | null = null;
 const inFlightKeys = new Set<string>();
+const activeControllers = new Map<
+  string,
+  { controller: AbortController; sessionId?: string }
+>();
 
 export function setAuthToken(token: string | null): void {
   inMemoryAuthToken = token;
@@ -44,13 +48,37 @@ export function hasAuthToken(): boolean {
   return Boolean(inMemoryAuthToken);
 }
 
+/**
+ * Cancels all in-flight API requests belonging to a specific session (or all sessions if omitted),
+ * preventing stale delayed responses from contaminating a newly initialized or switched session.
+ */
+export function abortRequestsForSession(sessionId?: string): void {
+  for (const [lockKey, entry] of activeControllers.entries()) {
+    if (!sessionId || entry.sessionId === sessionId) {
+      try {
+        entry.controller.abort('session-switched');
+      } catch {
+        // Ignore abort errors in older environments
+      }
+      activeControllers.delete(lockKey);
+      inFlightKeys.delete(lockKey);
+    }
+  }
+}
+
+export function isSessionAbortError(err: unknown): boolean {
+  return err instanceof ApiClientError && err.code === 'ABORTED';
+}
+
 async function postJson<T>(
   endpoint: string,
   body: unknown,
   dedupKey?: string,
-  timeoutMs = 180000
+  timeoutMs = 180000,
+  sessionId?: string
 ): Promise<T> {
-  const lockKey = dedupKey || endpoint;
+  const baseKey = dedupKey || endpoint;
+  const lockKey = sessionId ? `${sessionId}:${baseKey}` : baseKey;
   if (inFlightKeys.has(lockKey)) {
     throw new ApiClientError({
       error: 'A request for this operation is already in progress. Please wait for it to complete.',
@@ -61,7 +89,12 @@ async function postJson<T>(
 
   inFlightKeys.add(lockKey);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  activeControllers.set(lockKey, { controller, sessionId });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort('timeout');
+  }, timeoutMs);
 
   try {
     const headers: Record<string, string> = {
@@ -136,7 +169,18 @@ async function postJson<T>(
     if (err instanceof ApiClientError) {
       throw err;
     }
-    if (err instanceof DOMException && err.name === 'AbortError') {
+    const isAbort =
+      (err instanceof DOMException && err.name === 'AbortError') ||
+      (err instanceof Error && err.name === 'AbortError') ||
+      controller.signal.aborted;
+    if (isAbort) {
+      if (!timedOut && controller.signal.reason === 'session-switched') {
+        throw new ApiClientError({
+          error: 'Previous session request cancelled after session change.',
+          code: 'ABORTED',
+          retryable: false,
+        });
+      }
       throw new ApiClientError({
         error: 'Request timed out waiting for the AI service. Please retry.',
         code: 'TIMEOUT',
@@ -153,6 +197,9 @@ async function postJson<T>(
     });
   } finally {
     clearTimeout(timer);
+    if (activeControllers.get(lockKey)?.controller === controller) {
+      activeControllers.delete(lockKey);
+    }
     inFlightKeys.delete(lockKey);
   }
 }
@@ -191,22 +238,43 @@ export async function verifyTeamAccess(passcode: string): Promise<{
   return data;
 }
 
-export function apiDiscoveryQuestions(brief: BusinessBrief) {
+export function apiDiscoveryQuestions(
+  brief: BusinessBrief,
+  context?: { sessionId?: string; briefId?: string }
+) {
   return postJson<{
     questions: DiscoveryQuestion[];
     modelUsed: string;
     promptVersion: string;
-  }>('/api/ai/discovery-questions', { brief }, 'discovery-questions');
+  }>(
+    '/api/ai/discovery-questions',
+    { brief, sessionId: context?.sessionId, briefId: context?.briefId },
+    'discovery-questions',
+    180000,
+    context?.sessionId
+  );
 }
 
 export function apiBrandResearch(
   brief: BusinessBrief,
-  discoveryQuestions: DiscoveryQuestion[]
+  discoveryQuestions: DiscoveryQuestion[],
+  context?: { sessionId?: string; briefId?: string }
 ) {
   return postJson<{
     profile: BrandIntelligenceProfile;
     promptVersion: string;
-  }>('/api/ai/brand-research', { brief, discoveryQuestions }, 'brand-research');
+  }>(
+    '/api/ai/brand-research',
+    {
+      brief,
+      discoveryQuestions,
+      sessionId: context?.sessionId,
+      briefId: context?.briefId,
+    },
+    'brand-research',
+    180000,
+    context?.sessionId
+  );
 }
 
 export function apiGenerateCollaborations(params: {
@@ -220,6 +288,8 @@ export function apiGenerateCollaborations(params: {
   excludePartners?: string[];
   groundedResearch?: boolean;
   dedupKey?: string;
+  sessionId?: string;
+  briefId?: string;
 }) {
   return postJson<{
     concepts: CollaborationConcept[];
@@ -232,10 +302,15 @@ export function apiGenerateCollaborations(params: {
     researchFailed?: boolean;
     researchDisclosure?: string;
     rawOutputSnapshot?: string;
+    sessionId?: string;
+    briefId?: string;
+    primaryBrand?: string;
   }>(
     '/api/ai/generate-collaborations',
     params,
-    params.dedupKey || 'generate-collaborations'
+    params.dedupKey || 'generate-collaborations',
+    180000,
+    params.sessionId
   );
 }
 
@@ -254,12 +329,20 @@ export function apiCollaborativeQuestions(params: {
   brief: BusinessBrief;
   brandProfile: BrandIntelligenceProfile | null;
   draft: CollaborativeDraftPayload;
+  sessionId?: string;
+  briefId?: string;
 }) {
   return postJson<{
     questions: DiscoveryQuestion[];
     modelUsed: string;
     promptVersion: string;
-  }>('/api/ai/collaborative-questions', params, 'collaborative-questions');
+  }>(
+    '/api/ai/collaborative-questions',
+    params,
+    'collaborative-questions',
+    180000,
+    params.sessionId
+  );
 }
 
 export function apiCollaborativeExpand(params: {
@@ -267,6 +350,8 @@ export function apiCollaborativeExpand(params: {
   brandProfile: BrandIntelligenceProfile | null;
   draft: CollaborativeDraftPayload;
   followUpAnswers: DiscoveryQuestion[];
+  sessionId?: string;
+  briefId?: string;
 }) {
   return postJson<{
     concept: CollaborationConcept;
@@ -277,13 +362,21 @@ export function apiCollaborativeExpand(params: {
     sources: GroundedSource[];
     researchFailed?: boolean;
     researchDisclosure?: string;
-  }>('/api/ai/collaborative-expand', params, 'collaborative-expand');
+  }>(
+    '/api/ai/collaborative-expand',
+    params,
+    'collaborative-expand',
+    180000,
+    params.sessionId
+  );
 }
 
 export function apiEvaluateConcept(params: {
   brief: BusinessBrief;
   brandProfile: BrandIntelligenceProfile | null;
   concept: CollaborationConcept;
+  sessionId?: string;
+  briefId?: string;
 }) {
   return postJson<{
     evaluation: ConceptEvaluation;
@@ -291,7 +384,9 @@ export function apiEvaluateConcept(params: {
   }>(
     '/api/ai/evaluate-concept',
     params,
-    `evaluate-${params.concept.id}`
+    `evaluate-${params.concept.id}`,
+    180000,
+    params.sessionId
   );
 }
 
@@ -302,6 +397,8 @@ export function apiReassessCriterion(params: {
   existingEvaluation: ConceptEvaluation;
   criterionId: CriterionId;
   fetchFreshWebResearch?: boolean;
+  sessionId?: string;
+  briefId?: string;
 }) {
   return postJson<{
     evaluation: ConceptEvaluation;
@@ -312,7 +409,9 @@ export function apiReassessCriterion(params: {
   }>(
     '/api/ai/reassess-criterion',
     params,
-    `reassess-${params.concept.id}-${params.criterionId}`
+    `reassess-${params.concept.id}-${params.criterionId}`,
+    180000,
+    params.sessionId
   );
 }
 
@@ -320,11 +419,19 @@ export function apiDevilsAdvocate(params: {
   brief: BusinessBrief;
   concept: CollaborationConcept;
   evaluation?: ConceptEvaluation;
+  sessionId?: string;
+  briefId?: string;
 }) {
   return postJson<{
     critique: DevilsAdvocateCritique;
     promptVersion: string;
-  }>('/api/ai/devils-advocate', params, `advocate-${params.concept.id}`);
+  }>(
+    '/api/ai/devils-advocate',
+    params,
+    `advocate-${params.concept.id}`,
+    180000,
+    params.sessionId
+  );
 }
 
 export function apiRefineConcept(params: {
@@ -338,6 +445,8 @@ export function apiRefineConcept(params: {
   selectedWeaknesses?: string[];
   feedback?: string;
   updatedConstraints?: string;
+  sessionId?: string;
+  briefId?: string;
 }) {
   return postJson<{
     refinedConcept: CollaborationConcept;
@@ -350,7 +459,13 @@ export function apiRefineConcept(params: {
     scopeApplied: RefinementScope;
     methodApplied: RefinementMethod;
     promptVersion: string;
-  }>('/api/ai/refine-concept', params, `refine-${params.concept.id}`);
+  }>(
+    '/api/ai/refine-concept',
+    params,
+    `refine-${params.concept.id}`,
+    180000,
+    params.sessionId
+  );
 }
 
 export function apiGeneratePrototype(params: {
@@ -358,21 +473,37 @@ export function apiGeneratePrototype(params: {
   brandProfile: BrandIntelligenceProfile | null;
   concept: CollaborationConcept;
   evaluation?: ConceptEvaluation;
+  sessionId?: string;
+  briefId?: string;
 }) {
   return postJson<{
     prototype: ConceptPrototype;
     promptVersion: string;
-  }>('/api/ai/concept-prototype', params, `prototype-${params.concept.id}`);
+  }>(
+    '/api/ai/concept-prototype',
+    params,
+    `prototype-${params.concept.id}`,
+    180000,
+    params.sessionId
+  );
 }
 
 export function apiGenerateReportSummary(params: {
   brief: BusinessBrief;
   concept?: CollaborationConcept;
   evaluation?: ConceptEvaluation;
+  sessionId?: string;
+  briefId?: string;
 }) {
   return postJson<{
     summary: string;
     modelUsed: string;
     promptVersion: string;
-  }>('/api/ai/report-summary', params, 'report-summary');
+  }>(
+    '/api/ai/report-summary',
+    params,
+    'report-summary',
+    180000,
+    params.sessionId
+  );
 }

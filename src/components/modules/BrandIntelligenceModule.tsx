@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   HelpCircle,
@@ -25,9 +26,11 @@ import {
   apiBrandResearch,
   apiDiscoveryQuestions,
   ApiClientError,
+  isSessionAbortError,
 } from '../../services/apiClient';
 import { summarizeDiscoveryQuestionStatus } from '../../core/discoveryStatus';
 import { deriveBrandProfileFindings } from '../../core/presentation';
+import { isMaterialPrimaryBrandChange } from '../../core/sessionContext';
 import { AiLoadingPanel, ApiEstimateNotice, ErrorBanner } from '../ErrorBanner';
 import { ExpandableFindingList } from '../ExpandableFinding';
 import { PartnerBrandLogo } from '../PartnerBrandLogo';
@@ -42,6 +45,11 @@ import {
 } from '../WorkflowChrome';
 
 interface BrandIntelligenceModuleProps {
+  sessionId: string;
+  briefId: string;
+  hasExistingContext: boolean;
+  committedPrimaryBrand?: string;
+  onConfirmPrimaryBrandChange: (nextBrand: string) => void;
   brief: BusinessBrief;
   discoveryQuestions: DiscoveryQuestion[];
   brandProfile: BrandIntelligenceProfile | null;
@@ -57,6 +65,11 @@ interface BrandIntelligenceModuleProps {
 type ProfileTab = 'tensions' | 'capabilities' | 'evidence';
 
 export function BrandIntelligenceModule({
+  sessionId,
+  briefId,
+  hasExistingContext,
+  committedPrimaryBrand,
+  onConfirmPrimaryBrandChange,
   brief,
   discoveryQuestions,
   brandProfile,
@@ -73,9 +86,42 @@ export function BrandIntelligenceModule({
   const [error, setError] = useState<ApiClientError | Error | string | null>(null);
   const [editingProfile, setEditingProfile] = useState(false);
   const [confirmOverwriteResearch, setConfirmOverwriteResearch] = useState(false);
+  const [primaryBrandInput, setPrimaryBrandInput] = useState(brief.primaryBrand);
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
+
+  useEffect(() => {
+    setPrimaryBrandInput(brief.primaryBrand);
+  }, [sessionId, brief.primaryBrand]);
+
+  useEffect(() => {
+    setLoadingStage(null);
+    setError(null);
+    setEditingProfile(false);
+    setConfirmOverwriteResearch(false);
+  }, [sessionId]);
+
+  const activeCommittedBrand = (committedPrimaryBrand || brief.primaryBrand).trim();
+  const pendingBrandChange =
+    hasExistingContext &&
+    isMaterialPrimaryBrandChange(activeCommittedBrand, primaryBrandInput);
 
   const setField = <K extends keyof BusinessBrief>(key: K, value: BusinessBrief[K]) => {
     onUpdateBrief({ ...brief, [key]: value });
+  };
+
+  const handlePrimaryBrandChange = (nextValue: string) => {
+    setPrimaryBrandInput(nextValue);
+    if (
+      hasExistingContext &&
+      isMaterialPrimaryBrandChange(activeCommittedBrand, nextValue)
+    ) {
+      // Do NOT overwrite brief.primaryBrand in place while existing strategic context belongs to another brand
+      return;
+    }
+    if (!hasExistingContext) {
+      setField('primaryBrand', nextValue);
+    }
   };
 
   const applyManualProfileUpdate = (patch: Partial<BrandIntelligenceProfile>) => {
@@ -83,6 +129,9 @@ export function BrandIntelligenceModule({
     onUpdateProfile({
       ...brandProfile,
       ...patch,
+      primaryBrand: brandProfile.primaryBrand || brief.primaryBrand.trim() || undefined,
+      sessionId: brandProfile.sessionId || sessionId,
+      briefId: brandProfile.briefId || briefId,
       confirmed: false,
       hasManualEdits: true,
       origin:
@@ -94,6 +143,9 @@ export function BrandIntelligenceModule({
 
   const handleCreateManualProfile = () => {
     const manualProfile: BrandIntelligenceProfile = {
+      primaryBrand: brief.primaryBrand.trim() || undefined,
+      sessionId,
+      briefId,
       confirmed: false,
       origin: 'human-authored',
       hasManualEdits: true,
@@ -126,34 +178,62 @@ export function BrandIntelligenceModule({
 
   const handleGenerateFollowUps = async () => {
     setError(null);
+    if (pendingBrandChange) {
+      setError(
+        `Confirm the primary brand change to "${primaryBrandInput.trim()}" (or keep "${activeCommittedBrand}") before running discovery questions.`
+      );
+      return;
+    }
     if (!brief.primaryBrand.trim() || !brief.businessObjective.trim()) {
       setError('Enter both a Brand and a Business Goal before generating questions.');
       return;
     }
+    const requestSessionId = sessionId;
     setLoadingStage('questions');
     try {
-      const res = await apiDiscoveryQuestions(brief);
+      const res = await apiDiscoveryQuestions(brief, {
+        sessionId: requestSessionId,
+        briefId,
+      });
+      if (sessionIdRef.current !== requestSessionId) return;
       onUpdateQuestions(res.questions);
     } catch (err) {
+      if (sessionIdRef.current !== requestSessionId || isSessionAbortError(err)) return;
       setError(err instanceof Error ? err : String(err));
     } finally {
-      setLoadingStage(null);
+      if (sessionIdRef.current === requestSessionId) {
+        setLoadingStage(null);
+      }
     }
   };
 
   const executeGroundedResearch = async () => {
     setError(null);
+    if (pendingBrandChange) {
+      setError(
+        `Confirm the primary brand change to "${primaryBrandInput.trim()}" (or keep "${activeCommittedBrand}") before running brand research.`
+      );
+      return;
+    }
     if (!brief.primaryBrand.trim() || !brief.businessObjective.trim()) {
       setError('Brand and Business Goal are required to run brand research.');
       return;
     }
+    const requestSessionId = sessionId;
     setConfirmOverwriteResearch(false);
     setLoadingStage('research');
     try {
       const preservedUserEvidence = brandProfile?.userEvidence || [];
-      const res = await apiBrandResearch(brief, discoveryQuestions);
+      const res = await apiBrandResearch(brief, discoveryQuestions, {
+        sessionId: requestSessionId,
+        briefId,
+      });
+      if (sessionIdRef.current !== requestSessionId) return;
       onUpdateProfile({
         ...res.profile,
+        primaryBrand: res.profile.primaryBrand || brief.primaryBrand.trim(),
+        sessionId: requestSessionId,
+        briefId,
         origin: 'ai-researched',
         hasManualEdits: false,
         userEvidence: preservedUserEvidence,
@@ -161,9 +241,12 @@ export function BrandIntelligenceModule({
       setProfileTab('tensions');
       setEditingProfile(false);
     } catch (err) {
+      if (sessionIdRef.current !== requestSessionId || isSessionAbortError(err)) return;
       setError(err instanceof Error ? err : String(err));
     } finally {
-      setLoadingStage(null);
+      if (sessionIdRef.current === requestSessionId) {
+        setLoadingStage(null);
+      }
     }
   };
 
@@ -276,11 +359,54 @@ export function BrandIntelligenceModule({
             <input
               id="primary-brand"
               type="text"
-              value={brief.primaryBrand}
-              onChange={(e) => setField('primaryBrand', e.target.value)}
+              value={primaryBrandInput}
+              onChange={(e) => handlePrimaryBrandChange(e.target.value)}
               placeholder="e.g., Aesop, Patagonia, Leica"
               className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3.5 py-2 text-sm text-[var(--cf-text)] placeholder:text-[var(--cf-text-muted)]/60 focus:border-[var(--cf-gold)] focus:outline-none"
             />
+            {pendingBrandChange && (
+              <div
+                data-testid="brand-change-confirmation"
+                role="alert"
+                className="border border-[var(--cf-gold)] bg-[var(--cf-warn-bg)] p-3 space-y-2.5 text-xs"
+              >
+                <div className="flex items-start gap-2 text-[var(--cf-warn-text)]">
+                  <AlertTriangle className="h-4 w-4 text-[var(--cf-gold-text)] shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <p className="font-semibold text-[var(--cf-text)]">
+                      Primary brand change detected ({activeCommittedBrand} {'->'}{' '}
+                      {primaryBrandInput.trim()})
+                    </p>
+                    <p className="leading-relaxed">
+                      Existing {activeCommittedBrand} brand research, collaboration
+                      concepts, evaluations, and prototypes are no longer applicable to{' '}
+                      {primaryBrandInput.trim()}. Confirming will preserve{' '}
+                      {activeCommittedBrand} in Session History and initialize a fresh
+                      isolated session for {primaryBrandInput.trim()}.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="confirm-brand-change-btn"
+                    onClick={() => onConfirmPrimaryBrandChange(primaryBrandInput.trim())}
+                    className="bg-[var(--cf-gold)] px-3.5 py-1.5 text-[11px] font-semibold text-[var(--cf-gold-on-bg)] hover:bg-[var(--cf-gold-hover)] transition-colors"
+                  >
+                    Preserve {activeCommittedBrand} &amp; Start Fresh{' '}
+                    {primaryBrandInput.trim()} Session
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="cancel-brand-change-btn"
+                    onClick={() => setPrimaryBrandInput(activeCommittedBrand)}
+                    className="border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3 py-1.5 text-[11px] text-[var(--cf-text-secondary)] hover:text-[var(--cf-text)]"
+                  >
+                    Keep {activeCommittedBrand} Session
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="space-y-1.5">
@@ -837,7 +963,7 @@ export function BrandIntelligenceModule({
           <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--cf-border)] pb-4">
             <div className="flex items-start gap-3 min-w-0">
               <PartnerBrandLogo
-                brandName={brief.primaryBrand || 'Brand'}
+                brandName={brandProfile.primaryBrand || brief.primaryBrand || 'Brand'}
                 sources={brandProfile.sources}
                 size="lg"
               />
@@ -857,7 +983,7 @@ export function BrandIntelligenceModule({
                   </span>
                 </div>
                 <h2 className="font-serif text-2xl sm:text-3xl font-medium text-[var(--cf-text)]">
-                  {brief.primaryBrand || 'Brand Profile'}
+                  {brandProfile.primaryBrand || brief.primaryBrand || 'Brand Profile'}
                 </h2>
               </div>
             </div>

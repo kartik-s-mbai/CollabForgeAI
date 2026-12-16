@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronsDownUp,
   ChevronsUpDown,
@@ -31,8 +31,13 @@ import {
   condenseToBullet,
 } from '../../core/presentation';
 import {
+  getConceptEffectiveBrief,
+  getConceptPrimaryBrand,
+} from '../../core/sessionContext';
+import {
   apiGenerateReportSummary,
   ApiClientError,
+  isSessionAbortError,
 } from '../../services/apiClient';
 import { downloadTextFile } from '../../utils/storage';
 import { AiLoadingPanel, ApiEstimateNotice, ErrorBanner } from '../ErrorBanner';
@@ -83,12 +88,19 @@ export function StrategyReportModule({
   onOpenExperimentLab,
   onLoadDemoSession,
 }: StrategyReportModuleProps) {
+  const sessionIdRef = useRef(session.sessionId);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<ApiClientError | Error | string | null>(null);
   const [openSections, setOpenSections] = useState<Record<DossierSectionKey, boolean>>(
     DEFAULT_SECTION_STATE
   );
   const [isPrinting, setIsPrinting] = useState(false);
+
+  useEffect(() => {
+    sessionIdRef.current = session.sessionId;
+    setLoading(false);
+    setError(null);
+  }, [session.sessionId]);
 
   useEffect(() => {
     const onBeforePrint = () => setIsPrinting(true);
@@ -145,6 +157,16 @@ export function StrategyReportModule({
   const versions = selectedConcept
     ? session.versionHistory[selectedConcept.id] || []
     : [];
+  const conceptPrimaryBrand = selectedConcept
+    ? getConceptPrimaryBrand(selectedConcept, session.brief.primaryBrand)
+    : session.brief.primaryBrand || 'Focal Brand';
+  const conceptBrief = useMemo(
+    () =>
+      selectedConcept
+        ? getConceptEffectiveBrief(selectedConcept, session.brief)
+        : session.brief,
+    [selectedConcept, session.brief]
+  );
 
   const scoreSummary = useMemo(() => {
     if (!evaluation) return null;
@@ -202,10 +224,12 @@ export function StrategyReportModule({
     () =>
       [
         session.brief.primaryBrand,
+        conceptPrimaryBrand,
         selectedConcept?.partnerBrand || '',
+        ...session.concepts.map((c) => getConceptPrimaryBrand(c, session.brief.primaryBrand)),
         ...session.concepts.map((c) => c.partnerBrand),
       ].filter(Boolean),
-    [session.brief.primaryBrand, selectedConcept?.partnerBrand, session.concepts]
+    [session.brief.primaryBrand, conceptPrimaryBrand, selectedConcept?.partnerBrand, session.concepts]
   );
 
   const reportSections = useMemo(
@@ -236,23 +260,33 @@ export function StrategyReportModule({
   }, [session.brandProfile, selectedConcept]);
 
   const handleGenerateSynthesis = async () => {
-    if (!session.brief.primaryBrand.trim() || !session.brief.businessObjective.trim()) {
+    if (!conceptBrief.primaryBrand.trim() || !conceptBrief.businessObjective.trim()) {
       setError('Complete your Business Brief in Discover before generating an Executive Synthesis.');
       return;
     }
+    const requestSessionId = session.sessionId;
+    const targetBriefId = selectedConcept?.briefId || session.briefId;
     setError(null);
     setLoading(true);
     try {
       const res = await apiGenerateReportSummary({
-        brief: session.brief,
+        brief: conceptBrief,
         concept: selectedConcept || undefined,
         evaluation,
+        sessionId: requestSessionId,
+        briefId: targetBriefId,
       });
+      if (sessionIdRef.current !== requestSessionId) return;
       onSaveReportSummary(res.summary);
     } catch (err) {
+      if (sessionIdRef.current !== requestSessionId || isSessionAbortError(err)) {
+        return;
+      }
       setError(err instanceof Error ? err : String(err));
     } finally {
-      setLoading(false);
+      if (sessionIdRef.current === requestSessionId) {
+        setLoading(false);
+      }
     }
   };
 
@@ -369,7 +403,7 @@ export function StrategyReportModule({
       '',
       `## ${numConcept}. Selected Collaboration Concept (Hypothetical)`,
       selectedConcept && selectedAttr
-        ? `**${selectedConcept.conceptName}** (${session.brief.primaryBrand} × ${selectedConcept.partnerBrand}) | Creativity Methodology: ${selectedAttr.methodologyLabel}${
+        ? `**${selectedConcept.conceptName}** (${conceptPrimaryBrand} × ${selectedConcept.partnerBrand}) | Creativity Methodology: ${selectedAttr.methodologyLabel}${
             selectedAttr.creativeMechanism
               ? ` | Creative Mechanism: ${selectedAttr.creativeMechanism}`
               : ''
@@ -582,7 +616,7 @@ export function StrategyReportModule({
             </div>
             {selectedConcept ? (
               <BrandLogoPair
-                primaryBrand={session.brief.primaryBrand || 'Focal Brand'}
+                primaryBrand={conceptPrimaryBrand}
                 partnerBrand={selectedConcept.partnerBrand}
                 sources={allSources}
                 size="md"

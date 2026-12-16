@@ -94,11 +94,25 @@ export function createApiApp(): express.Express {
     });
   });
 
+  const parseContextIds = (body: unknown): { sessionId?: string; briefId?: string } => {
+    const obj = (body || {}) as Record<string, unknown>;
+    const sessionId =
+      typeof obj.sessionId === 'string' && obj.sessionId.trim()
+        ? obj.sessionId.trim().slice(0, 80)
+        : undefined;
+    const briefId =
+      typeof obj.briefId === 'string' && obj.briefId.trim()
+        ? obj.briefId.trim().slice(0, 80)
+        : undefined;
+    return { sessionId, briefId };
+  };
+
   // Protected AI workflows
   app.post('/api/ai/discovery-questions', requireTeamAccess, async (req, res, next) => {
     try {
       const brief = validateBriefInput(req.body?.brief);
-      const result = await generateDiscoveryQuestions(brief);
+      const { sessionId, briefId } = parseContextIds(req.body);
+      const result = await generateDiscoveryQuestions(brief, { sessionId, briefId });
       res.json(result);
     } catch (err) {
       next(err);
@@ -111,7 +125,11 @@ export function createApiApp(): express.Express {
       const discoveryQuestions = Array.isArray(req.body?.discoveryQuestions)
         ? (req.body.discoveryQuestions as DiscoveryQuestion[])
         : [];
-      const result = await researchBrandProfile(brief, discoveryQuestions);
+      const { sessionId, briefId } = parseContextIds(req.body);
+      const result = await researchBrandProfile(brief, discoveryQuestions, {
+        sessionId,
+        briefId,
+      });
       res.json(result);
     } catch (err) {
       next(err);
@@ -121,6 +139,7 @@ export function createApiApp(): express.Express {
   app.post('/api/ai/generate-collaborations', requireTeamAccess, async (req, res, next) => {
     try {
       const brief = validateBriefInput(req.body?.brief);
+      const { sessionId, briefId } = parseContextIds(req.body);
       const brandProfile = (req.body?.brandProfile || null) as BrandIntelligenceProfile | null;
       const techniques = Array.isArray(req.body?.techniques)
         ? (req.body.techniques as CreativityTechniqueId[])
@@ -158,6 +177,8 @@ export function createApiApp(): express.Express {
         regenerateTier,
         excludePartners,
         groundedResearch,
+        sessionId,
+        briefId,
       });
       res.json(result);
     } catch (err) {
@@ -168,12 +189,15 @@ export function createApiApp(): express.Express {
   app.post('/api/ai/collaborative-questions', requireTeamAccess, async (req, res, next) => {
     try {
       const brief = validateBriefInput(req.body?.brief);
+      const { sessionId, briefId } = parseContextIds(req.body);
       const brandProfile = (req.body?.brandProfile || null) as BrandIntelligenceProfile | null;
       const draft = (req.body?.draft || {}) as CollaborativeDraftInput;
       const result = await generateCollaborativeQuestions({
         brief,
         brandProfile,
         draft,
+        sessionId,
+        briefId,
       });
       res.json(result);
     } catch (err) {
@@ -184,6 +208,7 @@ export function createApiApp(): express.Express {
   app.post('/api/ai/collaborative-expand', requireTeamAccess, async (req, res, next) => {
     try {
       const brief = validateBriefInput(req.body?.brief);
+      const { sessionId, briefId } = parseContextIds(req.body);
       const brandProfile = (req.body?.brandProfile || null) as BrandIntelligenceProfile | null;
       const draft = (req.body?.draft || {}) as CollaborativeDraftInput;
       const followUpAnswers = Array.isArray(req.body?.followUpAnswers)
@@ -194,6 +219,8 @@ export function createApiApp(): express.Express {
         brandProfile,
         draft,
         followUpAnswers,
+        sessionId,
+        briefId,
       });
       res.json(result);
     } catch (err) {
@@ -204,6 +231,7 @@ export function createApiApp(): express.Express {
   app.post('/api/ai/evaluate-concept', requireTeamAccess, async (req, res, next) => {
     try {
       const brief = validateBriefInput(req.body?.brief);
+      const { sessionId, briefId } = parseContextIds(req.body);
       const brandProfile = (req.body?.brandProfile || null) as BrandIntelligenceProfile | null;
       const concept = req.body?.concept as CollaborationConcept | undefined;
       if (!concept || !concept.conceptName || !concept.partnerBrand) {
@@ -214,7 +242,13 @@ export function createApiApp(): express.Express {
           false
         );
       }
-      const result = await evaluateConcept({ brief, brandProfile, concept });
+      const result = await evaluateConcept({
+        brief,
+        brandProfile,
+        concept,
+        sessionId,
+        briefId,
+      });
       res.json(result);
     } catch (err) {
       next(err);
@@ -224,6 +258,7 @@ export function createApiApp(): express.Express {
   app.post('/api/ai/reassess-criterion', requireTeamAccess, async (req, res, next) => {
     try {
       const brief = validateBriefInput(req.body?.brief);
+      const { sessionId, briefId } = parseContextIds(req.body);
       const brandProfile = (req.body?.brandProfile || null) as BrandIntelligenceProfile | null;
       const concept = req.body?.concept as CollaborationConcept | undefined;
       const existingEvaluation = req.body?.existingEvaluation as ConceptEvaluation | undefined;
@@ -266,6 +301,8 @@ export function createApiApp(): express.Express {
         existingEvaluation,
         criterionId,
         fetchFreshWebResearch,
+        sessionId,
+        briefId,
       });
       res.json(result);
     } catch (err) {
@@ -276,6 +313,7 @@ export function createApiApp(): express.Express {
   app.post('/api/ai/devils-advocate', requireTeamAccess, async (req, res, next) => {
     try {
       const brief = validateBriefInput(req.body?.brief);
+      const { sessionId, briefId } = parseContextIds(req.body);
       const concept = req.body?.concept as CollaborationConcept | undefined;
       const evaluation = req.body?.evaluation as ConceptEvaluation | undefined;
       if (!concept || !concept.conceptName || !concept.partnerBrand) {
@@ -286,7 +324,13 @@ export function createApiApp(): express.Express {
           false
         );
       }
-      const result = await runDevilsAdvocate({ brief, concept, evaluation });
+      const result = await runDevilsAdvocate({
+        brief,
+        concept,
+        evaluation,
+        sessionId,
+        briefId,
+      });
       res.json(result);
     } catch (err) {
       next(err);
@@ -296,6 +340,7 @@ export function createApiApp(): express.Express {
   app.post('/api/ai/refine-concept', requireTeamAccess, async (req, res, next) => {
     try {
       const brief = validateBriefInput(req.body?.brief);
+      const { sessionId, briefId } = parseContextIds(req.body);
       const brandProfile = (req.body?.brandProfile || null) as BrandIntelligenceProfile | null;
       const concept = req.body?.concept as CollaborationConcept | undefined;
       const previousEvaluation = req.body?.previousEvaluation as ConceptEvaluation | undefined;
@@ -333,6 +378,8 @@ export function createApiApp(): express.Express {
         selectedWeaknesses,
         feedback,
         updatedConstraints,
+        sessionId,
+        briefId,
       });
       res.json(result);
     } catch (err) {
@@ -343,6 +390,7 @@ export function createApiApp(): express.Express {
   app.post('/api/ai/concept-prototype', requireTeamAccess, async (req, res, next) => {
     try {
       const brief = validateBriefInput(req.body?.brief);
+      const { sessionId, briefId } = parseContextIds(req.body);
       const brandProfile = (req.body?.brandProfile || null) as BrandIntelligenceProfile | null;
       const concept = req.body?.concept as CollaborationConcept | undefined;
       const evaluation = req.body?.evaluation as ConceptEvaluation | undefined;
@@ -359,6 +407,8 @@ export function createApiApp(): express.Express {
         brandProfile,
         concept,
         evaluation,
+        sessionId,
+        briefId,
       });
       res.json(result);
     } catch (err) {
@@ -369,12 +419,15 @@ export function createApiApp(): express.Express {
   app.post('/api/ai/report-summary', requireTeamAccess, async (req, res, next) => {
     try {
       const brief = validateBriefInput(req.body?.brief);
+      const { sessionId, briefId } = parseContextIds(req.body);
       const concept = req.body?.concept as CollaborationConcept | undefined;
       const evaluation = req.body?.evaluation as ConceptEvaluation | undefined;
       const result = await generateReportExecutiveSummary({
         brief,
         concept,
         evaluation,
+        sessionId,
+        briefId,
       });
       res.json(result);
     } catch (err) {

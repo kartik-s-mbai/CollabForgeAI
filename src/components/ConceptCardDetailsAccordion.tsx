@@ -1,12 +1,19 @@
 import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
+import {
+  countContributionsByActor,
+  inferConceptIdeationMode,
+} from '../core/conceptLifecycle';
+import { formatPartnerPreferenceSummary } from '../core/partnerPreference';
 import { getConceptMethodologyAttribution } from '../core/rubric';
-import type { CollaborationConcept } from '../core/types';
+import { getConceptPrimaryBrand } from '../core/sessionContext';
+import type { CollaborationConcept, ConceptVersion } from '../core/types';
 import { InlineSourceLinks } from './SourcePresentation';
 
 interface ConceptCardDetailsAccordionProps {
   primaryBrand: string;
   concept: CollaborationConcept;
+  versionHistory?: ConceptVersion[];
   forceExpandedAll?: boolean;
 }
 
@@ -18,16 +25,18 @@ type SectionKey =
   | 'alignment'
   | 'originality'
   | 'risks'
-  | 'evidence';
+  | 'evidence'
+  | 'history';
 
 /**
  * Separate, individually expandable Level-3 analytical sections for a Collaboration Card.
- * Keeps all 8 detailed dimensions collapsed by default until the user chooses to inspect
- * a specific dimension (or toggles Expand All).
+ * Keeps detailed analytical and provenance dimensions collapsed by default until the user
+ * chooses to inspect a specific dimension (or toggles Expand All).
  */
 export function ConceptCardDetailsAccordion({
   primaryBrand,
   concept,
+  versionHistory = [],
   forceExpandedAll = false,
 }: ConceptCardDetailsAccordionProps) {
   const [openSections, setOpenSections] = useState<Partial<Record<SectionKey, boolean>>>({});
@@ -43,6 +52,7 @@ export function ConceptCardDetailsAccordion({
         originality: true,
         risks: true,
         evidence: true,
+        history: true,
       });
     } else {
       setOpenSections({});
@@ -53,12 +63,24 @@ export function ConceptCardDetailsAccordion({
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
+  const effectivePrimaryBrand = getConceptPrimaryBrand(concept, primaryBrand);
   const sourceTotal =
     (concept.sources?.length || 0) + (concept.userEvidence?.length || 0);
   const conflictCount = concept.briefAlignmentCheck?.conflicts?.length || 0;
   const origStatus = concept.originalityAssessment?.searchStatus;
   const methodologyAttribution = getConceptMethodologyAttribution(concept);
-  const researchedBrands = [primaryBrand, concept.partnerBrand].filter(Boolean);
+  const researchedBrands = [effectivePrimaryBrand, concept.partnerBrand].filter(Boolean);
+  const contribs = countContributionsByActor(concept);
+  const mode = inferConceptIdeationMode(concept);
+  const originLabel =
+    mode === 'human-led'
+      ? 'Human-Led'
+      : mode === 'collaborative'
+        ? 'Collaborative'
+        : 'AI-Led';
+  const briefPartnerSummary = concept.briefSnapshot
+    ? formatPartnerPreferenceSummary(concept.briefSnapshot)
+    : null;
 
   const sections: Array<{
     key: SectionKey;
@@ -70,7 +92,7 @@ export function ConceptCardDetailsAccordion({
     {
       key: 'contributions',
       label: 'Partner Contributions',
-      meta: `${primaryBrand || 'Primary'} & ${concept.partnerBrand}`,
+      meta: `${effectivePrimaryBrand} & ${concept.partnerBrand}`,
       available: Boolean(
         concept.primaryBrandContribution || concept.partnerBrandContribution
       ),
@@ -78,7 +100,7 @@ export function ConceptCardDetailsAccordion({
         <div className="grid gap-3 sm:grid-cols-2 text-xs">
           <div>
             <div className="font-medium text-[var(--cf-gold-text)] mb-1">
-              {primaryBrand || 'Primary Brand'}
+              {effectivePrimaryBrand}
             </div>
             <p className="text-[var(--cf-text-secondary)] leading-relaxed">
               {concept.primaryBrandContribution}
@@ -173,7 +195,7 @@ export function ConceptCardDetailsAccordion({
             <div className="grid gap-2 sm:grid-cols-2">
               <div>
                 <span className="font-medium text-[var(--cf-text)]">
-                  {primaryBrand || 'Primary'} Distinctive Value:{' '}
+                  {effectivePrimaryBrand} Distinctive Value:{' '}
                 </span>
                 <span>{concept.partnerReplacementCheck.primaryDistinctiveValue}</span>
               </div>
@@ -415,6 +437,114 @@ export function ConceptCardDetailsAccordion({
         </div>
       ),
     },
+    {
+      key: 'history',
+      label: 'Concept History',
+      meta: `v${concept.versionNumber} · ${contribs.human}H / ${contribs.ai}AI`,
+      available: true,
+      render: () => (
+        <div
+          data-testid="concept-history-panel"
+          className="space-y-2.5 text-xs text-[var(--cf-text-secondary)]"
+        >
+          <div className="grid gap-2 sm:grid-cols-2">
+            <div>
+              <span className="font-medium text-[var(--cf-text)]">Revision: </span>
+              <span className="font-mono">v{concept.versionNumber}</span>
+              {concept.hasManualEdits && (
+                <span className="ml-1.5 text-[11px] text-[var(--cf-gold-text)]">
+                  (Manually edited)
+                </span>
+              )}
+            </div>
+            <div>
+              <span className="font-medium text-[var(--cf-text)]">Ideation Origin: </span>
+              <span>{originLabel}</span>
+            </div>
+            <div>
+              <span className="font-medium text-[var(--cf-text)]">Contributions: </span>
+              <span className="font-mono">
+                Human: {contribs.human} · AI: {contribs.ai}
+              </span>
+            </div>
+            <div>
+              <span className="font-medium text-[var(--cf-text)]">Brand Context: </span>
+              <span>
+                {effectivePrimaryBrand} × {concept.partnerBrand}
+              </span>
+            </div>
+          </div>
+
+          {concept.briefSnapshot && (
+            <div className="border-t border-[var(--cf-border)]/70 pt-2 space-y-1">
+              <div className="font-medium text-[var(--cf-text)]">
+                Originating Brief Context
+              </div>
+              {briefPartnerSummary && (
+                <div className="text-[11px] text-[var(--cf-text-muted)]">
+                  Partner scope: {briefPartnerSummary.label}
+                </div>
+              )}
+              {concept.briefSnapshot.businessObjective && (
+                <div className="text-[11px] text-[var(--cf-text-muted)]">
+                  Goal: {concept.briefSnapshot.businessObjective}
+                </div>
+              )}
+            </div>
+          )}
+
+          {concept.branchedFromConceptId && (
+            <div className="text-[11px] text-[var(--cf-gold-text)]">
+              Pivot Branch: branched from v{concept.branchedFromVersion || 1}
+            </div>
+          )}
+
+          {concept.contributions && concept.contributions.length > 0 && (
+            <div className="border-t border-[var(--cf-border)]/70 pt-2 space-y-1">
+              <div className="font-medium text-[var(--cf-text)]">
+                Provenance Log ({concept.contributions.length})
+              </div>
+              <ul className="space-y-1 text-[11px]">
+                {concept.contributions.map((entry) => (
+                  <li key={entry.id}>
+                    <span className="font-mono uppercase text-[var(--cf-gold-soft-text)]">
+                      [{entry.actor}]
+                    </span>{' '}
+                    <span>{entry.summary}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {versionHistory.length > 0 && (
+            <div className="border-t border-[var(--cf-border)]/70 pt-2 space-y-1">
+              <div className="font-medium text-[var(--cf-text)]">
+                Recorded Revisions ({versionHistory.length})
+              </div>
+              <ul className="space-y-1 text-[11px]">
+                {versionHistory.map((rev) => (
+                  <li key={`${rev.versionNumber}-${rev.timestamp}`}>
+                    <span className="font-mono text-[var(--cf-gold-text)]">
+                      v{rev.versionNumber}
+                    </span>{' '}
+                    <span className="text-[var(--cf-text-muted)]">
+                      ({rev.editType || 'revision'}
+                      {rev.actor ? ` · ${rev.actor}` : ''})
+                    </span>
+                    {rev.changeSummary ? `: ${rev.changeSummary}` : ''}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <div className="text-[10px] font-mono text-[var(--cf-text-muted)] pt-1 border-t border-[var(--cf-border)]/50">
+            Created {new Date(concept.createdAt).toLocaleString()}
+          </div>
+        </div>
+      ),
+    },
   ];
 
   const visibleSections = sections.filter((s) => s.available);
@@ -450,6 +580,7 @@ export function ConceptCardDetailsAccordion({
             <div key={sec.key}>
               <button
                 type="button"
+                data-testid={sec.key === 'history' ? 'concept-history-toggle' : undefined}
                 aria-expanded={isOpen}
                 onClick={() => toggle(sec.key)}
                 className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-xs hover:bg-[var(--cf-surface)] transition-colors"

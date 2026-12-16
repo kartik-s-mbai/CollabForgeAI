@@ -15,6 +15,7 @@ import {
   exportExperimentsToCsv,
   mergeImportedHumanRatings,
   migrateSessionState,
+  SESSION_SCHEMA_VERSION,
 } from '../utils/storage.ts';
 import { SAMPLE_BUSINESS_BRIEF } from './sampleBrief.ts';
 import type {
@@ -252,7 +253,7 @@ test('migrateSessionState upgrades legacy sessions with V2 defaults', () => {
     ],
   });
 
-  assert.equal(migrated.schemaVersion, '2.0.0');
+  assert.equal(migrated.schemaVersion, SESSION_SCHEMA_VERSION);
   assert.equal(typeof migrated.brief.timeRequirements, 'string');
   assert.equal(migrated.experimentRuns[0].status, 'success');
   assert.equal(migrated.experimentRuns[0].experimentScope, 'full-platform');

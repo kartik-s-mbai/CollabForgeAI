@@ -13,6 +13,13 @@ import {
   parseStandardizedBriefJson,
   STANDARDIZED_BRIEFS_STORAGE_KEY,
 } from '../core/experimentPacks';
+import {
+  computeBriefFingerprint,
+  createBriefSnapshot,
+  createSessionId,
+  stampConceptContext,
+  upsertSessionRecord,
+} from '../core/sessionContext';
 import { calculateEvaluationScores } from '../core/scoring';
 import { normalizeLegacySourceCategory } from '../core/sources';
 import type {
@@ -21,12 +28,14 @@ import type {
   ExperimentRun,
   GroundedSource,
   HumanBlindEvaluation,
+  SavedSessionRecord,
   SessionState,
   StandardizedExperimentalBrief,
 } from '../core/types';
 
 export const SESSION_STORAGE_KEY = 'collabforge_ai_session_v1';
-export const SESSION_SCHEMA_VERSION = '2.0.0';
+export const SESSION_HISTORY_STORAGE_KEY = 'collabforge_ai_session_history_v1';
+export const SESSION_SCHEMA_VERSION = '2.1.0';
 
 function normalizeStoredSources(sources?: GroundedSource[]): GroundedSource[] {
   if (!Array.isArray(sources)) return [];
@@ -64,11 +73,15 @@ function normalizeStoredEvaluation(evalItem: ConceptEvaluation): ConceptEvaluati
 }
 
 export function createInitialSessionState(): SessionState {
+  const brief = createEmptyBrief();
   return {
     schemaVersion: SESSION_SCHEMA_VERSION,
+    sessionId: createSessionId(),
+    briefId: computeBriefFingerprint(brief),
+    committedPrimaryBrand: undefined,
     lastUpdated: new Date().toISOString(),
     activeModule: 'brand-intelligence',
-    brief: createEmptyBrief(),
+    brief,
     discoveryQuestions: [],
     brandProfile: null,
     selectedTechniques: ['adaptive-combined'],
@@ -145,21 +158,50 @@ export function migrateSessionState(parsed: Partial<SessionState>): SessionState
       ? parsed.suggestedPartner.trim()
       : activeBriefPartner;
 
+  const migratedSessionId =
+    typeof parsed.sessionId === 'string' && parsed.sessionId.trim().length > 0
+      ? parsed.sessionId.trim()
+      : base.sessionId;
+  const migratedBriefId = computeBriefFingerprint(migratedBrief);
+  const migratedCommittedBrand =
+    typeof parsed.committedPrimaryBrand === 'string' &&
+    parsed.committedPrimaryBrand.trim().length > 0
+      ? parsed.committedPrimaryBrand.trim()
+      : migratedBrief.primaryBrand.trim() || undefined;
+
+  const migratedConcepts = Array.isArray(parsed.concepts)
+    ? parsed.concepts.map((c) =>
+        stampConceptContext(normalizeStoredConcept(c), {
+          brief: c.briefSnapshot || createBriefSnapshot(migratedBrief),
+          sessionId: migratedSessionId,
+          briefId: c.briefId || migratedBriefId,
+        })
+      )
+    : [];
+
   return {
     ...base,
     ...parsed,
     schemaVersion: SESSION_SCHEMA_VERSION,
+    sessionId: migratedSessionId,
+    briefId: migratedBriefId,
+    committedPrimaryBrand: migratedCommittedBrand,
     brief: migratedBrief,
     suggestedPartner: migratedSuggestedPartner,
     brandProfile: parsed.brandProfile
       ? {
           ...parsed.brandProfile,
+          primaryBrand:
+            parsed.brandProfile.primaryBrand ||
+            migratedCommittedBrand ||
+            migratedBrief.primaryBrand.trim() ||
+            undefined,
+          sessionId: parsed.brandProfile.sessionId || migratedSessionId,
+          briefId: parsed.brandProfile.briefId || migratedBriefId,
           sources: normalizeStoredSources(parsed.brandProfile.sources),
         }
       : null,
-    concepts: Array.isArray(parsed.concepts)
-      ? parsed.concepts.map((c) => normalizeStoredConcept(c))
-      : [],
+    concepts: migratedConcepts,
     evaluations: normalizedEvaluations,
     evaluationHistory: normalizedEvalHistory,
     criterionWeights: {
@@ -200,6 +242,57 @@ export function saveSessionToStorage(session: SessionState): void {
 export function clearSessionStorage(): void {
   try {
     window.localStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadSessionHistory(): SavedSessionRecord[] {
+  try {
+    const raw = window.localStorage.getItem(SESSION_HISTORY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const valid: SavedSessionRecord[] = [];
+    for (const item of parsed) {
+      if (item && typeof item === 'object' && item.state && item.state.brief) {
+        const migrated = migrateSessionState(item.state);
+        valid.push({
+          ...item,
+          sessionId: migrated.sessionId,
+          state: migrated,
+        });
+      }
+    }
+    return valid;
+  } catch {
+    return [];
+  }
+}
+
+export function saveSessionHistory(records: SavedSessionRecord[]): void {
+  try {
+    window.localStorage.setItem(
+      SESSION_HISTORY_STORAGE_KEY,
+      JSON.stringify(records)
+    );
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function persistSessionInHistory(
+  existing: SavedSessionRecord[],
+  session: SessionState
+): SavedSessionRecord[] {
+  const next = upsertSessionRecord(existing, session);
+  saveSessionHistory(next);
+  return next;
+}
+
+export function clearSessionHistory(): void {
+  try {
+    window.localStorage.removeItem(SESSION_HISTORY_STORAGE_KEY);
   } catch {
     // Ignore
   }

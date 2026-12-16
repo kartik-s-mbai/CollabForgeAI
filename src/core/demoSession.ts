@@ -2,6 +2,10 @@ import { DEFAULT_CRITERION_WEIGHTS, EVALUATION_RUBRIC } from './rubric.ts';
 import { createEvaluationHistoryEntry } from './evaluationHistory.ts';
 import { calculateEvaluationScores } from './scoring.ts';
 import { SAMPLE_BUSINESS_BRIEF } from './sampleBrief.ts';
+import {
+  computeBriefFingerprint,
+  stampConceptContext,
+} from './sessionContext.ts';
 import type {
   BrandIntelligenceProfile,
   CollaborationConcept,
@@ -13,8 +17,13 @@ import type {
 
 const DEMO_TIMESTAMP_V1 = '2026-12-01T09:15:00.000Z';
 const DEMO_TIMESTAMP = '2026-12-01T10:00:00.000Z';
+const DEMO_SESSION_ID = 'demo-aesop-session';
+const DEMO_BRIEF_ID = computeBriefFingerprint(SAMPLE_BUSINESS_BRIEF);
 
 const DEMO_BRAND_PROFILE: BrandIntelligenceProfile = {
+  primaryBrand: SAMPLE_BUSINESS_BRIEF.primaryBrand,
+  sessionId: DEMO_SESSION_ID,
+  briefId: DEMO_BRIEF_ID,
   confirmed: true,
   origin: 'human-authored',
   hasManualEdits: false,
@@ -809,6 +818,10 @@ function buildDemoEvaluation(concept: CollaborationConcept): ConceptEvaluation {
 
   return {
     conceptId: concept.id,
+    primaryBrand: concept.primaryBrand || SAMPLE_BUSINESS_BRIEF.primaryBrand,
+    partnerBrand: concept.partnerBrand,
+    sessionId: DEMO_SESSION_ID,
+    briefId: DEMO_BRIEF_ID,
     versionNumber: concept.versionNumber,
     evaluatedAt: DEMO_TIMESTAMP,
     modelUsed: 'Saved Classroom Demonstration Snapshot (Not Live Search)',
@@ -1109,8 +1122,17 @@ function buildDemoPrototype(concept: CollaborationConcept): ConceptPrototype {
 }
 
 export function createSavedDemoSession(): SessionState {
-  const featuredV1 = DEMO_CONCEPTS[0];
-  const featuredV2: CollaborationConcept = {
+  const demoBrief = { ...SAMPLE_BUSINESS_BRIEF };
+  const stampDemo = (c: CollaborationConcept) =>
+    stampConceptContext(c, {
+      brief: demoBrief,
+      sessionId: DEMO_SESSION_ID,
+      briefId: DEMO_BRIEF_ID,
+      forceOverwrite: true,
+    });
+
+  const featuredV1 = stampDemo(DEMO_CONCEPTS[0]);
+  const featuredV2: CollaborationConcept = stampDemo({
     ...featuredV1,
     versionNumber: 2,
     description:
@@ -1120,7 +1142,7 @@ export function createSavedDemoSession(): SessionState {
       'Partner wholesale margin split and minimum finish batch MOQs remain unverified.',
       'Separate regional botanical liquid shipping required alongside audio hardware distribution.',
     ],
-  };
+  });
 
   const evalV1Base = buildDemoEvaluation(featuredV1);
   // Illustrative v1 snapshot before feasibility scoping refinement (resourceRequirements 1 -> 2, implementationBarriers 1 -> 2)
@@ -1149,7 +1171,13 @@ export function createSavedDemoSession(): SessionState {
   };
 
   const evalV2 = buildDemoEvaluation(featuredV2);
-  const prototype = buildDemoPrototype(featuredV2);
+  const prototype: ConceptPrototype = {
+    ...buildDemoPrototype(featuredV2),
+    primaryBrand: SAMPLE_BUSINESS_BRIEF.primaryBrand,
+    partnerBrand: featuredV2.partnerBrand,
+    sessionId: DEMO_SESSION_ID,
+    briefId: DEMO_BRIEF_ID,
+  };
   const demoScore = calculateEvaluationScores(evalV2.criteria, DEFAULT_CRITERION_WEIGHTS);
   const provText =
     demoScore.provisionalWeightedIndex !== null
@@ -1158,7 +1186,7 @@ export function createSavedDemoSession(): SessionState {
 
   const conceptsPortfolio: CollaborationConcept[] = [
     featuredV2,
-    ...DEMO_CONCEPTS.slice(1),
+    ...DEMO_CONCEPTS.slice(1).map(stampDemo),
   ];
 
   const evalHistoryV1 = createEvaluationHistoryEntry({
@@ -1177,10 +1205,13 @@ export function createSavedDemoSession(): SessionState {
   });
 
   return {
-    schemaVersion: '2.0.0',
+    schemaVersion: '2.1.0',
+    sessionId: DEMO_SESSION_ID,
+    briefId: DEMO_BRIEF_ID,
+    committedPrimaryBrand: SAMPLE_BUSINESS_BRIEF.primaryBrand,
     lastUpdated: new Date().toISOString(),
     activeModule: 'collaboration-engine',
-    brief: { ...SAMPLE_BUSINESS_BRIEF },
+    brief: demoBrief,
     discoveryQuestions: [
       {
         id: 'demo-q-1',

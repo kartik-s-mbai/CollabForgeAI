@@ -170,6 +170,9 @@ export interface StrategicContradiction {
 }
 
 export interface BrandIntelligenceProfile {
+  primaryBrand?: string;
+  sessionId?: string;
+  briefId?: string;
   confirmed: boolean;
   origin?: 'ai-researched' | 'human-authored' | 'hybrid';
   hasManualEdits?: boolean;
@@ -218,7 +221,11 @@ export interface CollaborationConcept {
   isHypothetical: true;
   sourceOrigin: 'ai-generated' | 'human-supplied' | 'collaborative';
   ideationMode?: IdeationMode;
+  primaryBrand?: string;
   partnerBrand: string;
+  sessionId?: string;
+  briefId?: string;
+  briefSnapshot?: BusinessBrief;
   conceptName: string;
   collaborationType: Exclude<CollaborationType, 'open'>;
   riskTier: RiskTier;
@@ -349,6 +356,10 @@ export interface CriterionLinkedFinding {
 
 export interface ConceptEvaluation {
   conceptId: string;
+  primaryBrand?: string;
+  partnerBrand?: string;
+  sessionId?: string;
+  briefId?: string;
   versionNumber: number;
   evaluatedAt: string;
   modelUsed: string;
@@ -469,6 +480,10 @@ export interface GeoOpportunityPlan {
 
 export interface ConceptPrototype {
   conceptId: string;
+  primaryBrand?: string;
+  partnerBrand?: string;
+  sessionId?: string;
+  briefId?: string;
   versionNumber: number;
   generatedAt: string;
   modelUsed: string;
@@ -686,6 +701,9 @@ export interface MergedRatingPackAnalysis {
 
 export interface SessionState {
   schemaVersion: string;
+  sessionId: string;
+  briefId: string;
+  committedPrimaryBrand?: string;
   lastUpdated: string;
   activeModule: ModuleId;
   activeStandardizedBrief?: {
@@ -713,6 +731,18 @@ export interface SessionState {
   demoGeneratedAt?: string;
 }
 
+export interface SavedSessionRecord {
+  sessionId: string;
+  title: string;
+  primaryBrand: string;
+  preferredPartner: string;
+  savedAt: string;
+  conceptCount: number;
+  evaluationCount: number;
+  isDemoSession?: boolean;
+  state: SessionState;
+}
+
 export interface ApiErrorPayload {
   error: string;
   code:
@@ -727,6 +757,7 @@ export interface ApiErrorPayload {
     | 'MALFORMED_AI_OUTPUT'
     | 'UNAUTHORIZED'
     | 'NETWORK_ERROR'
+    | 'ABORTED'
     | 'INTERNAL_ERROR';
   retryable: boolean;
   retryAfterSec?: number;
