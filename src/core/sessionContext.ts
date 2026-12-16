@@ -1,4 +1,8 @@
 import {
+  getBusinessSizeShortLabel,
+  normalizeBusinessSize,
+} from './businessProfile.ts';
+import {
   doesPartnerMatchPreferred,
   formatPartnerPreferenceSummary,
   getActivePreferredPartner,
@@ -43,8 +47,12 @@ export function computeBriefFingerprint(brief: BusinessBrief): string {
     brief.geographicMarketUnknown
       ? '__unknown__'
       : (brief.geographicMarket || '').trim().toLowerCase().replace(/\s+/g, ' '),
+    normalizeBusinessSize(brief.businessSize),
     (brief.budgetRange || '').trim().toLowerCase().replace(/\s+/g, ' '),
     brief.budgetFlexibility || 'unknown',
+    (brief.availableResources || '').trim().toLowerCase().replace(/\s+/g, ' '),
+    (brief.operationalConstraints || '').trim().toLowerCase().replace(/\s+/g, ' '),
+    (brief.manualBusinessOverview || '').trim().toLowerCase().replace(/\s+/g, ' '),
     (brief.timeRequirements || '').trim().toLowerCase().replace(/\s+/g, ' '),
     brief.riskTolerance || 'balanced',
     brief.collaborationType || 'open',
@@ -78,8 +86,12 @@ export function createBriefSnapshot(brief: BusinessBrief): BusinessBrief {
     targetAudienceUnknown: brief.targetAudienceUnknown,
     geographicMarket: brief.geographicMarket,
     geographicMarketUnknown: brief.geographicMarketUnknown,
+    businessSize: normalizeBusinessSize(brief.businessSize),
     budgetRange: brief.budgetRange,
     budgetFlexibility: brief.budgetFlexibility,
+    availableResources: brief.availableResources || '',
+    operationalConstraints: brief.operationalConstraints || '',
+    manualBusinessOverview: brief.manualBusinessOverview || '',
     timeRequirements: brief.timeRequirements || '',
     riskTolerance: brief.riskTolerance,
     collaborationType: brief.collaborationType,
@@ -264,12 +276,41 @@ export function summarizeBriefDifferences(
     diffs.push('Target market updated');
   }
 
+  const oldSize = normalizeBusinessSize(originalBrief.businessSize);
+  const newSize = normalizeBusinessSize(currentBrief.businessSize);
+  if (oldSize !== newSize) {
+    diffs.push(
+      `Business size: ${getBusinessSizeShortLabel(oldSize) || 'Unspecified'} -> ${getBusinessSizeShortLabel(newSize) || 'Unspecified'}`
+    );
+  }
+
   if (
     (originalBrief.budgetRange || '').trim().toLowerCase() !==
       (currentBrief.budgetRange || '').trim().toLowerCase() ||
     originalBrief.budgetFlexibility !== currentBrief.budgetFlexibility
   ) {
     diffs.push('Budget constraints updated');
+  }
+
+  if (
+    (originalBrief.availableResources || '').trim().toLowerCase() !==
+    (currentBrief.availableResources || '').trim().toLowerCase()
+  ) {
+    diffs.push('Available resources updated');
+  }
+
+  if (
+    (originalBrief.operationalConstraints || '').trim().toLowerCase() !==
+    (currentBrief.operationalConstraints || '').trim().toLowerCase()
+  ) {
+    diffs.push('Operational constraints updated');
+  }
+
+  if (
+    (originalBrief.manualBusinessOverview || '').trim().toLowerCase() !==
+    (currentBrief.manualBusinessOverview || '').trim().toLowerCase()
+  ) {
+    diffs.push('Manual business overview updated');
   }
 
   if (

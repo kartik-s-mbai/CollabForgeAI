@@ -49,7 +49,7 @@ export const EVALUATION_RUBRIC: CriterionRubricDefinition[] = [
     label: 'Brand Compatibility',
     defaultWeight: 25,
     description:
-      'Strategic alignment of brand positioning, complementarity of real organizational capabilities, and audience overlap or bridgeability.',
+      'Strategic alignment of brand positioning, complementarity of real organizational capabilities, and audience overlap or bridgeability. Limited public online visibility is treated as insufficient evidence (N/A), never penalized as negative compatibility.',
     subcriteria: [
       {
         id: 'identityAlignment',
@@ -62,7 +62,7 @@ export const EVALUATION_RUBRIC: CriterionRubricDefinition[] = [
           '2': 'Acceptable thematic alignment with minor positioning gaps requiring careful messaging guardrails.',
           '3': 'Strong alignment of brand ethos, quality standards, and cultural codes supported by documented brand positioning.',
           '4': 'Exceptional mutual reinforcement where verified brand philosophies and equity codes elevate both partners symmetrically.',
-          NA: 'Insufficient verified information on one or both brands’ current positioning or non-negotiable values.',
+          NA: 'Insufficient verified or user-provided information on one or both brands’ positioning or values; limited online visibility must be marked N/A rather than scored negatively.',
         },
       },
       {
@@ -76,7 +76,7 @@ export const EVALUATION_RUBRIC: CriterionRubricDefinition[] = [
           '2': 'Modest complementarity in one domain (e.g., co-marketing), though core product/service execution remains largely single-sided.',
           '3': 'Clear evidence of distinct complementary capabilities (e.g., material R&D paired with specialized experiential retail).',
           '4': 'Exceptional bilateral capability synergy supported by concrete operational assets enabling an offering neither could build independently.',
-          NA: 'Insufficient evidence regarding the partner’s actual manufacturing, technical, or operational capabilities.',
+          NA: 'Insufficient public or user-provided evidence regarding one or both partners’ actual operational capabilities; missing public coverage must not be scored as negative complementarity.',
         },
       },
       {
@@ -90,7 +90,7 @@ export const EVALUATION_RUBRIC: CriterionRubricDefinition[] = [
           '2': 'Partial demographic or psychographic adjacency, though meaningful education or repositioning is needed to convert the secondary audience.',
           '3': 'Strong psychographic and lifestyle affinity across both customer bases with documented purchase/cultural overlap.',
           '4': 'Exceptional shared or mutually aspirational audience ecosystem corroborated by consumer behavior or past category crossovers.',
-          NA: 'Target audience was marked unknown and insufficient market evidence was retrieved for audience overlap.',
+          NA: 'Target audience was marked unknown or public audience evidence is limited; insufficient visibility must be marked N/A rather than penalized as poor audience fit.',
         },
       },
     ],
@@ -202,48 +202,48 @@ export const EVALUATION_RUBRIC: CriterionRubricDefinition[] = [
     label: 'Feasibility',
     defaultWeight: 15,
     description:
-      'Access to required capabilities (directly or via licensing/outsourcing), budget realism, and operational or regulatory execution barriers.',
+      'Access to required capabilities (directly or via partners/vendors), alignment with stated business size, budget, and available resources, and realism against operational constraints.',
     subcriteria: [
       {
         id: 'capabilityAccess',
         label: 'Existing or obtainable organizational capabilities',
         description:
-          'Whether the partners possess (or can realistically obtain via licensing, co-development, or third-party vendors) the capabilities needed.',
+          'Whether the partners possess (or can realistically obtain via partner leverage, licensing, co-development, or specialist vendors) the capabilities needed given stated business size and available resources.',
         anchors: {
           '0': 'Requires unproven scientific breakthroughs or fundamentally inaccessible regulatory licenses.',
           '1': 'Major capability gaps across core functions with unclear or prohibitive outsourcing pathways.',
-          '2': 'Notable capability gaps exist, but plausible licensing, contract manufacturing, or specialist vendor pathways are identifiable.',
-          '3': 'Majority of required capabilities already exist in-house across the two partners, with manageable external sourcing.',
-          '4': 'Exceptional operational readiness: verified in-house infrastructure of both partners covers virtually all execution needs.',
-          NA: 'Insufficient operational visibility into partners’ production or service delivery capabilities.',
+          '2': 'Notable capability gaps exist relative to stated resources, but plausible partner support, licensing, contract manufacturing, or specialist vendor pathways are identifiable.',
+          '3': 'Majority of required capabilities already exist across the two partners or stated available resources, with manageable external sourcing.',
+          '4': 'Exceptional operational readiness: verified or stated in-house infrastructure of both partners covers virtually all execution needs.',
+          NA: 'Insufficient public or user-provided operational visibility into partners’ production or service delivery capabilities.',
         },
       },
       {
         id: 'resourceRequirements',
         label: 'Resource and budget requirements',
         description:
-          'Alignment of estimated capital, R&D, inventory, and marketing demands with the user’s stated budget range and flexibility.',
+          'Alignment of estimated capital, R&D, staffing, inventory, and marketing demands with the user’s stated business size, budget range, flexibility, and available resources.',
         anchors: {
-          '0': 'Resource requirements exceed stated budget constraints by an order of magnitude with no phased MVP option.',
-          '1': 'Likely over-budget unless scope is severely stripped back; high fixed capital exposure.',
-          '2': 'Stretches stated budget parameters, requiring disciplined pilot scoping or shared partner cost underwriting.',
-          '3': 'Realistic fit within stated budget and flexibility using standard co-funded partnership structures.',
-          '4': 'Exceptional capital efficiency utilizing existing channels/inventory with minimal incremental fixed outlay.',
-          NA: 'Budget range and flexibility were left unknown and cost benchmarks could not be verified.',
+          '0': 'Resource requirements exceed stated budget and capacity constraints by an order of magnitude with no phased MVP option.',
+          '1': 'Likely over-budget or beyond team capacity unless scope is severely stripped back; high fixed capital exposure.',
+          '2': 'Stretches stated budget or resource parameters, requiring disciplined pilot scoping, external funding, or shared partner cost underwriting.',
+          '3': 'Realistic fit within stated business size, available resources, and budget parameters using practical or co-funded partnership structures.',
+          '4': 'Exceptional capital efficiency utilizing existing channels, team capacity, or inventory with minimal incremental fixed outlay.',
+          NA: 'Budget range, business size, and available resources were left unspecified and cost benchmarks could not be verified.',
         },
       },
       {
         id: 'implementationBarriers',
         label: 'Implementation barriers',
         description:
-          'Severity of supply chain, legal/IP, regulatory, retail integration, and timeline complexity.',
+          'Severity of supply chain, legal/IP, regulatory, fulfillment, bandwidth, retail integration, and timeline complexity relative to stated operational constraints.',
         anchors: {
-          '0': 'Severe regulatory prohibitions, IP conflicts, or insurmountable cross-border compliance barriers.',
-          '1': 'High multi-party coordination complexity, long lead times, and fragile supply dependencies.',
-          '2': 'Moderate legal, supply-chain, or operational friction requiring dedicated governance and staged rollout.',
-          '3': 'Manageable execution hurdles typical of commercial brand partnerships with clear mitigation pathways.',
+          '0': 'Severe regulatory prohibitions, IP conflicts, or insurmountable cross-border compliance or capacity barriers.',
+          '1': 'High multi-party coordination complexity, long lead times, or fragile supply dependencies that directly conflict with stated operational constraints.',
+          '2': 'Moderate legal, supply-chain, bandwidth, or operational friction requiring dedicated governance and staged rollout.',
+          '3': 'Manageable execution hurdles aligned with stated operational constraints and clear mitigation pathways.',
           '4': 'Exceptional execution simplicity with minimal regulatory friction and straightforward operational integration.',
-          NA: 'Insufficient geographic or regulatory detail to assess execution barriers responsibly.',
+          NA: 'Insufficient geographic, regulatory, or operational constraint detail to assess execution barriers responsibly.',
         },
       },
     ],
@@ -304,7 +304,7 @@ export const EVALUATION_RUBRIC: CriterionRubricDefinition[] = [
     label: 'GEO Potential',
     defaultWeight: 10,
     description:
-      'Hypothetical Generative Engine Optimization potential: alignment with consumer discovery queries, distinctive brand associations, and credible information assets. Does not claim measured AI visibility.',
+      'Hypothetical Generative Engine Optimization potential: alignment with consumer discovery queries, distinctive brand associations, and credible information assets. Strictly hypothetical; does not promise or guarantee improved search or AI visibility.',
     subcriteria: [
       {
         id: 'discoveryQueryRelevance',

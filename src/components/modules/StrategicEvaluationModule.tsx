@@ -1127,7 +1127,7 @@ export function StrategicEvaluationModule({
                   <span>(Sum ÷ 12) × 100</span>
                   <ContextualHint
                     label="GEO Potential definition"
-                    detail="GEO Potential evaluates how discoverable the partnership could be in AI answer engines (e.g., discovery queries & citable documentation). It is a secondary hypothesis, not measured traffic."
+                    detail="GEO Potential evaluates hypothetical discoverability and citation readiness in AI answer engines. It does not promise or guarantee improved search rankings or AI visibility."
                   />
                 </div>
               </div>
@@ -1873,6 +1873,38 @@ export function StrategicEvaluationModule({
                 </div>
               ) : (
                 <>
+                  <div
+                    data-testid="evidence-provenance-legend"
+                    className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-4 py-3 text-[11px] text-[var(--cf-text-secondary)] space-y-1.5"
+                  >
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                      <span className="font-medium text-[var(--cf-text)]">
+                        Evidence Provenance:
+                      </span>
+                      <span>
+                        <strong className="font-medium text-[var(--cf-ok-text)]">
+                          Verified Web ([SRC-n])
+                        </strong>{' '}
+                        = independent Google Search sources
+                      </span>
+                      <span>
+                        <strong className="font-medium text-[var(--cf-gold-soft-text)]">
+                          User-Provided
+                        </strong>{' '}
+                        = manual business context &amp; insights
+                      </span>
+                      <span>
+                        <strong className="font-medium text-[var(--cf-warn-text)]">
+                          AI Inference / Assumed
+                        </strong>{' '}
+                        = unverified hypothesis
+                      </span>
+                    </div>
+                    <p className="text-[var(--cf-text-muted)]">
+                      Insufficient evidence is distinct from negative evidence: limited online visibility for SMEs or emerging brands is marked N/A rather than reducing Brand Compatibility, while high scores (3 to 4) remain reserved for corroborated evidence.
+                    </p>
+                  </div>
+
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <p className="text-xs text-[var(--cf-text-muted)]">
                       Summary-first audit: concise subcriterion reasoning shows first;

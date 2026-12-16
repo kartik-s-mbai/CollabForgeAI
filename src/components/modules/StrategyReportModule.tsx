@@ -17,6 +17,10 @@ import {
   IDEATION_MODE_METADATA,
   TECHNIQUE_METADATA,
 } from '../../core/rubric';
+import {
+  getBusinessSizeLabel,
+  getBusinessSizeShortLabel,
+} from '../../core/businessProfile';
 import { formatPartnerPreferenceSummary } from '../../core/partnerPreference';
 import { buildConsecutiveReportSections } from '../../core/reportSections';
 import { calculateEvaluationScores, roundDisplayScore } from '../../core/scoring';
@@ -396,10 +400,24 @@ export function StrategyReportModule({
       `- Objective: ${session.brief.businessObjective}`,
       `- Target Audience: ${session.brief.targetAudienceUnknown ? 'Unknown' : session.brief.targetAudience}`,
       `- Geographic Market: ${session.brief.geographicMarketUnknown ? 'Unknown' : session.brief.geographicMarket}`,
-      `- Budget: ${session.brief.budgetRange || 'Unknown'} (${session.brief.budgetFlexibility})`,
+      ...(getBusinessSizeLabel(session.brief.businessSize)
+        ? [`- Business Size: ${getBusinessSizeLabel(session.brief.businessSize)}`]
+        : []),
+      `- Estimated Collaboration Budget: ${session.brief.budgetRange || 'Unknown'} (${session.brief.budgetFlexibility})`,
+      ...(session.brief.availableResources?.trim()
+        ? [`- Available Resources: ${session.brief.availableResources.trim()}`]
+        : []),
+      ...(session.brief.operationalConstraints?.trim()
+        ? [`- Operational Constraints: ${session.brief.operationalConstraints.trim()}`]
+        : []),
       `- Time Requirements: ${session.brief.timeRequirements || 'Unspecified'}`,
       `- Risk Tolerance: ${session.brief.riskTolerance}`,
       `- Constraints: ${session.brief.brandValuesAndConstraints}`,
+      ...(session.brief.manualBusinessOverview?.trim()
+        ? [
+            `- User-Provided Business Overview (distinct from verified web citations): ${session.brief.manualBusinessOverview.trim()}`,
+          ]
+        : []),
       '',
       `## ${numConcept}. Selected Collaboration Concept (Hypothetical)`,
       selectedConcept && selectedAttr
@@ -790,10 +808,12 @@ export function StrategyReportModule({
           <div id="brief-section" className="scroll-mt-6">
             {(() => {
               const briefPartnerSummary = formatPartnerPreferenceSummary(session.brief);
+              const businessSizeShort = getBusinessSizeShortLabel(session.brief.businessSize);
+              const businessSizeFull = getBusinessSizeLabel(session.brief.businessSize);
               return (
                 <ExpandablePanel
                   title={`${sectionNumberOf('brief')}. Confirmed Business Brief & Constraints`}
-                  subtitle={`${session.brief.primaryBrand || 'Brand'}${briefPartnerSummary.activePartner ? ` × ${briefPartnerSummary.activePartner} (${briefPartnerSummary.shortLabel})` : ''} · ${session.brief.riskTolerance} risk · ${session.brief.budgetRange || 'Budget open'}${session.brief.timeRequirements ? ` · Timeline: ${session.brief.timeRequirements}` : ''}`}
+                  subtitle={`${session.brief.primaryBrand || 'Brand'}${businessSizeShort ? ` (${businessSizeShort})` : ''}${briefPartnerSummary.activePartner ? ` × ${briefPartnerSummary.activePartner} (${briefPartnerSummary.shortLabel})` : ''} · ${session.brief.riskTolerance} risk · ${session.brief.budgetRange || 'Budget open'}${session.brief.timeRequirements ? ` · Timeline: ${session.brief.timeRequirements}` : ''}`}
                   open={isSectionOpen('brief')}
                   onOpenChange={(next) => setSectionOpen('brief', next)}
                 >
@@ -829,9 +849,12 @@ export function StrategyReportModule({
                     </div>
                     <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4">
                       <dt className="text-[var(--cf-gold-text)] font-medium mb-1">
-                        Budget, Timeline &amp; Risk Posture
+                        {businessSizeFull
+                          ? 'Business Size, Budget & Risk Posture'
+                          : 'Budget, Timeline & Risk Posture'}
                       </dt>
                       <dd className="text-[var(--cf-text)] leading-relaxed">
+                        {businessSizeFull ? `${businessSizeFull} · ` : ''}
                         {session.brief.budgetRange || 'Unknown'} ({session.brief.budgetFlexibility}) · Risk:{' '}
                         {session.brief.riskTolerance} · Format: {session.brief.collaborationType}
                         {session.brief.timeRequirements
@@ -839,6 +862,50 @@ export function StrategyReportModule({
                           : ''}
                       </dd>
                     </div>
+                    {(session.brief.availableResources?.trim() ||
+                      session.brief.operationalConstraints?.trim()) && (
+                      <>
+                        {session.brief.availableResources?.trim() && (
+                          <div
+                            data-testid="report-available-resources"
+                            className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4"
+                          >
+                            <dt className="text-[var(--cf-gold-text)] font-medium mb-1">
+                              Available Resources &amp; Capabilities
+                            </dt>
+                            <dd className="text-[var(--cf-text)] leading-relaxed">
+                              {session.brief.availableResources}
+                            </dd>
+                          </div>
+                        )}
+                        {session.brief.operationalConstraints?.trim() && (
+                          <div
+                            data-testid="report-operational-constraints"
+                            className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4"
+                          >
+                            <dt className="text-[var(--cf-gold-text)] font-medium mb-1">
+                              Operational Constraints
+                            </dt>
+                            <dd className="text-[var(--cf-text)] leading-relaxed">
+                              {session.brief.operationalConstraints}
+                            </dd>
+                          </div>
+                        )}
+                      </>
+                    )}
+                    {session.brief.manualBusinessOverview?.trim() && (
+                      <div
+                        data-testid="report-manual-business-overview"
+                        className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 sm:col-span-2"
+                      >
+                        <dt className="text-[var(--cf-gold-soft-text)] font-medium mb-1">
+                          User-Provided Business Information (Distinct from Verified Web Sources)
+                        </dt>
+                        <dd className="text-[var(--cf-text)] leading-relaxed">
+                          {session.brief.manualBusinessOverview}
+                        </dd>
+                      </div>
+                    )}
                     <div className="print-subtle-box border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-4 sm:col-span-2">
                       <dt className="text-[var(--cf-gold-text)] font-medium mb-1">
                         Brand Values &amp; Non-Negotiables
@@ -1421,7 +1488,8 @@ export function StrategyReportModule({
                     proposals generated or assisted by AI. Criterion weights (25/20/20/15/10/10
                     default) are configurable design parameters, not empirically calibrated
                     predictors of market return. GEO opportunities are unmeasured hypotheses
-                    requiring post-launch generative search auditing.
+                    requiring post-launch generative search auditing and do not guarantee
+                    improved search or AI visibility.
                   </p>
                 </div>
               </div>

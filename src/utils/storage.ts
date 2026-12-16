@@ -146,6 +146,16 @@ export function migrateSessionState(parsed: Partial<SessionState>): SessionState
       parsed.brief?.preferredPartnerMode === 'explore-alternatives'
         ? ('explore-alternatives' as const)
         : ('preferred-only' as const),
+    businessSize:
+      parsed.brief?.businessSize === 'solo-micro' ||
+      parsed.brief?.businessSize === 'small' ||
+      parsed.brief?.businessSize === 'medium' ||
+      parsed.brief?.businessSize === 'large-enterprise'
+        ? parsed.brief.businessSize
+        : ('' as const),
+    availableResources: parsed.brief?.availableResources ?? '',
+    operationalConstraints: parsed.brief?.operationalConstraints ?? '',
+    manualBusinessOverview: parsed.brief?.manualBusinessOverview ?? '',
     timeRequirements: parsed.brief?.timeRequirements ?? '',
   };
 

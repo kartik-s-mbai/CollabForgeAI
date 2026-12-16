@@ -132,6 +132,13 @@ export interface EvidenceClaim {
 
 export type PartnerPreferenceMode = 'preferred-only' | 'explore-alternatives';
 
+export type BusinessSize =
+  | ''
+  | 'solo-micro'
+  | 'small'
+  | 'medium'
+  | 'large-enterprise';
+
 export interface BusinessBrief {
   primaryBrand: string;
   preferredPartner: string;
@@ -142,8 +149,12 @@ export interface BusinessBrief {
   targetAudienceUnknown: boolean;
   geographicMarket: string;
   geographicMarketUnknown: boolean;
+  businessSize?: BusinessSize;
   budgetRange: string;
   budgetFlexibility: 'strict' | 'moderate' | 'flexible' | 'unknown';
+  availableResources?: string;
+  operationalConstraints?: string;
+  manualBusinessOverview?: string;
   timeRequirements?: string;
   riskTolerance: RiskTolerance;
   collaborationType: CollaborationType;
@@ -247,6 +258,7 @@ export interface CollaborationConcept {
   briefConflictsAcknowledged?: boolean;
   creativeConnectionExplanation: string;
   potentialStrategicValue: string;
+  additionalResourcesRequired?: string;
   preliminaryRisksAndAssumptions: string[];
   comparableExistingCollaborations: string[];
   originalityAssessment?: OriginalityPrecedentCheck;

@@ -13,6 +13,10 @@ import {
   validateRefinementRequestInput,
 } from '../src/core/refinementRules.ts';
 import {
+  getBusinessSizeLabel,
+  normalizeBusinessSize,
+} from '../src/core/businessProfile.ts';
+import {
   doesPartnerMatchPreferred,
   filterExcludePartnersForConstraint,
   getActivePreferredPartner,
@@ -147,7 +151,7 @@ function sanitizeBrandProfileForBrief(
   return { profile: brandProfile };
 }
 
-function formatBriefForPrompt(
+export function formatBriefForPrompt(
   brief: BusinessBrief,
   context?: { sessionId?: string; briefId?: string }
 ): string {
@@ -161,6 +165,27 @@ function formatBriefForPrompt(
     context?.sessionId || context?.briefId
       ? `\n- Context Scope: Session=${context.sessionId || 'ephemeral'} | Brief=${context.briefId || computeBriefFingerprint(brief)}`
       : '';
+  const sizeLabel = getBusinessSizeLabel(brief.businessSize);
+  const resourceLines: string[] = [];
+  if (sizeLabel) {
+    resourceLines.push(`- Business Size: ${sizeLabel}`);
+  }
+  resourceLines.push(
+    `- Estimated Collaboration Budget: ${brief.budgetRange || 'Unknown'} (Flexibility: ${brief.budgetFlexibility})`
+  );
+  if (brief.availableResources?.trim()) {
+    resourceLines.push(`- Available Resources & Capabilities: ${brief.availableResources.trim()}`);
+  }
+  if (brief.operationalConstraints?.trim()) {
+    resourceLines.push(`- Operational Constraints: ${brief.operationalConstraints.trim()}`);
+  }
+  const manualOverviewBlock = brief.manualBusinessOverview?.trim()
+    ? `\n\n<user_provided_business_context>
+PROVENANCE NOTE: The following business description was supplied directly by the user (often when public online data is limited). Treat it transparently as User-Provided Business Information, strictly distinct from verified external web sources ([SRC-n]) and AI-generated assumptions.
+${brief.manualBusinessOverview.trim()}
+</user_provided_business_context>`
+    : '';
+
   return `BUSINESS BRIEF:${contextLine}
 - Primary Brand (AUTHORITATIVE): ${brief.primaryBrand}
 - Preferred Partner: ${activePartner || (brief.preferredPartnerUnknown ? 'Unknown / Open to discovery' : 'None specified')}
@@ -168,12 +193,12 @@ function formatBriefForPrompt(
 - Business Objective: ${brief.businessObjective}
 - Target Audience: ${brief.targetAudienceUnknown ? 'Unknown / Needs research' : brief.targetAudience || 'Not specified'}
 - Geographic Market: ${brief.geographicMarketUnknown ? 'Unknown / Global or open' : brief.geographicMarket || 'Not specified'}
-- Budget Range: ${brief.budgetRange || 'Unknown'} (Flexibility: ${brief.budgetFlexibility})
+${resourceLines.join('\n')}
 - Timeline / Time Requirements: ${brief.timeRequirements || 'Flexible / not specified'}
 - Risk Tolerance: ${brief.riskTolerance}
 - Desired Collaboration Type: ${brief.collaborationType}
 - Brand Values & Non-Negotiable Constraints: ${brief.brandValuesAndConstraints || 'None specified'}
-- Additional Context: ${brief.additionalContext || 'None'}`;
+- Additional Context: ${brief.additionalContext || 'None'}${manualOverviewBlock}`;
 }
 
 export function validateBriefInput(raw: unknown): BusinessBrief {
@@ -204,6 +229,7 @@ export function validateBriefInput(raw: unknown): BusinessBrief {
     targetAudienceUnknown: Boolean(b.targetAudienceUnknown),
     geographicMarket: asNonEmptyString(b.geographicMarket),
     geographicMarketUnknown: Boolean(b.geographicMarketUnknown),
+    businessSize: normalizeBusinessSize(b.businessSize),
     budgetRange: asNonEmptyString(b.budgetRange),
     budgetFlexibility:
       b.budgetFlexibility === 'strict' ||
@@ -211,6 +237,9 @@ export function validateBriefInput(raw: unknown): BusinessBrief {
       b.budgetFlexibility === 'flexible'
         ? b.budgetFlexibility
         : 'unknown',
+    availableResources: asNonEmptyString(b.availableResources),
+    operationalConstraints: asNonEmptyString(b.operationalConstraints),
+    manualBusinessOverview: asNonEmptyString(b.manualBusinessOverview),
     timeRequirements: asNonEmptyString(b.timeRequirements),
     riskTolerance:
       b.riskTolerance === 'conservative' ||
@@ -627,6 +656,7 @@ const CONCEPT_ITEM_SCHEMA = {
     },
     creativeConnectionExplanation: { type: Type.STRING },
     potentialStrategicValue: { type: Type.STRING },
+    additionalResourcesRequired: { type: Type.STRING },
     preliminaryRisksAndAssumptions: { type: Type.ARRAY, items: { type: Type.STRING } },
     comparableExistingCollaborations: { type: Type.ARRAY, items: { type: Type.STRING } },
     originalityAssessment: {
@@ -929,6 +959,8 @@ function parseConceptItem(
     briefAlignmentCheck: parseBriefAlignmentCheck(item.briefAlignmentCheck),
     creativeConnectionExplanation: asNonEmptyString(item.creativeConnectionExplanation),
     potentialStrategicValue: asNonEmptyString(item.potentialStrategicValue),
+    additionalResourcesRequired:
+      asNonEmptyString(item.additionalResourcesRequired) || undefined,
     preliminaryRisksAndAssumptions: asStringArray(item.preliminaryRisksAndAssumptions),
     comparableExistingCollaborations: comparables,
     originalityAssessment,
@@ -2015,6 +2047,7 @@ CONCEPT UNDER EVALUATION (Hypothetical v${concept.versionNumber}):
 - Primary Brand Contribution: ${concept.primaryBrandContribution}
 - Partner Brand Contribution: ${concept.partnerBrandContribution}
 - Strategic Rationale / Creative Connection: ${concept.creativeConnectionExplanation}
+- Additional Resources / Partners Required: ${concept.additionalResourcesRequired || 'None explicitly flagged beyond stated resources'}
 - Additional Strategist Notes: ${concept.additionalInformation || 'None'}
 - Risks/Assumptions Noted: ${concept.preliminaryRisksAndAssumptions.join('; ') || 'None'}
 
@@ -3503,6 +3536,7 @@ EXISTING CONCEPT (v${concept.versionNumber}):
 - Primary Contribution: ${concept.primaryBrandContribution}
 - Partner Contribution: ${concept.partnerBrandContribution}
 - Creative Connection: ${concept.creativeConnectionExplanation}
+- Additional Resources / Partners Required: ${concept.additionalResourcesRequired || 'None explicitly flagged'}
 
 ${priorCritiqueSummary}
 

@@ -15,6 +15,7 @@ import {
 import type {
   BrandIntelligenceProfile,
   BusinessBrief,
+  BusinessSize,
   CollaborationType,
   DiscoveryQuestion,
   PartnerPreferenceMode,
@@ -28,6 +29,10 @@ import {
   ApiClientError,
   isSessionAbortError,
 } from '../../services/apiClient';
+import {
+  BUSINESS_SIZE_OPTIONS,
+  formatBusinessResourceTags,
+} from '../../core/businessProfile';
 import { summarizeDiscoveryQuestionStatus } from '../../core/discoveryStatus';
 import { deriveBrandProfileFindings } from '../../core/presentation';
 import { isMaterialPrimaryBrandChange } from '../../core/sessionContext';
@@ -142,6 +147,18 @@ export function BrandIntelligenceModule({
   };
 
   const handleCreateManualProfile = () => {
+    const seededCapabilities = brief.availableResources
+      ? brief.availableResources
+          .split(/[;\n,]+/)
+          .map((item) => item.trim())
+          .filter(Boolean)
+      : [];
+    const seededIdentity = brief.manualBusinessOverview?.trim()
+      ? brief.manualBusinessOverview.trim()
+      : brief.brandValuesAndConstraints
+        ? `${brief.primaryBrand || 'Focal Brand'}: ${brief.brandValuesAndConstraints}`
+        : `Manual strategic profile for ${brief.primaryBrand || 'Focal Brand'}.`;
+
     const manualProfile: BrandIntelligenceProfile = {
       primaryBrand: brief.primaryBrand.trim() || undefined,
       sessionId,
@@ -151,11 +168,9 @@ export function BrandIntelligenceModule({
       hasManualEdits: true,
       generatedAt: new Date().toISOString(),
       modelUsed: 'Human Strategist (Manual)',
-      brandIdentity: brief.brandValuesAndConstraints
-        ? `${brief.primaryBrand || 'Focal Brand'}: ${brief.brandValuesAndConstraints}`
-        : `Manual strategic profile for ${brief.primaryBrand || 'Focal Brand'}.`,
+      brandIdentity: seededIdentity,
       productsAndServices: [],
-      organizationalCapabilities: [],
+      organizationalCapabilities: seededCapabilities,
       targetConsumers: brief.targetAudienceUnknown
         ? 'Marked Unknown'
         : brief.targetAudience || '',
@@ -166,7 +181,9 @@ export function BrandIntelligenceModule({
       strategicContradictions: [],
       claims: [],
       assumptions: [],
-      uncertainties: [],
+      uncertainties: brief.operationalConstraints?.trim()
+        ? [`Operational constraints noted: ${brief.operationalConstraints.trim()}`]
+        : [],
       sources: [],
       userEvidence: brandProfile?.userEvidence || [],
     };
@@ -276,7 +293,9 @@ export function BrandIntelligenceModule({
       : '',
   ].filter(Boolean);
 
+  const resourceTags = formatBusinessResourceTags(brief);
   const parametersSummaryParts: string[] = [
+    ...resourceTags.slice(0, 2),
     `${brief.riskTolerance} risk`,
     brief.collaborationType === 'open' ? 'open format' : brief.collaborationType,
     brief.budgetRange.trim() ? brief.budgetRange.trim() : 'budget open',
@@ -590,10 +609,10 @@ export function BrandIntelligenceModule({
           </div>
         </div>
 
-        {/* Expandable Guardrails, Budget, Timeline & Advanced Parameters */}
+        {/* Expandable Business Profile, Budget, Resources & Guardrails */}
         <ExpandablePanel
-          title="Budget, Risk Posture & Brand Guardrails"
-          subtitle="Optional constraints and collaboration scope"
+          title="Business Profile, Budget, Resources & Guardrails"
+          subtitle="Optional inputs for business size, resources, constraints, and manual context"
           rightSummary={
             <span className="text-[11px] font-mono text-[var(--cf-text-muted)] hidden sm:inline">
               {parametersSummaryParts.join(' · ')}
@@ -603,18 +622,48 @@ export function BrandIntelligenceModule({
           <div className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <label
+                    htmlFor="business-size"
+                    className="block text-xs font-medium text-[var(--cf-gold-soft-text)]"
+                  >
+                    Business Size (Optional)
+                  </label>
+                  <ContextualHint
+                    label="Business size hint"
+                    detail="Helps calibrate concept scale and feasibility expectations for lean SMEs, emerging brands, or larger organizations without restricting partner choice."
+                  />
+                </div>
+                <select
+                  id="business-size"
+                  data-testid="business-size-select"
+                  value={brief.businessSize || ''}
+                  onChange={(e) =>
+                    setField('businessSize', e.target.value as BusinessSize)
+                  }
+                  className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-xs text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
+                >
+                  {BUSINESS_SIZE_OPTIONS.map((opt) => (
+                    <option key={opt.value || 'none'} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
                 <label
                   htmlFor="budget-range"
                   className="block text-xs font-medium text-[var(--cf-gold-soft-text)]"
                 >
-                  Budget
+                  Estimated Collaboration Budget (Optional)
                 </label>
                 <input
                   id="budget-range"
                   type="text"
                   value={brief.budgetRange}
                   onChange={(e) => setField('budgetRange', e.target.value)}
-                  placeholder="e.g., $250k pilot or Unknown"
+                  placeholder="e.g., $5k local pilot, $50k launch, or $250k+"
                   className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-xs text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
                 />
               </div>
@@ -691,7 +740,7 @@ export function BrandIntelligenceModule({
                 </div>
               </div>
 
-              <div className="space-y-1.5 sm:col-span-2">
+              <div className="space-y-1.5">
                 <label
                   htmlFor="collaboration-type"
                   className="block text-xs font-medium text-[var(--cf-gold-soft-text)]"
@@ -716,6 +765,80 @@ export function BrandIntelligenceModule({
                   <option value="campaign">Strategic Campaign</option>
                 </select>
               </div>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <label
+                    htmlFor="available-resources"
+                    className="block text-xs font-medium text-[var(--cf-gold-soft-text)]"
+                  >
+                    Available Resources &amp; Capabilities (Optional)
+                  </label>
+                  <ContextualHint
+                    label="Available resources hint"
+                    detail="Share team capacity, channels, retail space, production assets, or community reach so concepts reflect what your business can contribute directly."
+                  />
+                </div>
+                <AutoGrowTextarea
+                  id="available-resources"
+                  data-testid="available-resources-input"
+                  minRows={1}
+                  value={brief.availableResources || ''}
+                  onChange={(e) => setField('availableResources', e.target.value)}
+                  placeholder="e.g., 4-person team, 1 studio storefront, small-batch workshop, 6k email subscribers"
+                  className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-xs leading-relaxed text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <label
+                    htmlFor="operational-constraints"
+                    className="block text-xs font-medium text-[var(--cf-gold-soft-text)]"
+                  >
+                    Operational Constraints (Optional)
+                  </label>
+                  <ContextualHint
+                    label="Operational constraints hint"
+                    detail="Note production caps, regional fulfillment limits, regulatory rules, or team bandwidth so Safe and Balanced concepts stay realistic while Bold ideas flag extra resources needed."
+                  />
+                </div>
+                <AutoGrowTextarea
+                  id="operational-constraints"
+                  data-testid="operational-constraints-input"
+                  minRows={1}
+                  value={brief.operationalConstraints || ''}
+                  onChange={(e) => setField('operationalConstraints', e.target.value)}
+                  placeholder="e.g., Max 500 units/month, regional shipping only, limited founder bandwidth"
+                  className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-xs leading-relaxed text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5">
+                <label
+                  htmlFor="manual-business-overview"
+                  className="block text-xs font-medium text-[var(--cf-gold-soft-text)]"
+                >
+                  Manual Business Information (Optional, helpful when public online data is limited)
+                </label>
+                <ContextualHint
+                  label="Manual business information hint"
+                  detail="If your business is emerging, local, or has limited press coverage, describe your offerings, positioning, and differentiators here. CollabForgeAI treats this transparently as user-provided context distinct from verified web citations."
+                />
+              </div>
+              <AutoGrowTextarea
+                id="manual-business-overview"
+                data-testid="manual-business-overview-input"
+                minRows={2}
+                value={brief.manualBusinessOverview || ''}
+                onChange={(e) => setField('manualBusinessOverview', e.target.value)}
+                placeholder="Describe your products or services, brand story, price tier, customer community, or key differentiators if limited public information exists online."
+                className="w-full border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] px-3 py-2 text-xs leading-relaxed text-[var(--cf-text)] focus:border-[var(--cf-gold)] focus:outline-none"
+              />
             </div>
 
             <div className="grid gap-4 md:grid-cols-2">

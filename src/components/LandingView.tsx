@@ -127,12 +127,14 @@ export function LandingView({
                   Extraordinary brands. Unexpected possibilities.
                 </h1>
                 <p className="max-w-2xl text-base leading-relaxed text-[var(--cf-text-secondary)]">
-                  CollabForgeAI is an evidence-based partnership ideation and
-                  strategic evaluation consultancy platform. Grounded in live
-                  market research, four structured creativity methodologies,
-                  deterministic 18-subcriterion scoring, and adversarial
-                  critique, every recommendation clearly shows its evidence,
-                  assumptions, and trade-offs.
+                  CollabForgeAI brings structured brand intelligence, creative
+                  partnership ideation, and evidence-based evaluation within
+                  reach of SMEs, emerging brands, and independent businesses
+                  with limited resources, while scaling cleanly for established
+                  enterprises. Grounded in live research, your own business
+                  context, deterministic 18-subcriterion scoring, and
+                  adversarial critique, every concept makes its evidence,
+                  resource assumptions, and trade-offs transparent.
                 </p>
               </div>
 
@@ -192,18 +194,24 @@ export function LandingView({
             <div className="lg:col-span-5 border border-[var(--cf-border)] bg-[var(--cf-surface)] p-7 sm:p-8 flex flex-col justify-between space-y-6">
               <div className="space-y-2 border-b border-[var(--cf-border)] pb-5">
                 <span className="text-xs uppercase tracking-[0.16em] text-[var(--cf-gold-text)] font-medium">
-                  Our commitment to credible intelligence
+                  Built for lean teams and global brands alike
                 </span>
                 <h2 className="font-serif text-2xl font-medium text-[var(--cf-text)]">
-                  Evidence-based research. Transparent scoring.
+                  Accessible strategy. Transparent scoring.
                 </h2>
               </div>
 
               <dl className="space-y-4 text-sm">
                 <div className="flex items-baseline justify-between gap-4 border-b border-[var(--cf-border)]/70 pb-3">
-                  <dt className="text-[var(--cf-text-secondary)]">Grounded Research</dt>
+                  <dt className="text-[var(--cf-text-secondary)]">Research & Context</dt>
                   <dd className="text-right font-medium text-[var(--cf-text)]">
-                    Live Google Search Citations
+                    Live Web Search + Manual Input
+                  </dd>
+                </div>
+                <div className="flex items-baseline justify-between gap-4 border-b border-[var(--cf-border)]/70 pb-3">
+                  <dt className="text-[var(--cf-text-secondary)] whitespace-nowrap">Resource Fit</dt>
+                  <dd className="text-right font-medium text-[var(--cf-text)]">
+                    Calibrated to Size & Constraints
                   </dd>
                 </div>
                 <div className="flex items-baseline justify-between gap-4 border-b border-[var(--cf-border)]/70 pb-3">
@@ -213,9 +221,9 @@ export function LandingView({
                   </dd>
                 </div>
                 <div className="flex items-baseline justify-between gap-4 border-b border-[var(--cf-border)]/70 pb-3">
-                  <dt className="text-[var(--cf-text-secondary)]">Missing Evidence Rule</dt>
+                  <dt className="text-[var(--cf-text-secondary)]">Limited Visibility Rule</dt>
                   <dd className="text-right font-medium text-[var(--cf-text)]">
-                    Never Converted to Zero
+                    Missing Evidence Is Never Zero
                   </dd>
                 </div>
                 <div className="flex items-baseline justify-between gap-4">

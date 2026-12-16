@@ -4,6 +4,7 @@ import {
   countContributionsByActor,
   inferConceptIdeationMode,
 } from '../core/conceptLifecycle';
+import { getBusinessSizeShortLabel } from '../core/businessProfile';
 import { formatPartnerPreferenceSummary } from '../core/partnerPreference';
 import { getConceptMethodologyAttribution } from '../core/rubric';
 import { getConceptPrimaryBrand } from '../core/sessionContext';
@@ -278,7 +279,9 @@ export function ConceptCardDetailsAccordion({
       meta:
         conflictCount > 0
           ? `${conflictCount} conflict${conflictCount === 1 ? '' : 's'}`
-          : 'Aligned with brief',
+          : concept.additionalResourcesRequired
+            ? 'Extra resources noted'
+            : 'Aligned with brief',
       available: true,
       render: () => (
         <div className="space-y-2 text-xs text-[var(--cf-text-secondary)]">
@@ -288,6 +291,17 @@ export function ConceptCardDetailsAccordion({
             </span>
             <span>{concept.businessObjectiveAddressed}</span>
           </div>
+          {concept.additionalResourcesRequired && (
+            <div
+              data-testid="concept-additional-resources"
+              className="border-l-2 border-[var(--cf-gold)]/70 pl-2.5 py-0.5"
+            >
+              <span className="font-medium text-[var(--cf-gold-soft-text)]">
+                Additional Resources or Partners Required:{' '}
+              </span>
+              <span>{concept.additionalResourcesRequired}</span>
+            </div>
+          )}
           {conflictCount > 0 && concept.briefAlignmentCheck ? (
             <ul className="space-y-1 text-[var(--cf-warn-text)]">
               {concept.briefAlignmentCheck.conflicts.map((conf, idx) => (
@@ -483,6 +497,16 @@ export function ConceptCardDetailsAccordion({
               {briefPartnerSummary && (
                 <div className="text-[11px] text-[var(--cf-text-muted)]">
                   Partner scope: {briefPartnerSummary.label}
+                </div>
+              )}
+              {getBusinessSizeShortLabel(concept.briefSnapshot.businessSize) && (
+                <div className="text-[11px] text-[var(--cf-text-muted)]">
+                  Business size: {getBusinessSizeShortLabel(concept.briefSnapshot.businessSize)}
+                </div>
+              )}
+              {concept.briefSnapshot.operationalConstraints && (
+                <div className="text-[11px] text-[var(--cf-text-muted)]">
+                  Operational constraints: {concept.briefSnapshot.operationalConstraints}
                 </div>
               )}
               {concept.briefSnapshot.businessObjective && (

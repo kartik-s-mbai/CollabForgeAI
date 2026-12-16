@@ -1,6 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, HelpCircle } from 'lucide-react';
 import type { BusinessBrief } from '../core/types';
+import {
+  getBusinessSizeLabel,
+  getBusinessSizeShortLabel,
+  hasOptionalResourceInputs,
+} from '../core/businessProfile';
 import { formatPartnerPreferenceSummary } from '../core/partnerPreference';
 
 interface AutoGrowTextareaProps
@@ -102,6 +107,9 @@ export function BriefContextStrip({
   if (!brief.primaryBrand && !brief.businessObjective) return null;
 
   const partnerSummary = formatPartnerPreferenceSummary(brief);
+  const businessSizeShort = getBusinessSizeShortLabel(brief.businessSize);
+  const businessSizeFull = getBusinessSizeLabel(brief.businessSize);
+  const hasResourceDetails = hasOptionalResourceInputs(brief);
 
   return (
     <div className="border-b border-[var(--cf-border)] pb-3 space-y-2.5 text-xs text-[var(--cf-text-secondary)]">
@@ -110,6 +118,19 @@ export function BriefContextStrip({
           <span className="text-[var(--cf-gold-text)] font-semibold whitespace-nowrap">
             {brief.primaryBrand || 'Unspecified Brand'}
           </span>
+          {businessSizeShort && (
+            <>
+              <span aria-hidden="true" className="text-[var(--cf-border)]">
+                ·
+              </span>
+              <span
+                data-testid="brief-strip-business-size"
+                className="text-[var(--cf-text-muted)] whitespace-nowrap"
+              >
+                {businessSizeShort}
+              </span>
+            </>
+          )}
           {partnerSummary.activePartner && (
             <>
               <span aria-hidden="true" className="text-[var(--cf-border)]">
@@ -160,6 +181,7 @@ export function BriefContextStrip({
           {extraRight}
           <button
             type="button"
+            data-testid="brief-snapshot-toggle"
             onClick={() => setShowSnapshot((v) => !v)}
             aria-expanded={showSnapshot}
             className="text-xs text-[var(--cf-text-secondary)] hover:text-[var(--cf-gold-text)] underline underline-offset-4 transition-colors whitespace-nowrap"
@@ -179,7 +201,10 @@ export function BriefContextStrip({
       </div>
 
       {showSnapshot && (
-        <div className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-3.5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-[11px]">
+        <div
+          data-testid="brief-snapshot-panel"
+          className="border border-[var(--cf-border)] bg-[var(--cf-surface-subtle)] p-3.5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-[11px]"
+        >
           <div>
             <span className="text-[var(--cf-text-muted)] block">Preferred Partner</span>
             <span className="text-[var(--cf-text)]">{partnerSummary.label}</span>
@@ -204,6 +229,36 @@ export function BriefContextStrip({
               {brief.brandValuesAndConstraints ? ` · ${brief.brandValuesAndConstraints}` : ''}
             </span>
           </div>
+          {hasResourceDetails && (
+            <>
+              {businessSizeFull && (
+                <div>
+                  <span className="text-[var(--cf-text-muted)] block">Business Size</span>
+                  <span className="text-[var(--cf-text)]">{businessSizeFull}</span>
+                </div>
+              )}
+              {brief.availableResources?.trim() && (
+                <div>
+                  <span className="text-[var(--cf-text-muted)] block">Available Resources</span>
+                  <span className="text-[var(--cf-text)]">{brief.availableResources}</span>
+                </div>
+              )}
+              {brief.operationalConstraints?.trim() && (
+                <div>
+                  <span className="text-[var(--cf-text-muted)] block">Operational Constraints</span>
+                  <span className="text-[var(--cf-text)]">{brief.operationalConstraints}</span>
+                </div>
+              )}
+              {brief.manualBusinessOverview?.trim() && (
+                <div className="sm:col-span-2 lg:col-span-4 border-t border-[var(--cf-border)]/60 pt-2">
+                  <span className="text-[var(--cf-gold-soft-text)] block">
+                    User-Provided Business Context
+                  </span>
+                  <span className="text-[var(--cf-text)]">{brief.manualBusinessOverview}</span>
+                </div>
+              )}
+            </>
+          )}
         </div>
       )}
     </div>
